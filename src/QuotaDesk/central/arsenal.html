@@ -1,0 +1,1380 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>QuotaDesk — Arsenal</title>
+<script src="markdown.js"></script>
+<style>
+:root {
+  --bg: #0b0f1e;
+  --side: #090d19;
+  --card: #10162a;
+  --card-hi: #141c34;
+  --input: #0e1324;
+  --line: #1e2438;
+  --line-hi: #2e3856;
+  --text: #e6ecff;
+  --dim: #9aa4c2;
+  --faint: #64708f;
+  --accent: #22d3ee;
+  --claude: #ff7832;
+  --codex: #5096ff;
+  --ag: #32dc82;
+  --video: #c084fc;
+  --font: "Segoe UI", system-ui, sans-serif;
+  --mono: "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body {
+  margin: 0; height: 100%; background: var(--bg); color: var(--text);
+  font: 14px/1.5 var(--font); overflow: hidden; user-select: none;
+}
+/* the list gives up width as the window shrinks, so the selected item gets the room. */
+body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0, 1fr); }
+::-webkit-scrollbar { width: 7px; height: 7px; }
+::-webkit-scrollbar-thumb { background: #232b44; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #333e60; }
+
+/* ---- Sidebar ---- */
+#side {
+  background: var(--side); border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; min-width: 0; height: 100vh;
+}
+.brand-row {
+  display: flex; align-items: center; gap: 7px; padding: 11px 12px 10px;
+  border-bottom: 1px solid rgba(30,36,56,.65); flex-shrink: 0;
+}
+.brand-mark {
+  width: 24px; height: 24px; border-radius: 7px; border: 1.5px solid var(--accent);
+  background: rgba(34,211,238,.10); display: grid; place-items: center; flex-shrink: 0;
+  box-shadow: 0 0 12px rgba(34,211,238,.18);
+}
+.brand-mark svg { width: 13px; height: 13px; fill: var(--accent); }
+.brand-title { font-weight: 700; font-size: 13.5px; color: var(--text); white-space: nowrap; }
+.brand-pill {
+  font: 700 9px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase;
+  padding: 3px 6px; border-radius: 5px; background: rgba(34,211,238,.14);
+  color: var(--accent); border: 1px solid rgba(34,211,238,.35); flex-shrink: 0;
+}
+.brand-actions { margin-left: auto; display: flex; gap: 5px; flex-shrink: 0; }
+.icon-btn {
+  height: 27px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--card); color: var(--dim); font: 600 11.5px var(--font);
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  cursor: pointer; white-space: nowrap; flex-shrink: 0;
+}
+.icon-btn:hover { border-color: var(--line-hi); color: var(--text); background: var(--card-hi); }
+.icon-btn.accent {
+  border-color: rgba(34,211,238,.45); background: rgba(34,211,238,.12); color: #a5f3fc;
+}
+.icon-btn.accent:hover { border-color: var(--accent); background: rgba(34,211,238,.2); color: #fff; }
+.icon-btn.sq { width: 28px; padding: 0; }
+.icon-btn:disabled { opacity: .5; cursor: default; }
+.icon-btn:focus-visible, .ag-btn:focus-visible { outline: 2px solid rgba(34,211,238,.65); outline-offset: 1px; }
+.icon-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; flex-shrink: 0; }
+
+.search-wrap { padding: 10px 12px 6px; position: relative; flex-shrink: 0; }
+#q {
+  width: 100%; padding: 8px 28px 8px 30px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--input); color: var(--text);
+  font: 12.5px var(--font); outline: none; transition: border-color .15s;
+}
+#q:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(34,211,238,.12); }
+.search-ico {
+  position: absolute; left: 21px; top: 18px; width: 13px; height: 13px;
+  stroke: var(--faint); fill: none; stroke-width: 2; pointer-events: none;
+}
+#clearQ {
+  position: absolute; right: 18px; top: 15px; width: 20px; height: 20px;
+  border: 0; background: transparent; color: var(--faint); cursor: pointer;
+  font-size: 14px; display: none; align-items: center; justify-content: center;
+}
+#clearQ:hover { color: var(--text); }
+
+/* 5 Type filter pills (including dedicated Vídeos) */
+.filters {
+  display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px;
+  padding: 2px 12px 8px; flex-shrink: 0;
+}
+.flt {
+  padding: 5px 2px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--card); color: var(--dim); font: 600 10px var(--font);
+  cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px;
+  transition: all .12s; min-width: 0;
+}
+.flt b { font: 700 11.5px var(--mono); color: var(--text); }
+.flt span { font-size: 9.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.flt:hover { border-color: var(--line-hi); color: var(--text); }
+.flt.on { border-color: var(--accent); background: rgba(34,211,238,.13); }
+.flt.on b, .flt.on span { color: #a5f3fc; }
+.flt[data-t="prompt"].on { border-color: var(--claude); background: rgba(255,120,50,.14); }
+.flt[data-t="prompt"].on b, .flt[data-t="prompt"].on span { color: #fdba74; }
+.flt[data-t="skill"].on { border-color: var(--codex); background: rgba(80,150,255,.15); }
+.flt[data-t="skill"].on b, .flt[data-t="skill"].on span { color: #93c5fd; }
+.flt[data-t="video"].on { border-color: var(--video); background: rgba(192,132,252,.15); }
+.flt[data-t="video"].on b, .flt[data-t="video"].on span { color: #e9d5ff; }
+.flt[data-t="instrucao"].on { border-color: var(--ag); background: rgba(50,220,130,.14); }
+.flt[data-t="instrucao"].on b, .flt[data-t="instrucao"].on span { color: #86efac; }
+
+.sec-bar {
+  display: flex; align-items: center; gap: 6px; padding: 4px 12px 6px;
+  color: var(--faint); font: 700 10px var(--mono); letter-spacing: .07em; text-transform: uppercase;
+  border-bottom: 1px solid rgba(30,36,56,.6); flex-shrink: 0;
+}
+.sec-bar .mode-switch {
+  margin-left: auto; display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden;
+}
+.sec-bar .mode-switch button {
+  border: 0; background: transparent; color: var(--faint); font: 600 10.5px var(--font);
+  padding: 2px 7px; cursor: pointer; text-transform: none; letter-spacing: 0;
+}
+.sec-bar .mode-switch button.on { background: #1a2138; color: var(--text); }
+
+/* Category & Card list */
+#list { flex: 1; overflow-y: auto; padding: 8px 10px 14px; display: flex; flex-direction: column; gap: 6px; }
+.cat-group {
+  border: 1px solid rgba(30,36,56,.85); border-radius: 9px; background: rgba(13,18,34,.65);
+  overflow: hidden; flex-shrink: 0;
+}
+.cat-head {
+  width: 100%; border: 0; background: rgba(18,25,46,.75); color: var(--dim);
+  padding: 7px 10px; font: 700 11.5px var(--font); cursor: pointer;
+  display: flex; align-items: center; gap: 7px; text-align: left;
+}
+.cat-head:hover { color: var(--text); background: rgba(24,33,58,.95); }
+.cat-head .chev { font: 10px var(--mono); color: var(--faint); transition: transform .14s; }
+.cat-head .cat-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cat-group.closed .cat-head .chev { transform: rotate(-90deg); }
+.cat-head .cnt {
+  margin-left: auto; font: 700 10.5px var(--mono); padding: 1px 6px;
+  border-radius: 99px; background: rgba(255,255,255,.06); color: var(--dim);
+}
+.cat-body { padding: 5px; display: flex; flex-direction: column; gap: 4px; }
+.cat-group.closed .cat-body { display: none; }
+
+.card {
+  padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(30,36,56,.9);
+  background: var(--card); cursor: pointer; display: flex; flex-direction: column; gap: 3px;
+  transition: border-color .12s, background .12s; flex-shrink: 0;
+}
+.card:hover { border-color: var(--line-hi); background: var(--card-hi); }
+.card.on { border-color: var(--accent); background: linear-gradient(135deg, rgba(34,211,238,.13), rgba(16,22,42,.95)); box-shadow: inset 2px 0 0 var(--accent); }
+.card[data-tipo="prompt"].on { border-color: var(--claude); background: linear-gradient(135deg, rgba(255,120,50,.15), rgba(16,22,42,.95)); box-shadow: inset 2px 0 0 var(--claude); }
+.card[data-tipo="skill"].on { border-color: var(--codex); background: linear-gradient(135deg, rgba(80,150,255,.16), rgba(16,22,42,.95)); box-shadow: inset 2px 0 0 var(--codex); }
+.card[data-tipo="video"].on { border-color: var(--video); background: linear-gradient(135deg, rgba(192,132,252,.17), rgba(16,22,42,.95)); box-shadow: inset 2px 0 0 var(--video); }
+.card[data-tipo="instrucao"].on { border-color: var(--ag); background: linear-gradient(135deg, rgba(50,220,130,.15), rgba(16,22,42,.95)); box-shadow: inset 2px 0 0 var(--ag); }
+
+.card-top { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pill {
+  font: 700 9px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em;
+  padding: 2.5px 6px; border-radius: 4px; flex-shrink: 0;
+}
+.pill.prompt { background: rgba(255,120,50,.16); color: #fdba74; border: 1px solid rgba(255,120,50,.38); }
+.pill.skill { background: rgba(80,150,255,.16); color: #93c5fd; border: 1px solid rgba(80,150,255,.38); }
+.pill.video { background: rgba(192,132,252,.18); color: #e9d5ff; border: 1px solid rgba(192,132,252,.45); }
+.pill.instrucao { background: rgba(50,220,130,.15); color: #86efac; border: 1px solid rgba(50,220,130,.38); }
+.cmd-slug { font: 600 10.5px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.has-vid { font-size: 10.5px; color: var(--video); flex-shrink: 0; }
+.origin-tag {
+  margin-left: auto; font: 600 9.5px var(--mono); color: var(--faint);
+  padding: 1px 5px; border-radius: 4px; background: rgba(255,255,255,.04); flex-shrink: 0;
+}
+.card b { font-size: 12.6px; color: var(--text); line-height: 1.3; }
+.card:focus-visible { outline: 2px solid var(--video); outline-offset: -2px; }
+.card-body { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.card-copy { flex: 1; min-width: 0; }
+.card-mini { width: 54px; height: 48px; flex: 0 0 auto; object-fit: contain; background: #080912; border-radius: 5px; pointer-events: none; }
+.preview-caption { margin: 0; padding: 7px 10px; color: var(--dim); font-size: 11.8px; }
+.card span {
+  font-size: 11.4px; color: var(--dim); display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.38;
+}
+
+#status {
+  margin: 0 10px 10px; padding: 8px 11px; border-radius: 9px;
+  border: 1px solid var(--line); background: var(--card);
+  display: flex; flex-direction: column; gap: 1px; font-size: 11.5px; flex-shrink: 0;
+}
+#status b { display: flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text); font-size: 12px; }
+#status b::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ag); box-shadow: 0 0 7px var(--ag); }
+#status span { color: var(--faint); font-size: 11px; padding-left: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status.err { border-color: rgba(248,113,113,.45); }
+#status.err b::before { background: #f87171; box-shadow: 0 0 7px #f87171; }
+#status.err span { color: #fca5a5; white-space: normal; }
+
+/* ---- Main Detail Area ---- */
+#main { display: flex; flex-direction: column; height: 100vh; min-width: 0; background: var(--bg); }
+#bar {
+  height: 44px; border-bottom: 1px solid var(--line); padding: 0 16px;
+  display: flex; align-items: center; gap: 8px; flex-shrink: 0; background: rgba(9,13,25,.55);
+}
+#barCrumb {
+  font-size: 12.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1;
+}
+#barCrumb b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+#barSlug {
+  font: 600 10.5px var(--mono); color: var(--accent); background: rgba(34,211,238,.1);
+  border: 1px solid rgba(34,211,238,.3); padding: 2px 7px; border-radius: 5px;
+  cursor: pointer; flex-shrink: 1000; min-width: 60px; overflow: hidden; text-overflow: ellipsis;   /* it gives way before the title */
+}
+#barSlug:hover { background: rgba(34,211,238,.2); }
+#backBtn { display: none; }
+.bar-right { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.view-toggle {
+  display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--side);
+}
+.view-toggle button {
+  border: 0; background: transparent; color: var(--dim); font: 600 11.5px var(--font);
+  padding: 5px 9px; cursor: pointer; white-space: nowrap;
+}
+.view-toggle button.on { background: var(--card-hi); color: var(--text); }
+
+#detailScroll {
+  flex: 1; overflow-y: auto; padding: 16px 20px 26px;
+  display: flex; flex-direction: column; gap: 14px; container-type: inline-size;
+}
+/* On very wide screens the text keeps a readable line length. */
+#detailScroll > * { width: 100%; max-width: 1280px; margin-inline: auto; }
+
+/* Top grid: Hero + Action Dock on left, optional Video/Image Preview on right */
+.top-grid {
+  display: grid; grid-template-columns: 1fr; gap: 14px; flex-shrink: 0; align-items: start;
+}
+.top-grid.with-preview { grid-template-columns: minmax(0, 1fr) clamp(250px, 34%, 440px); }
+@container (max-width: 700px) {
+  .top-grid.with-preview { grid-template-columns: 1fr; }
+}
+.left-stack { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+
+/* Hero Card (flex-shrink: 0 prevents vertical clipping!) */
+.hero-card {
+  border: 1px solid var(--line-hi); border-radius: 12px;
+  background: linear-gradient(160deg, rgba(20,28,52,.92), rgba(12,17,32,.96));
+  padding: 15px 17px; display: flex; flex-direction: column; gap: 8px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.28); position: relative; flex-shrink: 0;
+}
+.hero-card::before {
+  content: ""; position: absolute; left: 0; top: 0; right: 0; height: 2px; border-radius: 12px 12px 0 0;
+  background: linear-gradient(90deg, var(--accent), var(--codex), var(--claude));
+}
+.hero-card[data-tipo="prompt"]::before { background: linear-gradient(90deg, var(--claude), #fbbf24); }
+.hero-card[data-tipo="skill"]::before { background: linear-gradient(90deg, var(--codex), var(--accent)); }
+.hero-card[data-tipo="video"]::before { background: linear-gradient(90deg, var(--video), #f472b6); }
+.hero-card[data-tipo="instrucao"]::before { background: linear-gradient(90deg, var(--ag), var(--accent)); }
+
+.hero-meta { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.hero-cat { font: 600 11.5px var(--mono); color: var(--dim); }
+.hero-origin {
+  font: 600 10.5px var(--mono); padding: 2px 7px; border-radius: 5px;
+  background: rgba(255,255,255,.05); color: var(--dim); border: 1px solid var(--line);
+}
+#dTitle { margin: 0; font-size: 21px; font-weight: 700; color: #fff; letter-spacing: -.01em; line-height: 1.25; overflow-wrap: anywhere; }
+#dDesc { margin: 0; color: #b4bdd8; font-size: 13.8px; line-height: 1.5; overflow-wrap: anywhere; }
+.hero-path {
+  font: 11px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.tags { display: flex; gap: 5px; flex-wrap: wrap; }
+.tag {
+  font: 600 10.5px var(--mono); color: var(--dim); background: rgba(9,13,25,.8);
+  padding: 2px 7px; border-radius: 5px; border: 1px solid var(--line); cursor: pointer;
+}
+.tag:hover { border-color: var(--accent); color: var(--text); }
+
+/* Action Dock: 4 buttons on ONE clean row */
+.action-dock {
+  border: 1px solid var(--line); border-radius: 11px; background: var(--side);
+  padding: 11px 13px; display: flex; flex-direction: column; gap: 9px; flex-shrink: 0;
+}
+.dock-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+}
+.dock-label {
+  font: 700 10px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim);
+}
+.dock-hint { margin: -3px 0 0; font-size: 11.5px; color: var(--faint); line-height: 1.4; }
+.inject-mode {
+  display: inline-flex; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--card);
+}
+.inject-mode button {
+  border: 0; background: transparent; color: var(--dim); font: 600 11px var(--font);
+  padding: 4px 9px; cursor: pointer; white-space: nowrap;
+}
+.inject-mode button.on { background: rgba(34,211,238,.16); color: #a5f3fc; }
+
+.agent-btns { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+.ag-btn {
+  height: 33px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--line-hi);
+  background: var(--card); color: var(--text); font: 600 12px var(--font);
+  cursor: pointer; display: inline-flex; align-items: center; gap: 6px;
+  transition: all .12s; white-space: nowrap; flex-shrink: 0;
+}
+.ag-btn img { width: 15px; height: 15px; border-radius: 4px; object-fit: contain; }
+.ag-btn .dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.ag-btn.claude { border-color: rgba(255,120,50,.55); background: rgba(255,120,50,.13); color: #fed7aa; }
+.ag-btn.claude:hover { border-color: var(--claude); background: rgba(255,120,50,.24); color: #fff; }
+.ag-btn.codex { border-color: rgba(80,150,255,.55); background: rgba(80,150,255,.14); color: #bfdbfe; }
+.ag-btn.codex:hover { border-color: var(--codex); background: rgba(80,150,255,.25); color: #fff; }
+.ag-btn.mesa {
+  border-color: rgba(34,211,238,.55);
+  background: linear-gradient(135deg, rgba(255,120,50,.14), rgba(80,150,255,.16));
+  color: #e0f2fe;
+}
+.ag-btn.mesa:hover { border-color: var(--accent); color: #fff; filter: brightness(1.15); }
+.ag-btn.video { border-color: rgba(192,132,252,.55); background: rgba(192,132,252,.15); color: #f3e8ff; }
+.ag-btn.video:hover { border-color: var(--video); background: rgba(192,132,252,.26); color: #fff; }
+.ag-btn.ghost { border-color: var(--line); background: var(--card); color: var(--dim); }
+.ag-btn.ghost:hover { border-color: var(--line-hi); color: var(--text); background: var(--card-hi); }
+.ag-btn:disabled { opacity: .55; cursor: default; filter: none; }
+.ag-btn.done { border-color: rgba(50,220,130,.6); color: #86efac; }
+.ag-btn.fail { border-color: rgba(248,113,113,.6); color: #fca5a5; }
+
+.mesa-dots { display: inline-flex; align-items: center; gap: 2px; }
+.mesa-dots i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+
+/* Video / Image Style Preview Card */
+.preview-card {
+  border: 1px solid rgba(192,132,252,.4); border-radius: 12px;
+  background: linear-gradient(180deg, rgba(24,18,46,.85), rgba(10,14,26,.96));
+  padding: 10px; display: flex; flex-direction: column; gap: 8px; flex-shrink: 0;
+}
+.preview-card[hidden] { display: none; }
+.preview-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+  font: 700 10px var(--mono); color: #e9d5ff; letter-spacing: .06em; text-transform: uppercase;
+}
+.preview-head button {
+  border: 1px solid rgba(192,132,252,.38); background: rgba(192,132,252,.12);
+  color: #e9d5ff; border-radius: 5px; padding: 2px 6px; font: 600 10px var(--mono); cursor: pointer;
+}
+.preview-head button:hover { background: rgba(192,132,252,.25); color: #fff; }
+.preview-stage {
+  width: 100%; border-radius: 8px; overflow: hidden; background: #050811;
+  border: 1px solid var(--line); display: flex; align-items: center; justify-content: center;
+  min-height: 150px; max-height: min(460px, 62vh); position: relative;
+}
+.preview-stage video { width: 100%; max-height: min(460px, 62vh); object-fit: contain; display: block; background: #000; }
+.preview-stage img { width: 100%; max-height: min(440px, 60vh); object-fit: contain; display: block; cursor: pointer; }
+.preview-empty {
+  padding: 16px 12px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 9px;
+}
+.preview-empty span { font-size: 11.8px; color: var(--dim); line-height: 1.4; }
+
+/* Content Viewer (Markdown + Raw) */
+.content-box {
+  border: 1px solid var(--line); border-radius: 12px; background: #080c18;
+  padding: 18px 22px; flex-shrink: 0;
+}
+#dFormatted { color: var(--text); font-size: 13.6px; line-height: 1.62; user-select: text; }
+#dFormatted a { color: #7dd3fc; text-decoration: none; border-bottom: 1px dotted rgba(125,211,252,.5); }
+#dFormatted a:hover { color: #bae6fd; border-bottom-style: solid; }
+#dFormatted h1, #dFormatted h2, #dFormatted h3 { color: #fff; margin: 16px 0 8px; font-weight: 700; line-height: 1.3; }
+#dFormatted h1:first-child, #dFormatted h2:first-child, #dFormatted h3:first-child { margin-top: 0; }
+#dFormatted h1 { font-size: 17px; border-bottom: 1px solid var(--line); padding-bottom: 7px; }
+#dFormatted h2 { font-size: 14.8px; color: #bae6fd; }
+#dFormatted h3 { font-size: 13.6px; color: #cbd5e1; }
+#dFormatted p { margin: 8px 0; }
+#dFormatted ul, #dFormatted ol { margin: 8px 0; padding-left: 22px; }
+#dFormatted li { margin: 4px 0; }
+#dFormatted code {
+  font: 12.2px var(--mono); background: #141c34; color: #7dd3fc;
+  padding: 2px 6px; border-radius: 5px; border: 1px solid rgba(46,56,86,.7);
+}
+#dFormatted pre {
+  background: #0d1326; border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px 14px; overflow-x: auto; font: 12.2px/1.55 var(--mono); color: #dbeafe;
+}
+#dFormatted pre code { background: transparent; border: 0; padding: 0; color: inherit; }
+#dFormatted pre { position: relative; }
+#dFormatted pre .copy {
+  position: absolute; top: 6px; right: 6px; font: 600 10.5px var(--font); padding: 2px 8px; border-radius: 5px;
+  border: 1px solid var(--line-hi); background: var(--card); color: var(--dim); cursor: pointer; opacity: 0;
+}
+#dFormatted pre:hover .copy, #dFormatted pre .copy:focus-visible { opacity: 1; }
+#dFormatted pre .copy:hover { color: var(--text); border-color: var(--accent); }
+#dFormatted table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12.6px; }
+#dFormatted th, #dFormatted td { border: 1px solid var(--line); padding: 7px 10px; text-align: left; }
+#dFormatted th { background: #11182d; color: #fff; font-weight: 600; }
+#dFormatted blockquote {
+  margin: 10px 0; padding: 9px 14px; border-left: 3px solid var(--accent);
+  background: rgba(34,211,238,.07); color: #cbd5e1; border-radius: 0 7px 7px 0;
+}
+#dBody {
+  margin: 0; font: 12.5px/1.6 var(--mono); color: #dbe7ff;
+  white-space: pre-wrap; word-break: break-word; user-select: text;
+}
+
+/* Modal */
+#modal {
+  position: fixed; inset: 0; background: rgba(5,8,16,.78); backdrop-filter: blur(4px);
+  display: none; place-items: center; z-index: 20;
+}
+#modal.open { display: grid; }
+.sheet {
+  width: min(580px, 92vw); background: var(--card); border: 1px solid var(--line-hi);
+  border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 11px;
+  box-shadow: 0 20px 50px rgba(0,0,0,.55);
+}
+.sheet h3 { margin: 0 0 2px; font-size: 16px; color: #fff; }
+.sheet label { font: 700 10.5px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .06em; }
+.sheet input, .sheet select, .sheet textarea {
+  width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--input); color: var(--text); font: 13px var(--font); outline: none;
+}
+.sheet input:focus, .sheet select:focus, .sheet textarea:focus { border-color: var(--accent); }
+.sheet textarea { min-height: 170px; font-family: var(--mono); resize: vertical; }
+.sheet .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sheet-foot { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+#nMsg { margin: 0 auto 0 0; font-size: 12px; color: #fca5a5; line-height: 1.35; }
+
+/* Result of an action (copy, insert, save): what really happened, from the app. */
+#toast {
+  position: fixed; right: 18px; bottom: 18px; z-index: 30; max-width: min(440px, calc(100vw - 36px));
+  padding: 10px 14px; border-radius: 10px; border: 1px solid rgba(50,220,130,.45);
+  background: rgba(16,22,42,.97); color: var(--text); font-size: 12.5px; line-height: 1.4;
+  box-shadow: 0 12px 30px rgba(0,0,0,.45); overflow-wrap: anywhere;
+  opacity: 0; transform: translateY(6px); transition: opacity .16s, transform .16s; pointer-events: none;
+}
+#toast.show { opacity: 1; transform: none; }
+#toast.err { border-color: rgba(248,113,113,.6); color: #fecaca; }
+
+/* narrow window — list and detail take turns; filter, search, scroll and selection stay. */
+@media (max-width: 999px) {
+  body { grid-template-columns: minmax(0, 1fr); }
+  body.show-detail #side { display: none; }
+  body:not(.show-detail) #main { display: none; }
+  #side { border-right: 0; }
+  #backBtn { display: inline-flex; }
+  #bar { padding: 0 12px; }
+  #bCat, .crumb-sep { display: none; }   /* the category is in the card below; the title gets the room */
+  .cat-body, #list.flat { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); align-content: start; }
+  #list.flat { gap: 6px; }
+  #status span { white-space: normal; }
+}
+/* lista mais leve, no padrão da lateral do chat — título primeiro, uma linha de resumo,
+   tipo e origem pequenos embaixo, sem caixa em volta de cada item; a pasta já aparece no grupo. Rodapé de uma linha. */
+.card { padding: 7px 10px 7px 12px; border-color: transparent; background: none; gap: 2px; }
+.card:hover { background: rgba(255,255,255,.045); border-color: transparent; }
+.card .card-body { order: 1; } .card .card-top { order: 2; gap: 5px; }
+.card b { font-size: 13px; font-weight: 600; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#status b { white-space: nowrap; flex: none; }
+.card span { -webkit-line-clamp: 1; font-size: 11.6px; }
+.card .pill { font-size: 8.5px; padding: 2px 5px; border: 0; }
+.card .cmd-slug.cat { display: none; }
+.card .origin-tag { background: none; padding: 0; margin-left: 0; }
+.card .origin-tag::before { content: "· "; }
+.cat-body { gap: 1px; }
+#status { flex-direction: row; align-items: center; gap: 6px; margin: 0 10px 8px; padding: 8px 4px 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: none; }
+#status span { padding-left: 0; min-width: 0; }
+#status.err { border-color: rgba(248,113,113,.45); }
+</style>
+</head>
+<body>
+<aside id="side">
+  <div class="brand-row">
+    <div class="brand-mark" title="QuotaDesk Arsenal">
+      <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M11.28 24.0Q10.72 24.0 10.32 23.76Q9.52 23.44 9.2 22.68Q8.88 21.92 9.120000000000001 21.2L10.64 16.0H6.96Q6.24 16.0 5.6 15.68Q4.96 15.36 4.5600000000000005 14.8Q4.16 14.24 4.04 13.52Q3.92 12.799999999999999 4.08 12.16L7.12 2.16Q7.44 1.1999999999999993 8.24 0.5999999999999996Q9.040000000000001 0.0 10.0 0.0H13.68Q14.32 0.0 14.879999999999999 0.27999999999999936Q15.44 0.5599999999999987 15.8 1.1199999999999992Q16.16 1.6799999999999997 16.240000000000002 2.2799999999999994Q16.32 2.879999999999999 16.16 3.5199999999999996L14.48 8.0H17.04Q17.84 8.0 18.560000000000002 8.44Q19.28 8.879999999999999 19.68 9.6Q20.080000000000002 10.32 20.0 11.16Q19.92 12.0 19.52 12.72L13.120000000000001 22.96Q12.8 23.44 12.32 23.72Q11.84 24.0 11.28 24.0ZM10.0 2.0Q9.68 2.0 9.4 2.1999999999999993Q9.120000000000001 2.3999999999999986 9.040000000000001 2.719999999999999L6.0 12.72Q5.84 13.2 6.16 13.6Q6.48 14.0 6.96 14.0H12.0Q12.48 14.0 12.8 14.399999999999999Q13.120000000000001 14.799999999999999 12.96 15.28L11.040000000000001 21.759999999999998Q10.96 21.84 11.0 21.880000000000003Q11.040000000000001 21.92 11.120000000000001 21.96Q11.200000000000001 22.0 11.280000000000001 22.0Q11.36 22.0 11.36 21.92L17.84 11.6Q18.16 11.12 17.880000000000003 10.559999999999999Q17.6 10.0 17.04 10.0H13.040000000000001Q12.48 10.0 12.16 9.559999999999999Q11.84 9.12 12.08 8.64L14.24 2.8000000000000007Q14.4 2.4800000000000004 14.2 2.24Q14.0 2.0 13.68 2.0Z"/></svg>
+    </div>
+    <span class="brand-title">QuotaDesk</span>
+    <span class="brand-pill">Arsenal</span>
+    <div class="brand-actions">
+      <button class="icon-btn" id="newBtn" title="Criar novo prompt, skill ou instrução no seu Arsenal local">+ Novo</button>
+      <button class="icon-btn accent sq" id="syncBtn" title="Sincronizar: buscar as suas skills, regras, agentes e comandos neste computador">
+        <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M12.0 2.0Q14.0 2.0 15.84 2.799999999999999Q17.68 3.599999999999998 19.12 5.039999999999999H16.0Q15.6 5.039999999999999 15.280000000000001 5.3199999999999985Q14.96 5.599999999999998 14.96 6.0H15.040000000000001Q15.040000000000001 6.399999999999999 15.32 6.719999999999999Q15.6 7.039999999999999 16.0 7.039999999999999H20.16Q20.88 6.960000000000001 21.439999999999998 6.4399999999999995Q22.0 5.919999999999998 22.0 5.120000000000001V0.9600000000000009Q22.0 0.5599999999999987 21.72 0.27999999999999936Q21.44 0.0 21.04 0.0Q20.56 0.0 20.28 0.27999999999999936Q20.0 0.5599999999999987 20.0 0.9600000000000009V3.039999999999999Q17.44 0.8000000000000007 14.120000000000001 0.1999999999999993Q10.8 -0.40000000000000213 7.640000000000001 0.8399999999999981Q4.48 2.0799999999999983 2.4000000000000004 4.799999999999999Q0.32 7.52 0.08 10.879999999999999Q0.0 11.36 0.32 11.68Q0.64 12.0 1.04 12.0Q1.44 12.0 1.72 11.76Q2.0 11.52 2.0 11.12Q2.24 8.56 3.64 6.4799999999999995Q5.04 4.399999999999999 7.24 3.1999999999999993Q9.44 2.0 12.0 2.0ZM22.96 12.0Q22.56 12.0 22.28 12.24Q22.0 12.48 22.0 12.879999999999999Q21.68 15.76 19.92 18.08Q18.16 20.4 15.4 21.4Q12.64 22.4 9.8 21.759999999999998Q6.96 21.12 4.88 18.96H8.0Q8.4 18.96 8.68 18.68Q8.96 18.4 8.96 18.0H9.040000000000001Q8.96 17.6 8.68 17.32Q8.4 17.04 8.0 17.04H3.84Q3.12 16.96 2.56 17.52Q2.0 18.08 2.0 18.88V22.96Q2.0 23.44 2.2800000000000002 23.72Q2.56 24.0 2.96 24.0H3.04Q3.44 24.0 3.7199999999999998 23.72Q4.0 23.44 4.0 22.96V20.96Q6.5600000000000005 23.2 9.88 23.799999999999997Q13.200000000000001 24.4 16.36 23.16Q19.52 21.92 21.6 19.200000000000003Q23.68 16.48 23.92 13.12Q24.0 12.64 23.68 12.32Q23.36 12.0 22.96 12.0Z"/></svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="search-wrap">
+    <svg class="search-ico" viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M23.68 22.32 17.76 16.32Q19.44 14.32 19.880000000000003 11.76Q20.32 9.2 19.48 6.76Q18.64 4.32 16.68 2.5600000000000005Q14.72 0.8000000000000007 12.24 0.2400000000000002Q9.76 -0.3200000000000003 7.24 0.35999999999999943Q4.72 1.0399999999999991 2.88 2.879999999999999Q1.04 4.719999999999999 0.36 7.239999999999999Q-0.32 9.76 0.24000000000000002 12.24Q0.8 14.72 2.56 16.68Q4.32 18.64 6.760000000000001 19.48Q9.200000000000001 20.32 11.760000000000002 19.88Q14.32 19.439999999999998 16.32 17.759999999999998L22.32 23.68Q22.56 24.0 23.0 24.0Q23.44 24.0 23.72 23.72Q24.0 23.44 24.0 23.0Q24.0 22.56 23.68 22.32ZM10.0 18.0Q7.84 18.0 6.0 16.92Q4.16 15.84 3.08 14.0Q2.0 12.16 2.0 10.0Q2.0 7.84 3.08 6.0Q4.16 4.16 6.0 3.08Q7.84 2.0 10.0 2.0Q12.16 2.0 14.0 3.08Q15.84 4.16 16.92 6.0Q18.0 7.84 18.0 10.0Q18.0 12.16 16.92 14.0Q15.84 15.84 14.0 16.92Q12.16 18.0 10.0 18.0Z"/></svg>
+    <input id="q" type="text" placeholder="Buscar prompt, /skill ou tag…" title="Buscar (Ctrl+K)">
+    <button id="clearQ" title="Limpar busca">×</button>
+  </div>
+
+  <div class="filters">
+    <button class="flt on" data-t="all"><b id="cntAll">0</b><span>Todos</span></button>
+    <button class="flt" data-t="prompt"><b id="cntPrompt">0</b><span>Prompts</span></button>
+    <button class="flt" data-t="skill"><b id="cntSkill">0</b><span>Skills</span></button>
+    <button class="flt" data-t="video"><b id="cntVideo">0</b><span>Vídeos</span></button>
+    <button class="flt" data-t="instrucao"><b id="cntInst">0</b><span>Regras</span></button>
+  </div>
+
+  <div class="sec-bar">
+    <span id="catSummary">BIBLIOTECA</span>
+    <div class="mode-switch">
+      <button id="viewCats" class="on" title="Agrupar por pastas de categoria">por pasta</button>
+      <button id="viewFlat" title="Lista corrida de todos os cartões">todos</button>
+    </div>
+  </div>
+
+  <div id="list"></div>
+
+  <div id="status">
+    <b>Sistema local &amp; nuvem</b>
+    <span id="statusText">Carregando catálogo…</span>
+  </div>
+</aside>
+
+<main id="main">
+  <div id="bar">
+    <button class="icon-btn" id="backBtn" title="Voltar à lista, com a mesma busca e o mesmo filtro">← Voltar aos resultados</button>
+    <div id="barCrumb">
+      <span id="bCat">Categoria</span><span class="crumb-sep">▸</span><b id="bTitle">Selecione um item</b>
+      <span id="barSlug" title="Clique para copiar o identificador /skill">—</span>
+    </div>
+    <div class="bar-right">
+      <button class="icon-btn" id="aReveal" hidden title="Mostrar este arquivo .md no Explorador do Windows">📂 Pasta</button>
+      <button class="icon-btn" id="aExport" title="Exportar como arquivo .md em uma pasta">💾 .md</button>
+      <div class="view-toggle">
+        <button id="vFmt" class="on">📄 Formatado</button>
+        <button id="vRaw">&lt;&gt; Markdown</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="detailScroll">
+    <div class="top-grid" id="topGrid">
+      <div class="left-stack">
+        <div class="hero-card" id="heroCard" data-tipo="prompt">
+          <div class="hero-meta">
+            <span class="pill prompt" id="dPill">PROMPT</span>
+            <span class="hero-cat" id="dCat">Geral</span>
+            <span class="hero-origin" id="dOrigin">Catálogo QuotaDesk</span>
+          </div>
+          <h2 id="dTitle">Selecione um item</h2>
+          <p id="dDesc">Escolha um prompt, skill, estilo de vídeo ou instrução na lista para ver e inserir no rascunho do chat.</p>
+          <div class="hero-path" id="dPath" hidden></div>
+          <div class="tags" id="dTags"></div>
+        </div>
+
+        <div class="action-dock">
+          <div class="dock-top">
+            <span class="dock-label">✍️ Inserir no rascunho</span>
+            <div class="inject-mode" id="injectMode" title="Escolha entre o texto completo ou o comando curto /skill">
+              <button id="mFull" class="on">📝 Texto completo</button>
+              <button id="mShort">⚡ Comando /skill</button>
+            </div>
+          </div>
+          <p class="dock-hint">O texto vai para a caixa de mensagem do chat escolhido. Nada é enviado sozinho.</p>
+          <div class="agent-btns">
+            <button class="ag-btn claude" id="aClaude" title="Põe o texto no rascunho do Claude"><span class="dot" style="background:var(--claude)"></span><span class="lbl">Inserir no Claude</span></button>
+            <button class="ag-btn codex" id="aCodex" title="Põe o texto no rascunho do Codex"><span class="dot" style="background:var(--codex)"></span><span class="lbl">Inserir no Codex</span></button>
+            <button class="ag-btn mesa" id="aMesa" title="Põe o texto no rascunho da Mesa">
+              <span class="mesa-dots"><i style="background:var(--claude)"></i><i style="background:var(--codex)"></i></span>
+              <span class="lbl">Inserir na Mesa</span>
+            </button>
+            <button class="ag-btn ghost" id="aCopy" title="Copia o mesmo texto que seria inserido"><span class="lbl">📋 Copiar</span></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="preview-card" id="previewCard" hidden>
+        <div class="preview-head">
+          <span id="previewTitle">🎬 PRÉVIA 10S</span>
+          <button id="loopToggle" hidden title="Alternar entre loop dos primeiros 10 segundos e vídeo completo">🔁 10s</button>
+        </div>
+        <div class="preview-stage" id="previewStage"></div>
+        <p class="preview-caption" id="previewCaption" hidden></p>
+      </div>
+    </div>
+
+    <div class="content-box">
+      <div id="dFormatted"></div>
+      <pre id="dBody" hidden></pre>
+    </div>
+  </div>
+</main>
+
+<div id="modal">
+  <div class="sheet">
+    <h3>Adicionar ao seu Arsenal local</h3>
+    <div>
+      <label>Título</label>
+      <input id="nTitulo" type="text" placeholder="Ex.: Checklist de revisão de PR">
+    </div>
+    <div class="row2">
+      <div>
+        <label>Tipo</label>
+        <select id="nTipo">
+          <option value="prompt">Prompt</option>
+          <option value="skill">Skill</option>
+          <option value="video">Estilo de Vídeo</option>
+          <option value="instrucao">Instrução / Regra</option>
+        </select>
+      </div>
+      <div>
+        <label>Categoria</label>
+        <input id="nCat" type="text" placeholder="Ex.: Arquitetura" value="Pessoal">
+      </div>
+    </div>
+    <div>
+      <label>Resumo curto (1 linha)</label>
+      <input id="nResumo" type="text" placeholder="Para que serve este item">
+    </div>
+    <div>
+      <label>Conteúdo (Markdown)</label>
+      <textarea id="nConteudo" placeholder="Escreva o prompt, skill ou instrução aqui…"></textarea>
+    </div>
+    <div class="sheet-foot">
+      <p id="nMsg" role="alert"></p>
+      <button class="ag-btn ghost" id="nCancel">Cancelar</button>
+      <button class="ag-btn claude" id="nSave">Salvar no meu Arsenal</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const post = msg => window.chrome?.webview?.postMessage(msg);
+// every action asks the app and waits for what really happened (no "ok" shown in advance).
+const pending = new Map();
+let reqSeq = 0;
+function call(msg, timeout = 8000) {
+  if (!window.chrome?.webview) return Promise.resolve({ ok: false, text: "O QuotaDesk não está conectado a esta página." });
+  const req = "r" + (++reqSeq);
+  return new Promise(resolve => {
+    const timer = timeout > 0 ? setTimeout(() => {
+      pending.delete(req);
+      resolve({ ok: false, text: "O QuotaDesk não respondeu a tempo. Tente de novo." });
+    }, timeout) : 0;
+    pending.set(req, r => { clearTimeout(timer); resolve(r); });
+    post({ ...msg, req });
+  });
+}
+let toastTimer = 0;
+function toast(text, ok = true) {
+  const el = document.getElementById("toast");
+  el.textContent = text;
+  el.classList.toggle("err", !ok);
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), ok ? 3200 : 6000);
+}
+function setStatus(text, ok = true) {
+  document.getElementById("statusText").textContent = text;
+  document.getElementById("statusText").title = text;
+  document.getElementById("status").classList.toggle("err", !ok);
+}
+function flash(btn, text, ok) {
+  const lbl = btn.querySelector(".lbl") || btn;
+  if (!btn.dataset.label) btn.dataset.label = lbl.textContent;
+  lbl.textContent = text;
+  btn.classList.toggle("done", ok);
+  btn.classList.toggle("fail", !ok);
+  clearTimeout(btn._flash);
+  btn._flash = setTimeout(() => {
+    lbl.textContent = btn.dataset.label;
+    btn.classList.remove("done", "fail");
+  }, ok ? 1400 : 2600);
+}
+let items = [], filter = "all", current = null, groupedView = true, formattedView = true, shortSkillMode = false, loop10s = true;
+let shownSlug = null;
+let shownItem = null;   // the object the detail was last drawn from
+const closedCats = new Set();
+const thumbnails = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const video = entry.target;
+    if (entry.isIntersecting) {
+      if (!video.hasAttribute("src")) video.src = video.dataset.source;
+    } else {
+      releaseThumbnail(video);
+    }
+  }
+}, { root: document.getElementById("list"), rootMargin: "72px 0px" });
+
+// (item 24): cache bounded de pôster/frame por item e revisão (slug|rev|previewUrl),
+// mantendo a prévia instantânea mesmo quando releaseThumbnail libera o stream ao filtrar.
+const MAX_POSTER_CACHE = 48;
+const MAX_THUMB_CACHE = 48;
+const posterCache = new Map();
+const thumbnailCache = new Map();
+const thumbnailKey = item => item.slug + "\n" + (item.rev || "") + "\n" + item.previewUrl;
+
+function touchPoster(key, dataUrl) {
+  if (posterCache.has(key)) posterCache.delete(key);
+  posterCache.set(key, dataUrl);
+  while (posterCache.size > MAX_POSTER_CACHE) posterCache.delete(posterCache.keys().next().value);
+}
+
+function capturePoster(video, key) {
+  try {
+    const w = Math.min(240, video.videoWidth || 0), h = Math.round(w * ((video.videoHeight || 16) / Math.max(1, video.videoWidth || 9)));
+    if (!w || !h) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+    touchPoster(key, dataUrl);
+    video.poster = dataUrl;
+  } catch (e) { /* Ignore tainted or unready frames */ }
+}
+
+function releaseThumbnail(video) {
+  if (!video.hasAttribute("src")) return;
+  video.removeAttribute("src");
+  video.load();
+}
+
+function thumbnailFor(item) {
+  const key = thumbnailKey(item);
+  let video = thumbnailCache.get(key);
+  if (video) { thumbnailCache.delete(key); thumbnailCache.set(key, video); }
+  else {
+    video = makeThumbnail(item.previewUrl, key);
+    thumbnailCache.set(key, video);
+    while (thumbnailCache.size > MAX_THUMB_CACHE) {
+      const oldest = thumbnailCache.keys().next().value;
+      const dead = thumbnailCache.get(oldest);
+      thumbnailCache.delete(oldest);
+      if (dead && !dead.isConnected) releaseThumbnail(dead);
+    }
+  }
+  const cachedPoster = posterCache.get(key);
+  if (cachedPoster) video.poster = cachedPoster;
+  thumbnails.observe(video);
+  return video;
+}
+function pruneThumbnails() {
+  const live = new Set(items.filter(i => i.previewKind === "video" && i.previewUrl?.startsWith("https://media.quotadesk/")).map(thumbnailKey));
+  for (const [key, video] of thumbnailCache) {
+    if (!video.isConnected) releaseThumbnail(video);
+    if (!live.has(key)) { thumbnailCache.delete(key); posterCache.delete(key); }
+  }
+}
+
+function makeThumbnail(url, key) {
+  const video = document.createElement("video");
+  video.className = "card-mini";
+  video.preload = "metadata";
+  video.muted = true;
+  video.playsInline = true;
+  video.dataset.source = url;
+  video.dataset.posterKey = key;
+  video.setAttribute("aria-hidden", "true");
+  video.addEventListener("loadedmetadata", () => {
+    if (video.duration > 0.45) video.currentTime = 0.45;
+  });
+  video.addEventListener("seeked", () => {
+    if (!posterCache.has(key)) capturePoster(video, key);
+  });
+  return video;
+}
+
+const ORIGIN_LABELS = {
+  instalado: "Instalado neste PC",
+  padrao: "Catálogo QuotaDesk",
+  nuvem: "Nuvem QuotaDesk Pro",
+  meu: "Meu Arsenal Local"
+};
+const ORIGIN_SHORT = { instalado: "PC", padrao: "Padrão", nuvem: "Nuvem", meu: "Meu" };
+const TYPE_LABELS = { prompt: "PROMPT", skill: "SKILL", video: "VÍDEO", instrucao: "REGRA" };
+
+function updateCounts() {
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const matchQ = i => !q || (i.titulo + " " + i.resumo + " " + i.categoria + " " + i.slug + " " + (i.tags || []).join(" ")).toLowerCase().includes(q);
+  const allMatched = items.filter(matchQ);
+  document.getElementById("cntAll").textContent = allMatched.length;
+  document.getElementById("cntPrompt").textContent = allMatched.filter(i => i.tipo === "prompt").length;
+  document.getElementById("cntSkill").textContent = allMatched.filter(i => i.tipo === "skill").length;
+  document.getElementById("cntVideo").textContent = allMatched.filter(i => i.tipo === "video").length;
+  document.getElementById("cntInst").textContent = allMatched.filter(i => i.tipo === "instrucao").length;
+}
+
+function makeCard(item) {
+  const c = document.createElement("div");
+  c.className = "card" + (current && current.slug === item.slug ? " on" : "");
+  c.dataset.tipo = item.tipo || "prompt";
+  c.dataset.slug = item.slug;
+
+  const top = document.createElement("div");
+  top.className = "card-top";
+  const p = document.createElement("span");
+  p.className = "pill " + (item.tipo || "prompt");
+  p.textContent = TYPE_LABELS[item.tipo] || (item.tipo || "prompt").toUpperCase();
+  const slug = document.createElement("span");
+  slug.className = "cmd-slug";
+  slug.textContent = (item.tipo === "skill" || item.tipo === "video") ? "/" + item.slug : item.categoria || "Geral";
+  if (!(item.tipo === "skill" || item.tipo === "video")) slug.classList.add("cat");
+  top.append(p, slug);
+  if (item.previewUrl) {
+    const badge = document.createElement("span");
+    badge.className = "has-vid";
+    badge.title = item.previewKind === "video" ? "Prévia em vídeo disponível" : "Folha de prévia disponível";
+    badge.textContent = item.previewKind === "video" ? "▶" : "🖼";
+    top.appendChild(badge);
+  }
+  const orig = document.createElement("span");
+  orig.className = "origin-tag";
+  orig.textContent = ORIGIN_SHORT[item.origem] || item.origem || "Padrão";
+  top.appendChild(orig);
+
+  const b = document.createElement("b");
+  b.textContent = item.titulo;
+  const s = document.createElement("span");
+  s.textContent = item.resumo || "";
+
+  const body = document.createElement("div");
+  body.className = "card-body";
+  const copy = document.createElement("div");
+  copy.className = "card-copy";
+  copy.append(b, s);
+  body.append(copy);
+  c.append(top, body);
+  c.tabIndex = 0;
+  c.setAttribute("role", "button");
+  c.onclick = () => selectItem(item, true);
+  c.onkeydown = event => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      selectItem(item, true);
+    }
+  };
+  if (item.previewKind === "video" && item.previewUrl?.startsWith("https://media.quotadesk/")) {
+    body.append(thumbnailFor(item));
+  }
+  return c;
+}
+
+function renderList(keepScroll = false) {
+  updateCounts();
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  document.getElementById("clearQ").style.display = q ? "inline-flex" : "none";
+  const box = document.getElementById("list");
+  const scrollTop = keepScroll ? (box.offsetParent ? box.scrollTop : listScroll) : 0;
+  // Cached thumbnails keep their loaded frame when they come back; makeCard observes them again.
+  thumbnails.disconnect();
+  box.replaceChildren();
+  const visible = items.filter(i => {
+    if (filter !== "all" && i.tipo !== filter) return false;
+    if (!q) return true;
+    const hay = (i.titulo + " " + i.resumo + " " + i.categoria + " " + i.slug + " " + (i.tags || []).join(" ")).toLowerCase();
+    return hay.includes(q);
+  });
+
+  if (!current || !visible.some(i => i.slug === current.slug)) {
+    current = visible[0] || null;
+    loop10s = true;
+  } else current = visible.find(i => i.slug === current.slug);   // the new catalog's copy, not the old object
+
+  const cats = new Map();
+  for (const item of visible) {
+    const cat = item.categoria || "Geral";
+    if (!cats.has(cat)) cats.set(cat, []);
+    cats.get(cat).push(item);
+  }
+  document.getElementById("catSummary").textContent = `${visible.length} ITENS · ${cats.size} PASTAS`;
+
+  const flat = !groupedView || q.length > 0 || cats.size <= 1;
+  box.classList.toggle("flat", flat);
+  if (flat) {
+    for (const item of visible) box.appendChild(makeCard(item));
+  } else {
+    for (const [catName, list] of cats.entries()) {
+      const grp = document.createElement("div");
+      const hasCurrent = current && list.some(i => i.slug === current.slug);
+      const isClosed = closedCats.has(catName) && !hasCurrent;
+      grp.className = "cat-group" + (isClosed ? " closed" : "");
+
+      const head = document.createElement("button");
+      head.className = "cat-head";
+      // Catalog text is always text, never markup.
+      const chev = document.createElement("span");
+      chev.className = "chev";
+      chev.textContent = "▾";
+      const name = document.createElement("span");
+      name.className = "cat-name";
+      name.textContent = "📁 " + catName;
+      name.title = catName;
+      const cnt = document.createElement("span");
+      cnt.className = "cnt";
+      cnt.textContent = String(list.length);
+      head.append(chev, name, cnt);
+      head.onclick = () => {
+        if (grp.classList.toggle("closed")) closedCats.add(catName);
+        else closedCats.delete(catName);
+      };
+
+      const body = document.createElement("div");
+      body.className = "cat-body";
+      for (const item of list) body.appendChild(makeCard(item));
+
+      grp.append(head, body);
+      box.appendChild(grp);
+    }
+  }
+  pruneThumbnails();
+  box.scrollTop = scrollTop;
+  listScroll = scrollTop;
+  // Redraw only when another item or another revision of it is up: a new catalog with the same item keeps
+  // the detail and its preview playing, and just adopts the new object.
+  if (!current || !shownItem || current.slug !== shownItem.slug || (current.rev || "") !== (shownItem.rev || "")) renderDetail();
+  else shownItem = current;
+}
+
+function selectItem(item, open = false) {
+  if (current?.slug !== item.slug) loop10s = true;
+  current = item;
+  for (const el of document.querySelectorAll("#list .card")) {
+    el.classList.toggle("on", el.dataset.slug === item.slug);
+  }
+  renderDetail();
+  if (open) showDetail();
+}
+
+// Narrow window: the list and the selected item take turns on the same space.
+const narrow = window.matchMedia("(max-width: 999px)");
+let listScroll = 0;
+function showDetail() {
+  if (!narrow.matches || document.body.classList.contains("show-detail")) return;
+  listScroll = document.getElementById("list").scrollTop;
+  document.body.classList.add("show-detail");
+  document.getElementById("detailScroll").scrollTop = 0;
+  document.getElementById("backBtn").focus({ preventScroll: true });
+}
+function showList() {
+  if (!document.body.classList.contains("show-detail")) return;
+  document.body.classList.remove("show-detail");
+  const box = document.getElementById("list");
+  box.scrollTop = listScroll;
+  const card = current && [...box.querySelectorAll(".card")].find(el => el.dataset.slug === current.slug);
+  card?.focus({ preventScroll: true });
+}
+
+function stripYamlFrontmatter(raw) {
+  const t = String(raw || "").trimStart();
+  if (!t.startsWith("---")) return raw || "";
+  const end = t.indexOf("\n---", 3);
+  return end >= 0 ? t.slice(end + 4).trimStart() : (raw || "");
+}
+
+function makePreviewVideo(url, short) {
+  const video = document.createElement("video");
+  video.src = url;
+  video.preload = "metadata";
+  video.autoplay = true;
+  video.muted = short;
+  video.loop = short;
+  video.playsInline = true;
+  if (short) video.ontimeupdate = () => {
+    if (video.currentTime >= 10) video.currentTime = 0;
+  };
+  return video;
+}
+
+// The preview is rebuilt only when the item, its revision or the 10 s / full choice changes: switching the
+// formatted/raw view or a new catalog no longer restarts the video.
+let previewKey = null;
+function renderPreview() {
+  const key = current ? [current.slug, current.rev || "", current.previewUrl || "", current.previewKind || "", current.tipo || "", loop10s].join("|") : "";
+  if (key === previewKey) return;
+  previewKey = key;
+  const grid = document.getElementById("topGrid");
+  const card = document.getElementById("previewCard");
+  const stage = document.getElementById("previewStage");
+  const loopBtn = document.getElementById("loopToggle");
+  const titleEl = document.getElementById("previewTitle");
+  const caption = document.getElementById("previewCaption");
+  stage.replaceChildren();
+  caption.textContent = current?.previewTitle || "";
+  caption.hidden = !current?.previewTitle;
+
+  const isVideoStyle = current && (current.previewUrl || current.tipo === "video");
+  if (!isVideoStyle) {
+    card.hidden = true;
+    grid.classList.remove("with-preview");
+    return;
+  }
+
+  card.hidden = false;
+  grid.classList.add("with-preview");
+
+  if (current.previewUrl && current.previewKind === "video") {
+    titleEl.textContent = loop10s ? (current.previewTitle ? "Exemplo do estúdio" : "Referência em vídeo") : "Vídeo completo";
+    loopBtn.hidden = false;
+    loopBtn.textContent = loop10s ? "Ver completo" : "Voltar à prévia";
+    const v = makePreviewVideo(current.previewUrl, loop10s);
+    v.controls = true;
+    v.onerror = () => {
+      const message = document.createElement("p");
+      message.className = "preview-caption";
+      message.textContent = "Não foi possível reproduzir este arquivo.";
+      stage.replaceChildren(message);
+      loopBtn.hidden = true;
+    };
+    stage.appendChild(v);
+    if (!loop10s) v.play().catch(() => { /* The controls remain available when autoplay with sound is blocked. */ });
+  } else if (current.previewUrl && current.previewKind === "image") {
+    titleEl.textContent = "🖼 REFERÊNCIA VISUAL";
+    loopBtn.hidden = true;
+    const img = document.createElement("img");
+    img.src = current.previewUrl;
+    img.alt = current.titulo;
+    stage.appendChild(img);
+  } else {
+    titleEl.textContent = "🎬 PRÉVIA DO ESTILO";
+    loopBtn.hidden = true;
+    const empty = document.createElement("div");
+    empty.className = "preview-empty";
+    const msg = document.createElement("span");
+    // listas opcionais de slugs: itens que não geram vídeo próprio e itens que dependem de download.
+    const ANALISE = [];
+    const BAIXAR = [];
+    msg.textContent = ANALISE.includes(current.slug)
+      ? "Esta skill analisa ou planeja e não gera um vídeo próprio: não há prévia para mostrar."
+      : BAIXAR.includes(current.slug)
+        ? "Este item só renderiza depois de baixar as dependências dele. O botão pede ao Claude, que lista o download antes de rodar."
+        : "Este item ainda não tem prévia.";
+    const gen = document.createElement("button");
+    gen.hidden = ANALISE.includes(current.slug) || current.tipo !== "video";
+    gen.className = "ag-btn video";
+    gen.title = "Põe o pedido no rascunho do Claude; você revisa e envia.";
+    const genLbl = document.createElement("span");
+    genLbl.className = "lbl";
+    genLbl.textContent = "🎬 Pedir piloto de 10 s no Claude";
+    gen.append(genLbl);
+    gen.onclick = () => useIn("claude", gen, "pilot");
+    empty.append(msg, gen);
+    stage.appendChild(empty);
+  }
+}
+
+// the app learns the slug AND the revision drawn; actions repeat both, so a catalog that changed in
+// between is refused ("O item mudou; abra de novo") instead of acting on content the page never showed.
+function announceShown() {
+  const key = current ? current.slug + "|" + (current.rev || "") : null;
+  if (key === shownSlug) return;
+  shownSlug = key;
+  post({ t: "show", slug: current?.slug || "", rev: current?.rev || "" });
+}
+function shownRef() {
+  return { slug: current?.slug || "", rev: current?.rev || "" };
+}
+
+function renderDetail() {
+  shownItem = current;
+  announceShown();
+  const skillLike = current && (current.tipo === "skill" || current.tipo === "video");
+  document.getElementById("injectMode").hidden = !skillLike;
+  for (const id of ["aClaude", "aCodex", "aMesa", "aCopy", "aExport"]) document.getElementById(id).disabled = !current;
+  if (!current) {
+    const none = !items.length;
+    document.getElementById("dTitle").textContent = none ? "Seu Arsenal está vazio" : "Nenhum item encontrado";
+    document.getElementById("dDesc").textContent = none ? "Clique em Sincronizar para buscar neste computador as suas skills, regras, agentes, comandos, CLAUDE.md e AGENTS.md. Nada sai daqui." : "Tente outro termo de busca ou filtro.";
+    document.getElementById("dBody").textContent = "";
+    document.getElementById("dFormatted").replaceChildren();
+    document.getElementById("dTags").replaceChildren();
+    document.getElementById("dPath").hidden = true;
+    document.getElementById("aReveal").hidden = true;
+    document.getElementById("bCat").textContent = "Arsenal";
+    document.getElementById("bTitle").textContent = "Nenhum item";
+    document.getElementById("barSlug").textContent = "—";
+    renderPreview();
+    return;
+  }
+  const tipo = current.tipo || "prompt";
+  document.getElementById("heroCard").dataset.tipo = tipo;
+  const pill = document.getElementById("dPill");
+  pill.className = "pill " + tipo;
+  pill.textContent = TYPE_LABELS[tipo] || tipo.toUpperCase();
+  document.getElementById("dCat").textContent = current.categoria || "Geral";
+  document.getElementById("dOrigin").textContent = ORIGIN_LABELS[current.origem] || ("Origem: " + (current.origem || "padrão"));
+  document.getElementById("bCat").textContent = current.categoria || "Geral";
+  document.getElementById("bTitle").textContent = current.titulo;
+  document.getElementById("barSlug").textContent = (tipo === "skill" || tipo === "video") ? "/" + current.slug : current.slug;
+
+  const pathEl = document.getElementById("dPath");
+  const revealBtn = document.getElementById("aReveal");
+  if (current.caminho) {
+    pathEl.hidden = false;
+    pathEl.textContent = current.caminho;
+    pathEl.title = current.caminho;
+    revealBtn.hidden = false;
+  } else {
+    pathEl.hidden = true;
+    revealBtn.hidden = true;
+  }
+
+  document.getElementById("dTitle").textContent = current.titulo;
+  document.getElementById("dDesc").textContent = current.resumo || "";
+
+  const rawText = current.conteudo || "";
+  document.getElementById("dBody").textContent = rawText;
+  const cleanMd = stripYamlFrontmatter(rawText);
+  const formatted = document.getElementById("dFormatted");
+  // markdown.js escapes the text before adding its own tags; without it, the content stays plain text.
+  if (typeof markdown === "function") formatted.innerHTML = markdown(cleanMd);
+  else {
+    const pre = document.createElement("pre");
+    pre.textContent = cleanMd;
+    formatted.replaceChildren(pre);
+  }
+  formatted.hidden = !formattedView;
+  document.getElementById("dBody").hidden = formattedView;
+
+  const tags = document.getElementById("dTags");
+  tags.replaceChildren();
+  for (const t of (current.tags || [])) {
+    const s = document.createElement("span");
+    s.className = "tag";
+    s.textContent = "#" + t;
+    s.title = "Buscar " + t;
+    s.onclick = () => { document.getElementById("q").value = t; renderList(); showList(); };
+    tags.appendChild(s);
+  }
+  renderPreview();
+}
+
+function payloadMode() {
+  return shortSkillMode && current && (current.tipo === "skill" || current.tipo === "video") ? "short" : "full";
+}
+
+function buildPayloadText(mode = payloadMode()) {
+  if (!current) return "";
+  if (mode === "short") {
+    return `Use a skill /${current.slug} (${current.titulo})${current.resumo ? " — " + current.resumo : ""}\n\nPedido: `;
+  }
+  if (mode === "slug") return (current.tipo === "skill" || current.tipo === "video") ? "/" + current.slug : current.slug;
+  return stripYamlFrontmatter(current.conteudo || "");
+}
+
+// The app builds the text from its own catalog; the page only says which item and which form.
+async function useIn(target, btn, mode = payloadMode()) {
+  if (!current) return;
+  btn.disabled = true;
+  const r = await call({ t: "use", target, ...shownRef(), mode });
+  btn.disabled = false;
+  flash(btn, r.ok ? "✓ Inserido" : "✕ Não inseriu", r.ok);
+  toast(r.text, r.ok);
+}
+
+async function copyCurrent(mode, btn) {
+  if (!current) return;
+  let r;
+  try {
+    // A pending permission must not leave the button hanging: after 1.5 s the app's clipboard takes over.
+    await Promise.race([
+      navigator.clipboard.writeText(buildPayloadText(mode)),
+      new Promise((_, fail) => setTimeout(() => fail(new Error("timeout")), 1500))
+    ]);
+    r = { ok: true, text: "Copiado para a área de transferência." };
+  } catch {
+    // The page may not reach the clipboard; the app tries with Windows' own clipboard.
+    r = await call({ t: "copy", ...shownRef(), mode });
+  }
+  if (btn) flash(btn, r.ok ? "✓ Copiado" : "✕ Não copiou", r.ok);
+  if (!r.ok || !btn) toast(r.text, r.ok);
+  return r;
+}
+
+function applyLogos(logos) {
+  if (!logos) return;
+  const setLogo = (btnId, src) => {
+    if (!src) return;
+    const btn = document.getElementById(btnId);
+    if (!btn || btn.querySelector("img")) return;
+    const dot = btn.querySelector(".dot");
+    const img = document.createElement("img");
+    img.src = src; img.alt = "";
+    if (dot) dot.replaceWith(img); else btn.prepend(img);
+  };
+  setLogo("aClaude", logos.claude);
+  setLogo("aCodex", logos.codex);
+}
+
+for (const b of document.querySelectorAll(".flt")) {
+  b.onclick = () => {
+    for (const x of document.querySelectorAll(".flt")) x.classList.remove("on");
+    b.classList.add("on");
+    filter = b.dataset.t;
+    renderList();
+  };
+}
+let searchTimer = 0;      // the list follows the search a moment after the last key, not at every key
+document.getElementById("q").oninput = () => { clearTimeout(searchTimer); searchTimer = setTimeout(renderList, 120); };
+document.getElementById("clearQ").onclick = () => { document.getElementById("q").value = ""; renderList(); };
+document.getElementById("viewCats").onclick = () => {
+  groupedView = true;
+  document.getElementById("viewCats").classList.add("on");
+  document.getElementById("viewFlat").classList.remove("on");
+  renderList();
+};
+document.getElementById("viewFlat").onclick = () => {
+  groupedView = false;
+  document.getElementById("viewFlat").classList.add("on");
+  document.getElementById("viewCats").classList.remove("on");
+  renderList();
+};
+document.getElementById("vFmt").onclick = () => {
+  formattedView = true;
+  document.getElementById("vFmt").classList.add("on");
+  document.getElementById("vRaw").classList.remove("on");
+  renderDetail();
+};
+document.getElementById("vRaw").onclick = () => {
+  formattedView = false;
+  document.getElementById("vRaw").classList.add("on");
+  document.getElementById("vFmt").classList.remove("on");
+  renderDetail();
+};
+document.getElementById("mFull").onclick = () => {
+  shortSkillMode = false;
+  document.getElementById("mFull").classList.add("on");
+  document.getElementById("mShort").classList.remove("on");
+};
+document.getElementById("mShort").onclick = () => {
+  shortSkillMode = true;
+  document.getElementById("mShort").classList.add("on");
+  document.getElementById("mFull").classList.remove("on");
+};
+document.getElementById("loopToggle").onclick = () => {
+  loop10s = !loop10s;
+  renderPreview();
+};
+document.getElementById("syncBtn").onclick = async () => {
+  const btn = document.getElementById("syncBtn");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  setStatus("Sincronizando catálogo…");
+  const r = await call({ t: "sync" }, 60000);
+  btn.disabled = false;
+  setStatus(r.text, r.ok);
+  if (!r.ok) toast(r.text, false);
+};
+document.getElementById("aClaude").onclick = e => useIn("claude", e.currentTarget);
+document.getElementById("aCodex").onclick = e => useIn("codex", e.currentTarget);
+document.getElementById("aMesa").onclick = e => useIn("mesa", e.currentTarget);
+document.getElementById("aCopy").onclick = e => copyCurrent(payloadMode(), e.currentTarget);
+document.getElementById("barSlug").onclick = async () => {
+  if (!current) return;
+  const el = document.getElementById("barSlug");
+  const txt = buildPayloadText("slug");
+  const r = await copyCurrent("slug", null);
+  el.textContent = (r?.ok ? "✓ " : "✕ ") + txt;
+  setTimeout(() => { if (current) el.textContent = buildPayloadText("slug"); }, 1100);
+};
+document.getElementById("aReveal").onclick = async () => {
+  if (!current?.caminho) return;
+  const r = await call({ t: "reveal", ...shownRef() });
+  if (!r.ok) toast(r.text, false);
+};
+document.getElementById("aExport").onclick = async () => {
+  if (!current) return;
+  // No time limit: the app waits for the folder dialog.
+  const r = await call({ t: "export", ...shownRef() }, 0);
+  setStatus(r.text, r.ok || r.text.startsWith("Exportação cancelada"));
+  toast(r.text, r.ok);
+};
+// Code blocks of the formatted view carry a "copiar" button (markdown.js).
+document.getElementById("dFormatted").addEventListener("click", async e => {
+  const btn = e.target.closest("pre .copy");
+  if (!btn) return;
+  const code = btn.parentElement.querySelector("code")?.textContent || "";
+  try {
+    await navigator.clipboard.writeText(code);
+    btn.textContent = "copiado";
+  } catch {
+    btn.textContent = "não copiou";
+    toast("Não deu para copiar este trecho. Selecione o texto e use Ctrl+C.", false);
+  }
+  setTimeout(() => btn.textContent = "copiar", 1400);
+});
+document.getElementById("backBtn").onclick = showList;
+
+function setFormMsg(text) { document.getElementById("nMsg").textContent = text || ""; }
+// The form keeps the keyboard inside it while open and gives the focus back where it was.
+let modalReturn = null;
+function openModal() {
+  setFormMsg("");
+  modalReturn = document.activeElement;
+  document.getElementById("modal").classList.add("open");
+  document.getElementById("nTitulo").focus();
+}
+function closeModal() {
+  if (document.getElementById("nSave").disabled) return;   // a save in progress decides by itself
+  document.getElementById("modal").classList.remove("open");
+  if (modalReturn && document.contains(modalReturn)) modalReturn.focus();
+  modalReturn = null;
+}
+document.getElementById("modal").addEventListener("keydown", e => {
+  if (!document.getElementById("modal").classList.contains("open")) return;
+  if (e.key === "Escape") { e.preventDefault(); closeModal(); return; }
+  if (e.key !== "Tab") return;
+  const all = [...document.getElementById("modal").querySelectorAll("input, textarea, select, button")].filter(x => !x.disabled && x.offsetParent);
+  if (!all.length) return;
+  const first = all[0], last = all[all.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+});
+document.getElementById("newBtn").onclick = openModal;
+document.getElementById("nCancel").onclick = closeModal;
+document.getElementById("nSave").onclick = async () => {
+  const save = document.getElementById("nSave");
+  const titulo = document.getElementById("nTitulo").value.trim();
+  const conteudo = document.getElementById("nConteudo").value.trim();
+  if (!titulo || !conteudo) {
+    setFormMsg("Preencha o título e o conteúdo.");
+    document.getElementById(titulo ? "nConteudo" : "nTitulo").focus();
+    return;
+  }
+  setFormMsg("");
+  save.disabled = true;
+  save.textContent = "Salvando…";
+  const r = await call({
+    t: "add",
+    titulo,
+    tipo: document.getElementById("nTipo").value,
+    categoria: document.getElementById("nCat").value.trim() || "Pessoal",
+    resumo: document.getElementById("nResumo").value.trim(),
+    conteudo
+  });
+  save.disabled = false;
+  save.textContent = "Salvar no meu Arsenal";
+  // The text is cleared only after the app confirms it is on disk.
+  if (!r.ok) { setFormMsg(r.text); return; }
+  document.getElementById("nTitulo").value = "";
+  document.getElementById("nResumo").value = "";
+  document.getElementById("nConteudo").value = "";
+  closeModal();   // same close as Cancel, so the focus goes back
+  toast(r.text, true);
+  const saved = r.slug && items.find(i => i.slug === r.slug);
+  const card = saved && [...document.querySelectorAll("#list .card")].find(el => el.dataset.slug === saved.slug);
+  if (card) { selectItem(saved); card.scrollIntoView({ block: "nearest" }); }
+};
+
+window.addEventListener("keydown", e => {
+  // Page shortcuts stay off while the form is open; only Escape (if the form did not take it) closes it.
+  if (document.getElementById("modal").classList.contains("open")) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") e.preventDefault();
+    else if (e.key === "Escape" && !e.defaultPrevented) closeModal();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+    e.preventDefault();
+    showList();
+    const q = document.getElementById("q");
+    q.focus(); q.select();
+  }
+});
+
+window.chrome?.webview?.addEventListener("message", e => {
+  const m = e.data;
+  if (!m) return;
+  if (m.t === "items") {
+    items = m.items || [];
+    if (m.logos) applyLogos(m.logos);
+    if (m.status) setStatus(m.status);
+    renderList(true);
+  } else if (m.t === "status" && m.text) {
+    setStatus(m.text);
+  } else if (m.t === "result") {
+    const done = m.req && pending.get(m.req);
+    if (done) { pending.delete(m.req); done({ ok: !!m.ok, text: m.text || "", slug: m.slug || null }); }
+    else if (m.text && !m.ok) toast(m.text, false);
+  }
+});
+post({ t: "ready" });
+</script>
+</body>
+</html>

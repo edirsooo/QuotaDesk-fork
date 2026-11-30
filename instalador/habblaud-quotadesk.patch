@@ -1,0 +1,2488 @@
+diff --git a/client/src/app.ts b/client/src/app.ts
+index fedbd25659c021f858a17cbe5d534eb8e805c297..5f954af179655ffedfedad9bbaa3f07e56c9cad9 100644
+--- a/client/src/app.ts
++++ b/client/src/app.ts
+@@ -4,6 +4,7 @@ import { loadAccess } from './net/access';
+ import { OfficeStore } from './net/store';
+ import { createWorld, type WorldApi } from './world';
+ import { createUI } from './ui';
++import './quotadesk'; // quotadesk
+ import type { CitySceneHost } from './ui/world/scene-switch';
+ import type { CityScene } from './world/city';
+ import { migrateLegacyKeys, safeLocalStorage } from './ui/prefs';
+diff --git a/client/src/quotadesk/antigravity.png b/client/src/quotadesk/antigravity.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c68ca220b3ef514e702320b8d420227f32cb1636
+GIT binary patch
+literal 5927
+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
+JPDHLkV1j*fW-R~!
+
+literal 0
+HcmV?d00001
+
+diff --git a/client/src/quotadesk/camera-ui.ts b/client/src/quotadesk/camera-ui.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1275444ca548b5f9c2c66228e38a596c94807c32
+--- /dev/null
++++ b/client/src/quotadesk/camera-ui.ts
+@@ -0,0 +1,125 @@
++// Botão e configurações da câmera automática, e a regra de "quem manda é a pessoa": qualquer clique, rolagem ou tecla,
++// um agente selecionado ou um campo em uso fazem a câmera esperar.
++import type { AgentInfo } from '../../../shared/types';
++import { segmented, switchRow } from '../ui/settings';
++import type { WorldApi } from '../world/api';
++import { AutoCamera, HANDS_OFF_MS, PACE_MS, type Pace } from './camera';
++
++const KEY = 'quotadesk.camera';
++const STEP_MS = 500;
++const GLIDE_MS = 1100;
++const ICON =
++  '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="4" width="8.5" height="8" rx="1.8"/><path d="M10 7.2l4.5-2.4v6.4L10 8.8z"/></svg>';
++
++export interface CameraStore {
++  snapshot?: { agents: readonly AgentInfo[] } | null;
++  replaying?: boolean;
++  connection?: string;
++}
++
++interface Saved {
++  on: boolean;
++  pace: Pace;
++}
++
++function load(): Saved {
++  try {
++    const o = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Saved> | null;
++    return { on: o?.on === true, pace: o?.pace && Object.hasOwn(PACE_MS, o.pace) ? o.pace : 'normal' };
++  } catch {
++    return { on: false, pace: 'normal' };
++  }
++}
++
++export function setUpCamera(ui: HTMLElement, store: CameraStore, world: WorldApi): void {
++  const saved = load();
++  const camera = new AutoCamera();
++  let handsOff = 0;
++  let paused = false;
++
++  const button = document.createElement('button');
++  button.type = 'button';
++  button.className = 'ui-icon-btn qd-cam-btn';
++  button.innerHTML = ICON;
++  button.setAttribute('aria-label', 'Câmera automática');
++
++  const toggle = switchRow('Câmera automática', 'Passa sozinha por quem está trabalhando ou precisa de você. Se você mexer, ela espera e depois volta.', () => set({ on: !saved.on }));
++  const pace = segmented<Pace>('Tempo em cada personagem', [['calm', '20 s'], ['normal', '12 s'], ['fast', '6 s']], (v) => set({ pace: v }));
++
++  const paint = () => {
++    button.setAttribute('aria-pressed', String(saved.on));
++    button.classList.toggle('is-on', saved.on);
++    button.classList.toggle('is-paused', saved.on && paused);
++    button.title = !saved.on ? 'Câmera automática: desligada' : paused ? 'Câmera automática: esperando você (clique para desligar)' : 'Câmera automática: ligada (clique para desligar)';
++    toggle.btn.setAttribute('aria-checked', String(saved.on));
++    pace.row.hidden = !saved.on;
++    pace.set(saved.pace);
++  };
++
++  const set = (patch: Partial<Saved>) => {
++    const was = saved.on;
++    Object.assign(saved, patch);
++    try {
++      localStorage.setItem(KEY, JSON.stringify(saved));
++    } catch {
++      // sem armazenamento: vale só agora
++    }
++    if (saved.on && !was) {
++      // Ligou: vale já, mesmo com um agente aberto (os detalhes fecham).
++      handsOff = 0;
++      paused = false;
++      camera.restart();
++      if (world.getSelection()) world.select(null);
++    } else if (!saved.on && was && camera.current) world.overview();
++    paint();
++    if (saved.on) tick();
++  };
++  button.addEventListener('click', () => set({ on: !saved.on }));
++
++  // O clique no próprio botão e na chave não conta como "mexeu".
++  const mine = (e: Event) => e.target instanceof Node && (button.contains(e.target) || toggle.row.contains(e.target) || pace.row.contains(e.target));
++  const touched = (e: Event) => {
++    if (saved.on && !mine(e)) handsOff = Date.now() + HANDS_OFF_MS;
++  };
++  for (const type of ['pointerdown', 'wheel', 'keydown', 'touchmove'] as const) addEventListener(type, touched, { capture: true, passive: true });
++  addEventListener('pointermove', (e) => e.buttons !== 0 && touched(e), { capture: true, passive: true });
++
++  const writing = () => {
++    const f = document.activeElement;
++    return (f instanceof HTMLInputElement && f.type !== 'checkbox' && f.type !== 'range') || f instanceof HTMLTextAreaElement || (f instanceof HTMLElement && f.isContentEditable);
++  };
++  const busy = () =>
++    Date.now() < handsOff || !!world.getSelection() || writing() || !!document.querySelector('dialog[open], [aria-modal="true"]:not([hidden]), .ui-pty:not([hidden])');
++
++  // Fora da tela, na cidade, no timelapse ou sem conexão a câmera nem pensa.
++  const away = () => document.hidden || store.replaying === true || store.connection === 'connecting' || store.connection === 'closed' || ui.classList.contains('is-city');
++
++  function tick(): void {
++    if (!saved.on || away()) return;
++    const agents = store.snapshot?.agents;
++    if (!agents) return;
++    const wait = busy();
++    if (wait !== paused) {
++      paused = wait;
++      if (!wait) camera.restart();
++      paint();
++    }
++    if (wait) return;
++    const move = camera.step(Date.now(), agents, saved.pace, !!camera.current && !!world.screenPositionOf(camera.current));
++    if (move === 'overview') world.overview();
++    else if (move) world.focusAgent(move.to, { follow: true, ms: matchMedia('(prefers-reduced-motion: reduce)').matches ? 1 : GLIDE_MS });
++  }
++
++  ui.querySelector('.ui-topbar__right .ui-btn-group:first-child')?.append(button);
++  const office = ui.querySelectorAll('#ui-settings .ui-set-group')[1] ?? document.querySelectorAll('#ui-settings .ui-set-group')[1];
++  if (office) {
++    const group = document.createElement('div');
++    group.className = 'ui-set-group qd-cam-group';
++    const title = document.createElement('h3');
++    title.textContent = 'Câmera';
++    group.append(title, toggle.row, pace.row);
++    office.after(group);
++  }
++  paint();
++  setInterval(tick, STEP_MS);
++}
+diff --git a/client/src/quotadesk/camera.ts b/client/src/quotadesk/camera.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8325a09ee3b189f42dd2522faea407c5f039757
+--- /dev/null
++++ b/client/src/quotadesk/camera.ts
+@@ -0,0 +1,117 @@
++// Câmera automática (personalização local do QuotaDesk): escolhe quem mostrar. Puro, sem DOM: testado em camera.test.ts.
++import type { AgentInfo } from '../../../shared/types';
++
++export type Pace = 'calm' | 'normal' | 'fast';
++/** Tempo em cada personagem. */
++export const PACE_MS: Record<Pace, number> = { calm: 20_000, normal: 12_000, fast: 6_000 };
++/** Mexeu em alguma coisa: a câmera espera este tempo sem nada antes de voltar. */
++export const HANDS_OFF_MS = 15_000;
++/** Ninguém é trocado antes disto, nem por um pedido novo (senão a tela pula). */
++const MIN_STAY_MS = 3_000;
++/** Parou de trabalhar: fica mais um pouco para dar para ver o que terminou. */
++const LINGER_MS = 3_000;
++/** Foi até ele e não apareceu (elevador, porta): tenta outro. */
++const LOST_MS = 4_000;
++
++type Who = Pick<AgentInfo, 'id' | 'status' | 'statusSince'>;
++export type Move = { to: string } | 'overview' | null;
++
++const active = (a: Who): boolean => a.status === 'working' || a.status === 'waiting' || a.status === 'shell';
++
++export class AutoCamera {
++  current: string | null = null;
++  private since = 0;
++  private restSince: number | null = null;
++  private lostSince: number | null = null;
++  private wide = false;
++  /** Quando cada um foi mostrado pela última vez (ordem do rodízio). */
++  private shown = new Map<string, number>();
++  /** Esperas já mostradas na hora: o mesmo pedido não fura a fila duas vezes. */
++  private called = new Set<string>();
++  private primed = false;
++
++  /** Recomeça (ligou agora, ou voltou depois de a pessoa mexer): a próxima escolha sai na hora. */
++  restart(): void {
++    this.current = null;
++    this.since = 0;
++    this.restSince = this.lostSince = null;
++    this.wide = false;
++  }
++
++  /** `visible`: o personagem atual está aparecendo na tela. Devolve para onde ir agora, ou null para ficar. */
++  step(now: number, agents: readonly Who[], pace: Pace, visible: boolean): Move {
++    const live = agents.filter(active);
++    const ids = new Set(agents.map((a) => a.id));
++    for (const id of this.shown.keys()) if (!ids.has(id)) this.shown.delete(id);
++    const calls = live.filter((a) => a.status === 'waiting');
++    const key = (a: Who) => `${a.id}|${a.statusSince}`;
++    const keys = new Set(calls.map(key));
++    for (const k of this.called) if (!keys.has(k)) this.called.delete(k);
++    // Quem já esperava quando a câmera ligou entra no rodízio como os outros.
++    if (!this.primed) for (const k of keys) this.called.add(k);
++    this.primed = true;
++
++    if (!live.length) {
++      if (this.wide) return null;
++      if (this.current !== null) {
++        this.restSince ??= now;
++        if (now - this.restSince < LINGER_MS) return null;
++      }
++      this.restart();
++      this.wide = true;
++      return 'overview';
++    }
++    this.wide = false;
++
++    const stay = now - this.since;
++    const here = live.find((a) => a.id === this.current);
++    if (here) this.restSince = null;
++    if (this.current !== null && !visible) this.lostSince ??= now;
++    else this.lostSince = null;
++    const lost = this.lostSince !== null && now - this.lostSince >= LOST_MS;
++
++    if (this.current === null || stay >= MIN_STAY_MS) {
++      const call = calls.find((a) => !this.called.has(key(a)));
++      if (call) {
++        this.called.add(key(call));
++        if (call.id !== this.current) return this.go(call.id, now);
++        this.since = now; // já estava nele: ganha o tempo inteiro para ser visto
++        return null;
++      }
++    }
++    if (this.current !== null && !lost) {
++      if (here) {
++        if (stay < PACE_MS[pace]) return null;
++      } else {
++        this.restSince ??= now;
++        if (now - this.restSince < LINGER_MS) return null;
++      }
++    }
++    // Rodízio: quem está há mais tempo sem aparecer; esperando shell só quando não há mais ninguém.
++    const busy = live.filter((a) => a.status !== 'shell');
++    const pool = busy.length ? busy : live;
++    const others = pool.filter((a) => a.id !== this.current);
++    if (!others.length) {
++      if (here && !lost) {
++        this.since = now;
++        return null;
++      }
++      if (here) {
++        // Só ele, e sem aparecer: mostra o prédio e tenta de novo depois.
++        this.lostSince = now;
++        return 'overview';
++      }
++    }
++    const last = (a: Who) => this.shown.get(a.id) ?? 0;
++    const next = [...(others.length ? others : pool)].sort((a, b) => last(a) - last(b) || a.statusSince - b.statusSince || (a.id < b.id ? -1 : 1))[0];
++    return next ? this.go(next.id, now) : null;
++  }
++
++  private go(id: string, now: number): Move {
++    this.current = id;
++    this.since = now;
++    this.restSince = this.lostSince = null;
++    this.shown.set(id, now);
++    return { to: id };
++  }
++}
+diff --git a/client/src/quotadesk/claude.png b/client/src/quotadesk/claude.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3104de4e47060ef9929bfd84b7766cd0a07f428
+GIT binary patch
+literal 2983
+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
+
+literal 0
+HcmV?d00001
+
+diff --git a/client/src/quotadesk/codex.png b/client/src/quotadesk/codex.png
+new file mode 100644
+index 0000000000000000000000000000000000000000..86ac6f3703d3c2a1d4f54e11ef219975a6dd8333
+GIT binary patch
+literal 7431
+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
+FV1lU!X1o9Z
+
+literal 0
+HcmV?d00001
+
+diff --git a/client/src/quotadesk/index.ts b/client/src/quotadesk/index.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..20faca48bee8ac707283eb3a4942de60c9427c63
+--- /dev/null
++++ b/client/src/quotadesk/index.ts
+@@ -0,0 +1,124 @@
++// A cara do QuotaDesk no Habblaud (personalização local, 29/11/2026). Tudo aqui é acréscimo: se algo falhar, a página
++// volta ao visual original. Animações, personagens e o escritório não são tocados.
++import './quotadesk.css';
++import { setUpCamera, type CameraStore } from './camera-ui';
++import { logoReady } from './logos';
++import { setUpTextSize } from './text-size';
++import type { WorldApi } from '../world/api';
++
++const KEY = 'quotadesk.mais';
++const MORE_ICON =
++  '<svg class="qd-more-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="3" cy="8" r="1.5" fill="currentColor"/><circle cx="8" cy="8" r="1.5" fill="currentColor"/><circle cx="13" cy="8" r="1.5" fill="currentColor"/></svg>';
++
++const root = document.documentElement;
++
++function stored(): boolean {
++  try {
++    return localStorage.getItem(KEY) === '1';
++  } catch {
++    return false;
++  }
++}
++
++/** Botões do dia a dia ficam à mostra; os outros atrás de "Mais". Quem não for reconhecido continua à mostra. */
++function foldExtras(ui: HTMLElement, panels: HTMLElement): void {
++  const labelled = (start: string) => [...panels.querySelectorAll<HTMLElement>('button')].filter((b) => (b.getAttribute('aria-label') ?? b.title).startsWith(start));
++  const extras = [
++    ...panels.querySelectorAll<HTMLElement>('.ui-hist-btn, .ui-btn-timelapse, .ui-btn-world, .ui-btn-spawn, .ui-scene-btn'),
++    ...labelled('Meu dia'),
++    ...labelled('Ajuda'),
++  ];
++  for (const b of extras) b.classList.add('qd-extra');
++  const more = document.createElement('button');
++  more.type = 'button';
++  more.className = 'ui-icon-btn qd-more-btn';
++  more.innerHTML = `${MORE_ICON}<span class="qd-more-btn__text"></span>`;
++  const text = more.querySelector('span')!;
++  const apply = (open: boolean) => {
++    ui.classList.toggle('qd-more', open);
++    more.setAttribute('aria-expanded', String(open));
++    more.title = open ? 'Mostrar só o essencial' : 'Mostrar tudo: zoom, histórico, meu dia, timelapse, ajuda e detalhes';
++    text.textContent = open ? 'Menos' : 'Mais';
++    more.setAttribute('aria-label', text.textContent);
++  };
++  apply(stored());
++  more.addEventListener('click', () => {
++    const open = !ui.classList.contains('qd-more');
++    apply(open);
++    try {
++      localStorage.setItem(KEY, open ? '1' : '0');
++    } catch {
++      // sem armazenamento: vale só agora
++    }
++  });
++  panels.append(more);
++}
++
++/** A barra pode ter uma, duas ou três linhas: os painéis começam sempre logo abaixo dela. */
++function followBar(ui: HTMLElement, bar: HTMLElement): void {
++  let last = 0;
++  new ResizeObserver(() => {
++    const height = Math.round(bar.offsetHeight);
++    if (!height || height === last) return;
++    last = height;
++    ui.style.setProperty('--top-h', `${height}px`);
++    // Gaveta e terminal soltos se ajustam no 'resize': sem isto ficariam com o topo debaixo da barra.
++    requestAnimationFrame(() => dispatchEvent(new Event('resize')));
++  }).observe(bar);
++}
++
++interface LiveStore {
++  mock?: boolean;
++  snapshot?: { meta?: { build?: string } } | null;
++  on(event: 'snapshot', listener: () => void): unknown;
++}
++
++/** Versão nova no servidor: recarrega sozinho, menos enquanto se escreve alguma coisa (aí espera terminar). */
++function reloadOnNewBuild(store: LiveStore): void {
++  const mine = /\/bundle\/(main-[\w-]+)\.js/.exec(document.querySelector<HTMLScriptElement>('script[src*="/bundle/main-"]')?.src ?? '')?.[1];
++  if (!mine || store.mock) return;
++  store.on('snapshot', () => {
++    const now = store.snapshot?.meta?.build;
++    if (!now || now === mine) return;
++    const writing = [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('textarea, input[type=text], input:not([type])')].some((f) => f.value.trim() !== '');
++    const busy = !!document.querySelector('.ui-pty:not([hidden]), #ui.is-city');
++    if (!writing && !busy && sessionStorage.getItem('quotadesk.build') !== now) {
++      sessionStorage.setItem('quotadesk.build', now);
++      location.reload();
++    }
++  });
++}
++
++/** O aviso de versão nova ensinava a atualizar por fora: nesta cópia isso apagaria as personalizações. */
++function ownUpdateText(ui: HTMLElement): void {
++  const hint = ui.querySelector('.ui-about__new .ui-set__hint');
++  if (hint) hint.textContent = 'Peça para o Claude atualizar o Habblaud: as suas personalizações são mantidas.';
++}
++
++function setUp(tries: number): void {
++  const ui = document.getElementById('ui');
++  const bar = ui?.querySelector<HTMLElement>('.ui-topbar');
++  const panels = bar?.querySelector<HTMLElement>('.ui-topbar__right .ui-btn-group:last-child');
++  const app = (window as unknown as { habblaud?: { store: LiveStore & CameraStore; world: WorldApi } }).habblaud;
++  if (!ui || !bar || !panels || !app) {
++    if (tries > 0) setTimeout(() => setUp(tries - 1), 50);
++    else root.classList.remove('qd');
++    return;
++  }
++  try {
++    for (const b of bar.querySelectorAll<HTMLElement>('.ui-topbar__right .ui-btn-group:first-child .ui-icon-btn:not(:first-child)')) b.classList.add('qd-extra');
++    foldExtras(ui, panels);
++    followBar(ui, bar);
++    ownUpdateText(ui);
++    reloadOnNewBuild(app.store);
++    setUpCamera(ui, app.store, app.world);
++    setUpTextSize(ui);
++  } catch {
++    root.classList.remove('qd');
++    ui.style.removeProperty('--top-h');
++  }
++}
++
++root.classList.add('qd');
++for (const p of ['claude', 'codex', 'antigravity'] as const) logoReady(p);
++setUp(200);
+diff --git a/client/src/quotadesk/logos.ts b/client/src/quotadesk/logos.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..12fd9475fc16610862035c3299cb17a61a1f55a4
+--- /dev/null
++++ b/client/src/quotadesk/logos.ts
+@@ -0,0 +1,65 @@
++// Logos das ferramentas no lugar das letras (personalização local do QuotaDesk). Sem CSS e sem DOM ao carregar:
++// o mundo (canvas) e os testes importam este arquivo. Enquanto a imagem não chega (ou se falhar), fica a letra.
++import type { Provider } from '../../../shared/types';
++
++const URLS: Record<Provider, string> = {
++  claude: new URL('./claude.png', import.meta.url).href,
++  codex: new URL('./codex.png', import.meta.url).href,
++  antigravity: new URL('./antigravity.png', import.meta.url).href,
++};
++
++const images = new Map<Provider, HTMLImageElement>();
++const ready = new Set<Provider>();
++const tiles = new Map<string, HTMLCanvasElement>();
++
++/** A logo já pode ser desenhada? Na primeira pergunta, começa a carregar. */
++export function logoReady(p: Provider): boolean {
++  if (ready.has(p)) return true;
++  if (typeof Image === 'undefined' || images.has(p)) return false;
++  const img = new Image();
++  images.set(p, img);
++  img.onload = () => {
++    ready.add(p);
++    document.documentElement.classList.add(`qd-logo-${p}`);
++    document.documentElement.style.setProperty(`--qd-logo-${p}`, `url("${URLS[p]}")`);
++  };
++  img.src = URLS[p];
++  return false;
++}
++
++/** Chip da conta nos painéis: diz ao CSS qual logo pintar (a borda, na cor da conta, separa contas da mesma IA). */
++export function markProvider(chip: HTMLElement, p: Provider): void {
++  if (chip.dataset.tool !== p) chip.dataset.tool = p;
++}
++
++/** Desenha a logo no canvas do escritório (lado `size`, em px do CSS). Devolve false se ainda não dá. */
++export function drawProviderLogo(ctx: CanvasRenderingContext2D, p: Provider, x: number, y: number, size: number, ring?: string): boolean {
++  if (!logoReady(p)) return false;
++  const scale = Math.max(1, ctx.getTransform().a);
++  const px = Math.round(size * scale);
++  const key = `${p}:${px}:${ring ?? ''}`;
++  let tile = tiles.get(key);
++  if (!tile) {
++    tile = document.createElement('canvas');
++    tile.width = tile.height = px;
++    const c = tile.getContext('2d');
++    if (!c) return false;
++    c.beginPath();
++    c.roundRect(0, 0, px, px, px * 0.24);
++    c.clip();
++    c.imageSmoothingEnabled = true;
++    c.imageSmoothingQuality = 'high';
++    c.drawImage(images.get(p)!, 0, 0, px, px);
++    if (ring) {
++      c.lineWidth = Math.max(2, 2.4 * scale);
++      c.strokeStyle = ring;
++      c.beginPath();
++      c.roundRect(0, 0, px, px, px * 0.24);
++      c.stroke();
++    }
++    if (tiles.size > 60) tiles.clear();
++    tiles.set(key, tile);
++  }
++  ctx.drawImage(tile, x, y, size, size);
++  return true;
++}
+diff --git a/client/src/quotadesk/quotadesk.css b/client/src/quotadesk/quotadesk.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..ccb214311740557c74245ce2d64210a5df7e61ae
+--- /dev/null
++++ b/client/src/quotadesk/quotadesk.css
+@@ -0,0 +1,510 @@
++/* A cara do QuotaDesk Moderno no Habblaud. Só painéis: o escritório, os personagens e as animações não mudam.
++   Tudo depende de html.qd (posto pelo index.ts): se ele falhar, volta o visual original. */
++
++/* ------------------------------------------------------------------ cores e letra */
++
++html.qd,
++html.qd body {
++  background: #151618 !important;
++}
++
++html.qd #ui.ui-root {
++  --ui-bg: #1d1f22;
++  --ui-bg-solid: #1d1f22;
++  --ui-bg-soft: #26292d;
++  --ui-bg-hover: #2f3338;
++  --ui-line: #2b2e33;
++  --ui-line-strong: #363a40;
++  --ui-text: #f1f0ee;
++  --ui-muted: #a9adb4;
++  --ui-faint: #8f949c;
++  --ui-accent: #5ab0ff;
++  --ui-accent-soft: rgba(30, 146, 255, 0.14);
++  --st-working: #3ccb86;
++  --st-waiting: #ffbe46;
++  --st-shell: #3cc4c0;
++  --st-idle: #8f949c;
++  --st-done: #5ab0ff;
++  --st-offline: #6b6f76;
++  --lv-ok: #3ccb86;
++  --lv-warn: #ffbe46;
++  --lv-crit: #ff486e;
++  --font-px: 'Segoe UI Semibold', 'Segoe UI', system-ui, sans-serif;
++  --font-ui: 'Segoe UI', system-ui, sans-serif;
++  --radius: 14px;
++  --radius-sm: 8px;
++  font-family: var(--font-ui);
++}
++
++html.qd #ui :is(.ui-topbar, .ui-panel, .ui-popover, .ui-usage-tip) {
++  background: #1d1f22;
++  backdrop-filter: none;
++  border-color: #2b2e33;
++  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
++}
++
++html.qd #ui .ui-topbar {
++  background: #151618;
++  border-bottom: 1px solid #2b2e33;
++  box-shadow: none;
++}
++
++html.qd #ui .ui-btn-group {
++  background: #1d1f22;
++  border: 1px solid #2b2e33;
++  border-radius: 10px;
++}
++
++html.qd #ui .ui-icon-btn {
++  border-radius: 8px;
++}
++
++html.qd #ui .ui-icon-btn:hover {
++  background: #26292d;
++}
++
++/* ------------------------------------------------------------------ logos no lugar das letras */
++
++html.qd #ui .ui-acc-chip[data-tool] {
++  position: relative;
++}
++
++html.qd.qd-logo-claude #ui .ui-acc-chip[data-tool='claude'],
++html.qd.qd-logo-codex #ui .ui-acc-chip[data-tool='codex'],
++html.qd.qd-logo-antigravity #ui .ui-acc-chip[data-tool='antigravity'] {
++  font-size: 0;
++  color: transparent;
++  text-shadow: none;
++  clip-path: none;
++  border: 0;
++  border-radius: 24%;
++  background: #f8f8f8 center / cover no-repeat;
++  box-shadow: 0 0 0 1.5px var(--acc);
++}
++
++html.qd.qd-logo-claude #ui .ui-acc-chip[data-tool='claude'] {
++  background-image: var(--qd-logo-claude);
++}
++
++html.qd.qd-logo-codex #ui .ui-acc-chip[data-tool='codex'] {
++  background-image: var(--qd-logo-codex);
++}
++
++html.qd.qd-logo-antigravity #ui .ui-acc-chip[data-tool='antigravity'] {
++  background-image: var(--qd-logo-antigravity);
++}
++
++html.qd #ui .ui-acc-chip[data-tool]::before,
++html.qd #ui .ui-acc-chip[data-tool]::after {
++  content: none;
++}
++
++/* O selo "Codex" ao lado da logo do Codex é repetição. */
++html.qd.qd-logo-codex #ui .ui-prov {
++  display: none;
++}
++
++/* ------------------------------------------------------------------ barra de cima: nada cortado, nada rolando */
++
++html.qd #ui .ui-topbar {
++  height: auto;
++  min-height: 60px;
++  padding: 8px 12px;
++}
++
++html.qd #ui .ui-topbar__right {
++  margin-left: auto;
++}
++
++/* Uso por conta: cartões lisos, com barra contínua. */
++html.qd #ui .ui-usage-card {
++  background: #1d1f22;
++  border: 1px solid #2b2e33;
++  border-radius: 10px;
++  padding: 6px 10px;
++}
++
++html.qd #ui .ui-usage-card > .ui-acc-chip {
++  align-self: center;
++  width: 30px;
++  height: 30px;
++  min-height: 30px;
++}
++
++html.qd #ui .ui-usage-card__email {
++  display: none;
++}
++
++html.qd #ui .ui-meter__bar {
++  height: 6px;
++  border-radius: 3px;
++  background: #2f3338;
++}
++
++html.qd #ui .ui-meter__fill {
++  width: calc(var(--pct, 0) * 1%);
++  border-radius: 3px;
++  background: var(--lv);
++  filter: none;
++  box-shadow: none;
++}
++
++@media (max-width: 1700px) {
++  html.qd #ui .ui-topbar {
++    flex-wrap: wrap;
++    align-content: center;
++    row-gap: 8px;
++  }
++
++  html.qd #ui.ui-root .ui-usage {
++    order: 10;
++    flex: 1 0 100%;
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
++    gap: 8px;
++    margin: 0;
++    padding: 0;
++    overflow: visible;
++  }
++
++  html.qd #ui.ui-root .ui-topbar .ui-usage .ui-usage-card {
++    width: auto;
++    min-width: 0;
++  }
++
++  html.qd #ui.ui-root .ui-usage-tip {
++    position: fixed;
++    top: calc(var(--top-h) + 6px);
++    left: auto;
++    right: var(--gap);
++    max-width: min(420px, calc(100vw - var(--gap) * 2));
++  }
++}
++
++/* Com "Mais" aberto, os botões não disputam a linha com os cartões. */
++@media (min-width: 1701px) {
++  html.qd #ui.ui-root.qd-more .ui-topbar {
++    flex-wrap: wrap;
++    align-content: center;
++    row-gap: 8px;
++  }
++
++  html.qd #ui.ui-root.qd-more .ui-usage {
++    order: 10;
++    flex: 1 0 100%;
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(188px, 1fr));
++    gap: 8px;
++    margin: 0;
++    padding: 0;
++    overflow: visible;
++  }
++
++  html.qd #ui.ui-root.qd-more .ui-topbar .ui-usage .ui-usage-card {
++    width: auto;
++    min-width: 188px;
++  }
++
++  html.qd #ui.ui-root.qd-more .ui-usage-tip {
++    position: fixed;
++    top: calc(var(--top-h) + 6px);
++    left: auto;
++    right: var(--gap);
++    max-width: min(420px, calc(100vw - var(--gap) * 2));
++  }
++}
++
++@media (max-width: 600px) {
++  html.qd #ui .ui-topbar__right {
++    flex: 0 1 auto;
++    min-width: 0;
++    flex-wrap: wrap;
++    justify-content: flex-end;
++  }
++
++  html.qd #ui .ui-topbar__right .ui-btn-group {
++    flex-wrap: wrap;
++  }
++}
++
++@media (max-width: 760px) {
++  html.qd #ui.ui-root .ui-usage {
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++  }
++}
++
++/* ------------------------------------------------------------------ essencial à mostra, o resto em "Mais" */
++
++html.qd #ui.ui-root .ui-topbar__right .ui-btn-group:first-child {
++  display: inline-flex;
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-topbar__right .ui-btn-group .ui-icon-btn:not([hidden]) {
++  display: inline-grid;
++}
++
++html.qd #ui.ui-root:not(.qd-more) .ui-topbar .ui-topbar__right .ui-btn-group .qd-extra.qd-extra:not([aria-pressed='true']):not([aria-expanded='true']) {
++  display: none;
++}
++
++/* Na cidade, o botão de voltar ao escritório nunca some. */
++html.qd #ui.ui-root.is-city .ui-topbar .ui-topbar__right .ui-btn-group .ui-scene-btn.qd-extra:not([hidden]) {
++  display: inline-flex;
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-topbar__right .ui-btn-group .qd-more-btn.ui-icon-btn {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  width: auto;
++  padding: 0 10px;
++}
++
++html.qd #ui .qd-more-btn__text {
++  font: 600 12px/1 var(--font-ui);
++  color: var(--ui-muted);
++}
++
++/* Sem dados de uso (o Antigravity nunca manda): o cartão vazio só aparece em "Mais", sem o "Ativar" que não ativa. */
++html.qd #ui:not(.qd-more) .ui-usage-card.is-empty:has(> .ui-acc-chip[data-tool='antigravity']),
++html.qd #ui .ui-usage-card:has(> .ui-acc-chip[data-tool='antigravity']) .ui-usage-card__how,
++html.qd #ui .ui-usage-card:has(> .ui-acc-chip[data-tool='antigravity']) .ui-usage-tip__setup {
++  display: none;
++}
++
++html.qd #ui .ui-usage-card:has(> .ui-acc-chip[data-tool='antigravity']) .ui-usage-card__msg-text {
++  display: block;
++}
++
++html.qd #ui:not(.qd-more) :is(.ui-social, .ui-codex-hint, .ui-world-chip.is-live) {
++  display: none;
++}
++
++/* ------------------------------------------------------------------ monitor vertical */
++
++/* Os detalhes do agente sobem por baixo: o escritório fica com a largura toda. */
++@media (min-width: 601px) and (max-width: 1200px) and (orientation: portrait) {
++  html.qd #ui.ui-root .ui-drawer:not(.is-floating) {
++    top: auto;
++    left: var(--gap);
++    right: var(--gap);
++    bottom: var(--gap);
++    width: auto;
++    height: min(44vh, 560px);
++  }
++
++  html.qd #ui.ui-root .ui-drawer:not(.is-floating):not(.is-open) {
++    transform: translateY(calc(100% + var(--gap) * 2));
++  }
++
++  /* A lista e a atividade não ficam escondidas atrás dos detalhes. */
++  html.qd #ui.ui-root:has(.ui-drawer.is-open:not(.is-floating)) .ui-sidebar:not(.is-floating) {
++    bottom: calc(min(44vh, 560px) + var(--gap) * 2);
++  }
++
++  html.qd #ui.ui-root:has(.ui-drawer.is-open:not(.is-floating)) .ui-feed:not(.is-floating) {
++    visibility: hidden;
++  }
++
++  html.qd #ui.ui-root:has(.ui-drawer.is-open:not(.is-floating)) .ui-btn-feed {
++    opacity: 0.4;
++    pointer-events: none;
++  }
++}
++
++/* ------------------------------------------------------------------ acertos */
++
++html.qd #ui .ui-seg__opt {
++  padding: 0 4px;
++  white-space: nowrap;
++}
++
++html.qd #ui .ui-seg:has(> .ui-seg__opt:nth-child(5)) .ui-seg__opt {
++  padding: 0 2px;
++  font-size: 11px;
++  letter-spacing: -0.01em;
++}
++
++html.qd #ui .ui-snd__chip {
++  text-align: center;
++}
++
++/* ------------------------------------------------------------------ câmera automática */
++
++html.qd #ui .qd-cam-btn.is-on {
++  color: #5ab0ff;
++  background: rgba(30, 146, 255, 0.14);
++}
++
++html.qd #ui .qd-cam-btn.is-paused {
++  color: #a9adb4;
++}
++
++html.qd #ui.is-city .qd-cam-btn,
++html.qd .qd-cam-group .ui-set[hidden] {
++  display: none !important;
++}
++
++/* ------------------------------------------------------------------ cotas */
++
++/* As cotas ficam nos cartões do QuotaDesk, que são mais completos: aqui a fileira só repetia (29/11/2026). */
++html.qd #ui.ui-root .ui-topbar .ui-usage {
++  display: none !important;
++}
++
++/* ------------------------------------------------------------------ tamanho dos textos */
++
++html.qd #ui .qd-text-btn span {
++  font: 700 15px/1 "Segoe UI", system-ui, sans-serif;
++}
++
++html.qd #ui .qd-text-btn small {
++  font-size: 11px;
++}
++
++html.qd #ui .qd-text-btn[aria-expanded='true'] {
++  color: #5ab0ff;
++}
++
++html.qd #ui.is-city .qd-text-btn {
++  display: none !important;
++}
++
++html.qd #ui .qd-text-pop {
++  position: fixed;
++  inset: auto;
++  margin: 0;
++  width: min(320px, calc(100vw - 16px));
++  padding: 14px;
++  box-sizing: border-box;
++}
++
++html.qd #ui .qd-text-pop:popover-open {
++  display: grid;
++  gap: 12px;
++}
++
++html.qd #ui .qd-text-head,
++html.qd #ui .qd-text-row {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++}
++
++html.qd #ui .qd-text-head output {
++  font-variant-numeric: tabular-nums;
++  opacity: 0.8;
++}
++
++html.qd #ui .qd-text-row input {
++  flex: 1;
++  min-width: 0;
++}
++
++html.qd #ui .qd-text-row .ui-icon-btn {
++  flex: none;
++  font: 700 13px/1 "Segoe UI", system-ui, sans-serif;
++}
++
++html.qd #ui .qd-text-reset {
++  justify-content: center;
++  text-align: center;
++}
++
++html.qd #ui .qd-text-reset:disabled {
++  opacity: 0.5;
++}
++
++/* ------------------------------------------------------------------ contadores em qualquer largura */
++
++/* O original escondia os contadores em telas estreitas para dar lugar às cotas, que aqui saíram: todos ficam, no
++   monitor deitado e no vertical (29/11/2026). Se a linha não der, quem desce são eles, na largura toda. */
++html.qd #ui.ui-root .ui-topbar .ui-counters {
++  display: flex;
++  padding: 3px;
++  background: var(--ui-bg-soft);
++  border: 1px solid var(--ui-line);
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter:not([hidden]) {
++  display: flex;
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter:not(.ui-counter--shells) {
++  flex-direction: column;
++  align-items: flex-start;
++  gap: 0;
++  padding: 3px 8px;
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter .ui-counter__label {
++  display: block;
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter:not(.ui-counter--shells) .ui-counter__icon {
++  display: none;
++}
++
++html.qd #ui.ui-root .ui-topbar .ui-topbar__right {
++  margin-left: auto;
++}
++
++@media (max-width: 1000px) {
++  html.qd #ui.ui-root .ui-topbar .ui-counters {
++    order: 9;
++    flex: 1 0 100%;
++    margin: 0;
++  }
++
++  html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter:not([hidden]) {
++    flex: 1 1 0;
++    min-width: 0;
++    justify-content: center;
++  }
++
++  html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter:not(.ui-counter--shells) {
++    align-items: center;
++  }
++
++  html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter__label {
++    line-height: 1.15;
++    text-align: center;
++  }
++}
++
++/* Com "Mais" aberto os botões precisam da linha deles. */
++@media (max-width: 1400px) {
++  html.qd #ui.ui-root.qd-more .ui-topbar .ui-counters {
++    order: 9;
++    flex: 1 0 100%;
++    margin: 0;
++  }
++
++  html.qd #ui.ui-root.qd-more .ui-topbar .ui-counters .ui-counter:not([hidden]) {
++    flex: 1 1 0;
++    min-width: 0;
++    justify-content: center;
++  }
++
++  html.qd #ui.ui-root.qd-more .ui-topbar .ui-counters .ui-counter:not(.ui-counter--shells) {
++    align-items: center;
++  }
++}
++
++@media (max-width: 520px) {
++  html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter:not([hidden]) {
++    padding-left: 2px;
++    padding-right: 2px;
++  }
++
++  html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter__label {
++    font-size: 10px;
++    white-space: normal;
++  }
++
++  /* Ampulheta e número bastam: a fila tem seis contadores. */
++  html.qd #ui.ui-root .ui-topbar .ui-counters .ui-counter--shells .ui-counter__icon {
++    display: none;
++  }
++}
+diff --git a/client/src/quotadesk/sound-bridge.ts b/client/src/quotadesk/sound-bridge.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd0e3933a9e8756b5de774d4a2aba11e135ed2c3
+--- /dev/null
++++ b/client/src/quotadesk/sound-bridge.ts
+@@ -0,0 +1,27 @@
++// Os sons do escritório também são controlados pelo QuotaDesk (a mesa de som da Central): mesma chave e mesmo volume das
++// Configurações daqui. Só liga/desliga e nivela; nada mais da página fica exposto.
++import type { UiContext } from '../ui/context';
++import type { SoundControl } from '../ui/sound';
++
++export interface SoundBridge {
++  get(): string;
++  set(on: boolean, volume: number, sample: boolean): void;
++}
++
++export function soundBridge(ctx: Pick<UiContext, 'prefs' | 'updatePrefs'>, sound: Pick<SoundControl, 'preview'>): SoundBridge {
++  return {
++    /** "1|60": ligado, 60%. */
++    get: () => `${ctx.prefs.sound ? 1 : 0}|${Math.round(ctx.prefs.sounds.volume * 100)}`,
++    set(on, volume, sample) {
++      const v = Math.min(100, Math.max(0, Math.round(Number(volume))));
++      if (!Number.isFinite(v)) return;
++      ctx.updatePrefs({ sound: on === true, sounds: { ...ctx.prefs.sounds, volume: v / 100 } });
++      if (on === true && sample) sound.preview('pop');
++    },
++  };
++}
++
++export function exposeSound(ctx: UiContext, sound: SoundControl): void {
++  if (typeof window === 'undefined') return;
++  Object.defineProperty(window, 'quotadeskSound', { value: Object.freeze(soundBridge(ctx, sound)), configurable: true });
++}
+diff --git a/client/src/quotadesk/text-size.ts b/client/src/quotadesk/text-size.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..108329b1b2c7f3eabb70cb07443f45b8f78937a8
+--- /dev/null
++++ b/client/src/quotadesk/text-size.ts
+@@ -0,0 +1,97 @@
++// Tamanho dos textos do escritório (falas, nomes e placas): um multiplicador só, guardado neste navegador.
++const KEY = 'quotadesk.textos';
++export const TEXT_MIN = 80;
++export const TEXT_MAX = 220;
++export const TEXT_STEP = 10;
++/** O original (100%) é pequeno demais para ler de longe: de fábrica vem um pouco maior. */
++export const TEXT_DEFAULT = 130;
++
++/** Qualquer valor guardado vira um tamanho válido (múltiplo do passo, dentro dos limites). */
++export function cleanSize(raw: unknown): number {
++  const n = typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : raw;
++  if (typeof n !== 'number' || !Number.isFinite(n)) return TEXT_DEFAULT;
++  return Math.min(TEXT_MAX, Math.max(TEXT_MIN, Math.round(n / TEXT_STEP) * TEXT_STEP));
++}
++
++let size: number | undefined;
++
++export function textSize(): number {
++  if (size === undefined) {
++    try {
++      size = cleanSize(localStorage.getItem(KEY));
++    } catch {
++      size = TEXT_DEFAULT;
++    }
++  }
++  return size;
++}
++
++/** O multiplicador que o desenho usa a cada quadro. */
++export const textScale = (): number => textSize() / 100;
++
++export function setTextSize(value: number): number {
++  size = cleanSize(value);
++  try {
++    localStorage.setItem(KEY, String(size));
++  } catch {
++    // sem armazenamento: vale só agora
++  }
++  return size;
++}
++
++/** Botão "Aa" na barra: abre o controle do tamanho das falas e dos nomes. */
++export function setUpTextSize(ui: HTMLElement): void {
++  const button = document.createElement('button');
++  button.type = 'button';
++  button.className = 'ui-icon-btn qd-text-btn';
++  button.innerHTML = '<span aria-hidden="true">A<small>a</small></span>';
++  button.title = 'Tamanho das falas e dos nomes';
++  button.setAttribute('aria-label', button.title);
++
++  const pop = document.createElement('div');
++  pop.className = 'ui-popover qd-text-pop';
++  pop.popover = 'auto';
++  pop.setAttribute('role', 'dialog');
++  pop.setAttribute('aria-label', button.title);
++  pop.innerHTML = `
++    <div class="qd-text-head"><b>Falas e nomes</b><output></output></div>
++    <div class="qd-text-row">
++      <button type="button" class="ui-icon-btn" data-step="-1" aria-label="Diminuir os textos">A−</button>
++      <input class="ui-snd__range" type="range" min="${TEXT_MIN}" max="${TEXT_MAX}" step="${TEXT_STEP}" aria-label="Tamanho dos textos">
++      <button type="button" class="ui-icon-btn" data-step="1" aria-label="Aumentar os textos">A+</button>
++    </div>
++    <button type="button" class="ui-btn qd-text-reset">Voltar ao padrão (${TEXT_DEFAULT}%)</button>`;
++  const range = pop.querySelector('input')!;
++  const out = pop.querySelector('output')!;
++  const reset = pop.querySelector<HTMLButtonElement>('.qd-text-reset')!;
++  const steps = [...pop.querySelectorAll<HTMLButtonElement>('[data-step]')];
++
++  const paint = (now: number) => {
++    range.value = String(now);
++    range.setAttribute('aria-valuetext', `${now}%`);
++    out.textContent = `${now}%`;
++    reset.disabled = now === TEXT_DEFAULT;
++    steps[0].disabled = now <= TEXT_MIN;
++    steps[1].disabled = now >= TEXT_MAX;
++  };
++  const apply = (value: number) => paint(setTextSize(value));
++  range.addEventListener('input', () => apply(Number(range.value)));
++  for (const b of steps) b.addEventListener('click', () => apply(textSize() + Number(b.dataset.step) * TEXT_STEP));
++  reset.addEventListener('click', () => apply(TEXT_DEFAULT));
++  // O navegador cuida de abrir, fechar ao clicar fora, Esc e do aria-expanded do botão; aqui só a posição.
++  button.popoverTargetElement = pop;
++  pop.addEventListener('toggle', () => {
++    if (!pop.matches(':popover-open')) return;
++    const r = button.getBoundingClientRect();
++    pop.style.top = `${Math.round(r.bottom + 8)}px`;
++    pop.style.left = `${Math.round(Math.max(8, Math.min(innerWidth - pop.offsetWidth - 8, r.left + r.width / 2 - pop.offsetWidth / 2)))}px`;
++    range.focus({ preventScroll: true });
++  });
++
++  // O Esc é do popover: sem isto a página fecharia o que está atrás dele (o terminal, os detalhes, a cidade).
++  addEventListener('keydown', (e) => e.key === 'Escape' && pop.matches(':popover-open') && e.stopPropagation(), true);
++
++  ui.querySelector('.ui-topbar__right .ui-btn-group:first-child')?.append(button);
++  ui.append(pop);
++  paint(textSize());
++}
+diff --git a/client/src/ui/daystats.ts b/client/src/ui/daystats.ts
+index e0f82286605806b104bf92e6f4b605b10c664434..a2ff8999e0140d67299e493ba5fdff4c5e37d20f 100644
+--- a/client/src/ui/daystats.ts
++++ b/client/src/ui/daystats.ts
+@@ -44,6 +44,7 @@ import {
+ import { formatClock } from './format';
+ import { ICONS } from './icons';
+ import { accountProvider } from './provider';
++import { markProvider } from '../quotadesk/logos'; // quotadesk
+ import { tr } from '../../../shared/i18n';
+ 
+ const REFRESH_MS = 30_000;
+@@ -575,6 +576,7 @@ export class DayPanel implements UiComponent {
+     for (const w of rows) {
+       const acc = accounts.get(w.account);
+       const chip = h('span', { class: 'ui-acc-chip', text: acc?.short ?? '?', title: acc?.name ?? w.account });
++      markProvider(chip, accountProvider(this.ctx.account(w.account), w.account)); // quotadesk
+       setStyleVar(chip, '--acc', acc?.color ?? '#8b98b3');
+       if (this.isCodexAccount(w.account)) chip.dataset.provider = 'codex';
+       list.append(
+@@ -620,6 +622,7 @@ export class DayPanel implements UiComponent {
+     for (const a of cards) {
+       const chip = h('span', { class: 'ui-acc-chip ui-acc-chip--md', text: a.short, attrs: { 'aria-hidden': 'true', ...(a.codex ? { 'data-provider': 'codex' } : {}) } });
+       setStyleVar(chip, '--acc', a.color);
++      markProvider(chip, accountProvider(this.ctx.account(a.id), a.id)); // quotadesk
+       const meter = h(
+         'span',
+         { class: 'ui-day__meter', role: 'img', attrs: { 'aria-label': a.shareText } },
+diff --git a/client/src/ui/index.ts b/client/src/ui/index.ts
+index f5a7f692b25ef44cd5a59a411275480b4d51350f..5afbe04c27980b96c2677923d19172a67bd51ee1 100644
+--- a/client/src/ui/index.ts
++++ b/client/src/ui/index.ts
+@@ -30,6 +30,7 @@ import { loadPrefs, safeLocalStorage, savePrefs, worldOptionsFrom, type UiPrefs
+ import { SettingsPopover } from './settings';
+ import { Sidebar } from './sidebar';
+ import { SoundControl } from './sound';
++import { exposeSound } from '../quotadesk/sound-bridge'; // quotadesk
+ import { TERMINAL_UNAVAILABLE_HINT, TerminalPanel } from './terminal';
+ import { PtyPanel } from './pty';
+ import { TimelapsePlayer } from './timelapse';
+@@ -171,6 +172,7 @@ export function createUI(root: HTMLElement, store: OfficeStore, world: WorldApi,
+ 
+   // ---------------------------------------------------------------- componentes
+   const sound = new SoundControl(ctx);
++  exposeSound(ctx, sound); // quotadesk
+   const notifier = new Notifier(ctx, sound.board);
+   topbar = new TopBar(ctx);
+   sidebar = new Sidebar(ctx);
+diff --git a/client/src/ui/provider.ts b/client/src/ui/provider.ts
+index d8490a90ae3805e25affb64257839f7db785652b..51093f02dd049c5cb2a0b2017d1c319f6d407b46 100644
+--- a/client/src/ui/provider.ts
++++ b/client/src/ui/provider.ts
+@@ -8,7 +8,7 @@ import { shortcutHint } from './model';
+ import { tr } from '../../../shared/i18n';
+ 
+ /** Nome de cada ferramenta como aparece nos textos. */
+-export const PROVIDER_NAME: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex' };
++export const PROVIDER_NAME: Record<Provider, string> = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+ 
+ /** Ferramenta de um agente, conta, sessão ou pedido (ausente = Claude Code). */
+ export function providerOf(x: { provider?: Provider } | null | undefined): Provider {
+@@ -30,6 +30,7 @@ export function looksLikeCodexId(id: string): boolean {
+ /** Ferramenta da conta: a do snapshot; sem ela, a dica de quem chamou ou o jeito do id. */
+ export function accountProvider(account: Pick<AccountInfo, 'provider'> | undefined, fallbackId = '', hint?: Provider): Provider {
+   if (account) return providerOf(account);
++  if (!hint && /(?:^|[:/\\])\.?antigravity(?:[-_.~]|$)/i.test(fallbackId)) return 'antigravity'; // quotadesk
+   return hint ?? (looksLikeCodexId(fallbackId) ? 'codex' : 'claude');
+ }
+ 
+diff --git a/client/src/ui/widgets.ts b/client/src/ui/widgets.ts
+index 29059c1c401d005dc0b2a9fc11efa0b4dfd9866e..3657e15552b0cdaff3cb54c447a52c4c10cee521 100644
+--- a/client/src/ui/widgets.ts
++++ b/client/src/ui/widgets.ts
+@@ -6,6 +6,7 @@ import { WORDMARK } from './icons';
+ import { shellDoneKind, shellLine, shellStage, statusLabel, type ShellWait } from './model';
+ import { accountChipLabel, accountProvider, fallbackShort, showsProviderTag } from './provider';
+ import { tr } from '../../../shared/i18n';
++import { markProvider } from '../quotadesk/logos'; // quotadesk
+ 
+ /**
+  * Chip quadrado com a letra curta da conta ("C", "D") na cor da conta. Conta do Codex: o chip fica vazado (fundo
+@@ -21,6 +22,7 @@ export function updateAccountChip(chip: HTMLElement, account: AccountInfo | unde
+   setText(chip, account?.short ?? fallbackShort(fallbackId, p));
+   setStyleVar(chip, '--acc', account?.color ?? '#8b98b3');
+   setAttr(chip, 'data-provider', p === 'codex' ? 'codex' : null);
++  markProvider(chip, p); // quotadesk
+   const label = accountChipLabel(account, fallbackId, p);
+   setTitle(chip, label);
+   setAttr(chip, 'aria-label', label);
+diff --git a/client/src/world/api.ts b/client/src/world/api.ts
+index 2efbcba2c44cfb291d8ebc23eeffee1df15f411b..f53f286ecbb5f41d57b2e132a60b6301b94eca7b 100644
+--- a/client/src/world/api.ts
++++ b/client/src/world/api.ts
+@@ -61,7 +61,7 @@ export interface WorldApi {
+   onSelect(cb: (sel: Selection) => void): () => void;
+   /** Agente sob o cursor (para tooltips da UI). */
+   onHover(cb: (agentId: string | null) => void): () => void;
+-  focusAgent(id: string, opts?: { follow?: boolean }): void;
++  focusAgent(id: string, opts?: { follow?: boolean; ms?: number }): void; // quotadesk: ms
+   focusRoom(id: string): void;
+   /** Enquadra o prédio inteiro. */
+   overview(): void;
+diff --git a/client/src/world/index.ts b/client/src/world/index.ts
+index d2ff20b6f899914dc39c502001a9889364654cf7..f029caeb3903fbb5a4393392faa3724f65f4719a 100644
+--- a/client/src/world/index.ts
++++ b/client/src/world/index.ts
+@@ -150,13 +150,13 @@ export function createWorld(canvas: HTMLCanvasElement, store: OfficeStore, o: Cr
+     if (!same) emitSelect();
+   };
+ 
+-  const focusAgent = (id: string, opts: { follow?: boolean } = {}) => {
++  const focusAgent = (id: string, opts: { follow?: boolean; ms?: number } = {}) => { // quotadesk: ms
+     const ch = sim.person(id);
+     if (!ch) return;
+     userMoved = true;
+     const zoom = Math.max(camera.zoom, camera.snapZoom(3));
+     const c = camera.centerFor(ch.x, ch.y - 12, zoom);
+-    camera.animateTo(c.x, c.y, zoom, Date.now(), 420);
++    camera.animateTo(c.x, c.y, zoom, Date.now(), opts.ms ?? 420); // quotadesk: ms
+     camera.follow = opts.follow ? id : null;
+   };
+ 
+diff --git a/client/src/world/render/overlay.ts b/client/src/world/render/overlay.ts
+index f0c58961de2459ea6e6df0c423c0da5132483e27..657a13e72e6bec4e1d4340adb6f434b065747490 100644
+--- a/client/src/world/render/overlay.ts
++++ b/client/src/world/render/overlay.ts
+@@ -4,6 +4,8 @@
+ // Organização: tudo o que flutua (placas, pílulas, balões, etiquetas) disputa espaço na tela.
+ // Os itens são POSICIONADOS em ordem decrescente de prioridade (quem chega depois desvia, vira
+ // só o ícone ou é descartado) e DESENHADOS em ordem crescente (o mais importante fica por cima).
++import { drawProviderLogo, logoReady } from '../../quotadesk/logos'; // quotadesk
++import { textScale } from '../../quotadesk/text-size'; // quotadesk
+ import { TILE } from '../../art/api';
+ import type { WorldOptions } from '../api';
+ import type { Camera } from '../camera';
+@@ -198,7 +200,11 @@ export class Overlay {
+   private k = 1;
+   private ox = 0;
+   private oy = 0;
++  /** Pixels do desenho por pixel do mundo: o zoom da câmera, descontado o tamanho dos textos (quotadesk). */
+   private zoom = 1;
++  /** A tela na unidade do desenho: com os textos a 130% ela "encolhe", e tudo o que flutua cresce junto (quotadesk). */
++  private vw = 0;
++  private vh = 0;
+ 
+   constructor(
+     private readonly ctx: CanvasRenderingContext2D,
+@@ -269,7 +275,8 @@ export class Overlay {
+ 
+   draw(now: number, opts: WorldOptions, sel: { agent: string | null; room: string | null; hover: string | null }): void {
+     const { ctx, camera } = this;
+-    const dpr = camera.dpr;
++    const ts = textScale(); // quotadesk: falas, nomes e placas na mesma escala
++    const dpr = camera.dpr * ts; // quotadesk
+     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+     ctx.textBaseline = 'middle';
+     this.placed.length = 0;
+@@ -279,9 +286,10 @@ export class Overlay {
+     this.oy = t.oy / dpr;
+     this.nb = 0;
+     this.nl = 0;
+-    const zoom = (this.zoom = camera.zoom);
+-    const vw = camera.viewW;
+-    const vh = camera.viewH;
++    const zoom = camera.zoom;
++    this.zoom = zoom / ts; // quotadesk
++    const vw = (this.vw = camera.viewW / ts); // quotadesk
++    const vh = (this.vh = camera.viewH / ts); // quotadesk
+ 
+     // ---- seleção de sala
+     if (sel.room) {
+@@ -304,8 +312,8 @@ export class Overlay {
+     }
+ 
+     // placas e pílulas primeiro: são fixas e grandes; balões e etiquetas desviam delas
+-    this.drawRoomTexts(now, zoom);
+-    this.drawFxBanners(now, zoom);
++    this.drawRoomTexts(now, this.zoom); // quotadesk
++    this.drawFxBanners(now, this.zoom); // quotadesk
+ 
+     // ---- coleta balões e etiquetas dos personagens visíveis
+     const items = this.items;
+@@ -408,9 +416,7 @@ export class Overlay {
+   // =================================================================== salas
+ 
+   private drawRoomTexts(now: number, zoom: number): void {
+-    const { camera } = this;
+-    const vw = camera.viewW;
+-    const vh = camera.viewH;
++    const { vw, vh } = this; // quotadesk
+     // largura de uma coluna na tela: as pílulas não podem invadir a vizinha
+     const colW = COL_W * TILE * zoom;
+     for (const vis of this.renderer.areas.values()) {
+@@ -431,7 +437,7 @@ export class Overlay {
+           this.place(ax, ay, w, h);
+         }
+       }
+-      if (room ? readable : zoom >= 1.4) continue;
++      if (room ? readable : this.camera.zoom >= 1.4) continue; // quotadesk
+       const cx = this.sx((r.x + r.w / 2) * TILE);
+       const cy = this.sy(r.y * TILE + 6);
+       if (cx < -200 || cx > vw + 200 || cy < -40 || cy > vh + 40) continue;
+@@ -455,14 +461,14 @@ export class Overlay {
+   private drawFxBanners(now: number, zoom: number): void {
+     const fxs = this.sim.roomFx.active;
+     if (!fxs.size) return;
+-    const { camera } = this;
++    const { vw, vh } = this; // quotadesk
+     for (const fx of fxs.values()) {
+       const room = this.sim.rooms.get(fx.roomId);
+       if (!room || !room.present || now >= fx.end) continue;
+       const r = room.layout.rect;
+       const cx = this.sx((r.x + r.w / 2) * TILE);
+       const top = this.sy((r.y + 2) * TILE) + 4;
+-      if (cx < -200 || cx > camera.viewW + 200 || top < -40 || top > camera.viewH + 40) continue;
++      if (cx < -200 || cx > vw + 200 || top < -40 || top > vh + 40) continue; // quotadesk
+       const b = drawFxBanner(this.ctx, fx, cx, top, r.w * TILE * zoom - 12, now, (f, t, w) => this.fit(f, t, w), (f, t) => this.measure(f, t));
+       if (b) this.place(b.x, b.y, b.w, b.h);
+     }
+@@ -678,26 +684,27 @@ export class Overlay {
+ 
+   /** Calcula o retângulo do balão (completo ou só o ícone) na posição base sobre a cabeça. */
+   private layoutBubble(b: Bubble): void {
+-    const { camera } = this;
+     // acima do ícone da cabeça (quando houver), que é desenhado em espaço de mundo
+     const lift = Math.max(1, this.iconLift(b.ch)) * this.zoom + b.extraLift;
+     const headX = this.sx(b.head.x);
+     const headY = this.sy(b.head.y);
+     const say = b.tone === 'say';
++    const cap = Math.max(24, this.vw - 8); // quotadesk: texto grande em janela estreita ganha reticências, não sai da tela
+     const iconW = b.icon && !say ? this.measure(BUBBLE_FONT, b.icon) + 4 : 0;
+     if (b.chip || !b.text) {
+       b.fitted = '';
+       b.w = Math.round(Math.max(20, (say ? this.measure(BUBBLE_FONT, b.icon) + 4 : iconW) + 10));
+     } else if (say) {
+-      b.fitted = this.fit(SAY_FONT, b.text, SAY_MAX_W - 14);
+-      b.w = Math.round(Math.min(SAY_MAX_W, this.measure(SAY_FONT, b.fitted) + 14));
++      const maxW = Math.min(SAY_MAX_W, cap); // quotadesk
++      b.fitted = this.fit(SAY_FONT, b.text, maxW - 14);
++      b.w = Math.round(Math.min(maxW, this.measure(SAY_FONT, b.fitted) + 14));
+     } else {
+-      const maxW = b.tone === 'alert' ? ALERT_MAX_W : BUBBLE_MAX_W;
++      const maxW = Math.min(b.tone === 'alert' ? ALERT_MAX_W : BUBBLE_MAX_W, cap); // quotadesk
+       b.fitted = this.fit(BUBBLE_FONT, b.text, maxW - 16 - iconW);
+       b.w = Math.round(Math.min(maxW, this.measure(BUBBLE_FONT, b.fitted) + iconW + 14));
+     }
+     b.h = say && !b.chip ? SAY_H : BUBBLE_H;
+-    b.x = Math.max(4, Math.min(camera.viewW - b.w - 4, Math.round(headX - b.w / 2)));
++    b.x = Math.max(4, Math.min(this.vw - b.w - 4, Math.round(headX - b.w / 2)));
+     b.y = Math.round(headY - lift - b.h - 6);
+   }
+ 
+@@ -843,7 +850,7 @@ export class Overlay {
+   /** "+🪙10" subindo e sumindo sobre quem ganhou (ou "−🪙10" sobre quem perdeu). */
+   private drawFloaters(now: number): void {
+     const fl = this.sim.social.floaters;
+-    if (!fl.length || this.zoom < TINY_ZOOM) return;
++    if (!fl.length || this.camera.zoom < TINY_ZOOM) return; // quotadesk
+     const { ctx } = this;
+     ctx.save();
+     ctx.font = FLOAT_FONT;
+@@ -873,10 +880,10 @@ export class Overlay {
+     const ch = l.ch;
+     const acc = this.sim.accounts.get(ch.info.account);
+     const nameW = this.measure(LABEL_FONT, ch.info.name);
+-    const chipW = acc ? 13 : 0;
++    const chipW = !acc ? 0 : logoReady(ch.info.provider ?? 'claude') ? 16 : 13; // quotadesk
+     const visitor = ch === this.sim.visitor;
+     const badgeW = visitor ? this.measure(BADGE_FONT, visitorBadge()) + 7 : ch.info.kind === 'sub' && !l.compact ? this.measure(BADGE_FONT, 'SUB') + 7 : 0;
+-    const codexW = ch.info.provider === 'codex' && !l.compact ? this.measure(BADGE_FONT, CODEX_BADGE) + 7 : 0;
++    const codexW = ch.info.provider === 'codex' && !(acc && logoReady('codex')) && !l.compact ? this.measure(BADGE_FONT, CODEX_BADGE) + 7 : 0;
+     return { nameW, chipW, badgeW, codexW };
+   }
+ 
+@@ -916,7 +923,10 @@ export class Overlay {
+     ctx.roundRect(x, y, w, h, 7.5);
+     ctx.fill();
+     let cx = x + 4;
+-    if (acc && codex) {
++    const tool = ch.info.provider ?? 'claude'; // quotadesk
++    if (acc && drawProviderLogo(ctx, tool, cx, y + 1, 13, acc.color)) {
++      cx += chipW; // quotadesk
++    } else if (acc && codex) {
+       // Codex: chip vazado de cantos em degrau (fundo escuro, borda e letra na cor da conta), como nos painéis.
+       steppedRect(ctx, cx, y + h / 2 - 5, 10, 10, 2);
+       ctx.fillStyle = CODEX_CHIP_BG;
+diff --git a/scripts/codex-install.ts b/scripts/codex-install.ts
+index 8765fe77bd6dcd6e1fb8983e3f28f6ec0677f27d..3f4e1f51a80ed6308473c8dbeb04ca71a590a26f 100644
+--- a/scripts/codex-install.ts
++++ b/scripts/codex-install.ts
+@@ -79,7 +79,7 @@ function rec(v: unknown): Rec | undefined {
+  * da confiança do Codex.
+  */
+ export function hookCommand(scriptPath: string, nodeBin?: string): string {
+-  return `${nodeBin ? quotePath(nodeBin) : 'node'} ${quotePath(scriptPath)}`;
++  return `${nodeBin ? quotePath(nodeBin) : 'node'} ${quotePath(/^[A-Za-z]:/.test(scriptPath) ? scriptPath.replaceAll("\\", "/") : scriptPath)}`;
+ }
+ 
+ /** Major de uma versão como `node --version` imprime ("v24.17.0" → 24). */
+diff --git a/server/accounts/detect.ts b/server/accounts/detect.ts
+index ead19ac5836637ebe32a12398073b0bcdf18bd41..ce044c191eba823cd44d805b9d76a708a03108b2 100644
+--- a/server/accounts/detect.ts
++++ b/server/accounts/detect.ts
+@@ -219,6 +219,8 @@ const ALIAS_TOOLS: Record<Provider, { invokes: RegExp; dir: RegExp }> = {
+     invokes: /(?:^|[\s;&|(])(?:[\w.~/-]*\/)?codex(?=$|[\s;&|)])/,
+     dir: /\bCODEX_HOME=(?:"([^"]*)"|'([^']*)'|([^\s;&|]+))/,
+   },
++  // O Antigravity nao tem alias com pasta de conta.
++  antigravity: { invokes: /(?!)/, dir: /(?!)/ },
+ };
+ 
+ /**
+diff --git a/server/index.ts b/server/index.ts
+index 227e0e57636df65a69be241d80e8a4dc6b9ee97a..d1ffb47fd8f7bd45936c9140e89a466105fcd01d 100644
+--- a/server/index.ts
++++ b/server/index.ts
+@@ -37,6 +37,8 @@ import { ClaudeWatcher } from './sources/watcher';
+ import { discoverCodexDirs } from './sources/codex/accounts';
+ import { CodexHistory } from './sources/codex/history';
+ import { CodexSource } from './sources/codex/source';
++import { AntigravitySource } from './sources/antigravity';
++import { T3WaitsReader } from './sources/quotadesk-waits'; // quotadesk
+ import { createBuildReader, readBuildInfo } from './build';
+ import { UpdateChecker } from './updates/checker';
+ import { getLocale, tr } from '../shared/i18n';
+@@ -138,6 +140,8 @@ const agents = new SourceSet([claude]);
+ const codexDirs = config.codex ? discoverCodexDirs(process.env, config.home) : [];
+ const codex = codexDirs.length ? new CodexSource({ accounts, office, dirs: codexDirs, env: process.env, home: config.home }) : undefined;
+ if (codex) agents.add(codex);
++// Antigravity (app e o do T3 Code), só leitura: HABBLAUD_AGY_DIRS="Nome=pasta;Nome=pasta".
++if (process.env.HABBLAUD_AGY_DIRS?.trim()) agents.add(new AntigravitySource({ accounts, office, dirs: process.env.HABBLAUD_AGY_DIRS }));
+ // Eventos dos hooks do Codex (POST /api/codex/events, mod/habblaud-codex/hook.mjs): vão para a fonte do Codex ao vivo
+ // (CodexLive); sem ela (nenhuma pasta do Codex ou HABBLAUD_CODEX=0) a rota responde {ok: false}.
+ const codexLive: CodexLive | undefined = codex;
+@@ -318,6 +322,8 @@ late.ptyOff = ptyOff;
+ 
+ if (config.demo) office.setDemo(true);
+ // As fontes síncronas (a do Claude Code) terminam o boot aqui, antes de o hub começar a transmitir.
++const t3Waits = new T3WaitsReader(config.usageDir, (w) => office.setT3Waits(w)); // quotadesk
++t3Waits.start(); // quotadesk: antes das fontes, para quem já esperava aparecer mesmo parado há muito tempo
+ void agents.start();
+ accounts.start();
+ hub.start();
+@@ -547,6 +553,7 @@ function shutdown(signal: string): void {
+   clearInterval(ticker);
+   stats.stop();
+   agents.stop();
++  t3Waits.stop();
+   accounts.stop();
+   hub.stop();
+   terminals?.stop();
+diff --git a/server/model/office.ts b/server/model/office.ts
+index aacf0b70a3079eeee2c20e46c1ec128dcbcb9ce7..d5e04945a1c0e589717dd2a166056948f721ce4f 100644
+--- a/server/model/office.ts
++++ b/server/model/office.ts
+@@ -125,6 +125,8 @@ interface AgentRecord {
+   removeAt?: number;
+   /** Início do turno atual (para "Concluiu em X"). */
+   turnStart?: number;
++  /** O que a própria fonte diz, por baixo da espera do T3. */
++  raw?: { status: AgentStatus; waitingFor?: string }; // quotadesk
+   /** Atividade "Concluiu" sintetizada pela mudança de status (substituída pela do transcript, se vier). */
+   synthDone?: { id: string; at: number };
+   /** Atividade "Precisa de você" sintetizada; ao sair da espera, a atividade anterior volta a ser a atual. */
+@@ -216,6 +218,7 @@ export class Office {
+   /** Festa/alarme das salas (eventos do GitHub). */
+   private effects = new RoomEffects();
+   private seq = 0;
++  private t3Waits = new Map<string, string>(); // quotadesk
+   private readonly now: () => number;
+ 
+   constructor(private readonly deps: OfficeDeps) {
+@@ -357,6 +360,8 @@ export class Office {
+     this.agents.set(p.id, rec);
+     const acc = this.deps.accountName(p.account);
+     this.notice('arrive', p.id, 'info', tr('👋 {0} chegou em {1}{2}', [info.name, this.roomName(roomId), acc ? ` (${acc})` : '']), roomId);
++    rec.raw = { status: p.status, waitingFor: p.waitingFor }; // quotadesk
++    if (this.t3WaitOf(rec)) this.setStatus(p.id, p.status, p.waitingFor); // quotadesk
+     this.markDirty();
+   }
+ 
+@@ -378,6 +383,7 @@ export class Office {
+     info.stats = zeroStats();
+     delete info.title;
+     this.addActivity(id, { id: `${id}#clear:${++this.seq}`, at: this.now(), ...SPECIAL.cleared() }, true);
++    if (rec.raw) this.setStatus(id, rec.raw.status, rec.raw.waitingFor); // quotadesk: a espera era da outra conversa
+     this.markDirty();
+   }
+ 
+@@ -385,6 +391,10 @@ export class Office {
+     const rec = this.agents.get(id);
+     if (!rec) return;
+     const info = rec.info;
++    // quotadesk: quem espera a aprovação no T3 Code fica esperando, diga o que disser o transcript.
++    rec.raw = { status, waitingFor };
++    const t3 = this.t3WaitOf(rec);
++    if (t3 && status !== 'done' && status !== 'offline') [status, waitingFor] = ['waiting', t3];
+     const prev = info.status;
+     const reason = status === 'waiting' ? (waitingFor ?? tr('responder no terminal')) : undefined;
+     if (prev === status && info.waitingFor === reason) return;
+@@ -438,6 +448,34 @@ export class Office {
+     this.markDirty();
+   }
+ 
++  // quotadesk: esperas do T3 Code (sources/quotadesk-waits.ts)
++  private t3WaitOf(rec: AgentRecord): string | undefined {
++    const { kind, provider, sessionId } = rec.info;
++    return kind === 'main' ? this.t3Waits.get(`${provider ?? 'claude'}:${sessionId}`) : undefined;
++  }
++
++  holdsT3(id: string): boolean {
++    const rec = this.agents.get(id);
++    return !!rec && this.t3WaitOf(rec) !== undefined;
++  }
++
++  holdsT3Session(provider: string, sessionId: string): boolean {
++    return this.t3Waits.has(`${provider}:${sessionId}`);
++  }
++
++  setT3Waits(next: Map<string, string>): void {
++    const before = this.t3Waits;
++    if (!before.size && !next.size) return;
++    this.t3Waits = next;
++    for (const [id, rec] of this.agents) {
++      const { kind, provider, sessionId, status } = rec.info;
++      const key = `${provider ?? 'claude'}:${sessionId}`;
++      if (kind !== 'main' || status === 'offline' || status === 'done' || (!before.has(key) && !next.has(key))) continue;
++      const raw = rec.raw ?? { status, waitingFor: rec.info.waitingFor };
++      this.setStatus(id, raw.status, raw.waitingFor);
++    }
++  }
++
+   /**
+    * Ocupado, mas o transcript não diz nada novo há um tempo (a última atividade é o fim do turno
+    * anterior — ex.: esperando subagentes em segundo plano): mostra algo coerente com "trabalhando".
+@@ -558,6 +596,11 @@ export class Office {
+     if (!rec || rec.info.status === 'offline') return;
+     const now = this.now();
+     const info = rec.info;
++    if (rec.synthWait) {
++      // quotadesk: saiu esperando; o balão da espera não fica para trás
++      if (info.activity?.id === rec.synthWait.id) info.activity = rec.synthWait.prev;
++      delete rec.synthWait;
++    }
+     info.status = 'offline';
+     info.statusSince = now;
+     delete info.waitingFor;
+diff --git a/server/sources/antigravity.ts b/server/sources/antigravity.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..51d7f25278f7d82b05fcc09af6abc91d8b2eda62
+--- /dev/null
++++ b/server/sources/antigravity.ts
+@@ -0,0 +1,358 @@
++// Fonte do Antigravity (mod pessoal, só leitura): acompanha brain/<id>/.system_generated/logs/transcript.jsonl do app e
++// do Antigravity que roda dentro do T3 Code. Não há registro de "sessão aberta": vale a conversa mexida há pouco.
++import { Pace } from './quotadesk-pace'; // quotadesk
++import { readdirSync, readFileSync, statSync } from 'node:fs';
++import { join } from 'node:path';
++import { pathToFileURL } from 'node:url';
++import { DatabaseSync } from 'node:sqlite';
++import type { Activity, ActivityKind, AgentStatus, SourceInfo } from '../../shared/types';
++import { describeCommand, describeTool, maskSecrets, truncate } from '../../shared/activity';
++import type { AccountsService } from '../accounts/service';
++import { errMsg, log } from '../log';
++import type { Office } from '../model/office';
++import type { AgentSource } from './source';
++
++const POLL_MS = 2_000;
++/** Sem novidade por este tempo, o personagem vai embora. */
++export const OPEN_MS = 15 * 60_000;
++/** Ferramenta sem resultado por mais que isto: deixa de contar como trabalhando. */
++export const BUSY_MS = 5 * 60_000;
++/** Espera pela pasta do projeto antes de usar a sala genérica. */
++const CWD_WAIT_MS = 30_000;
++
++interface Step {
++  step_index?: number;
++  type?: string;
++  created_at?: string;
++  content?: string;
++  model?: unknown;
++  input_tokens?: number;
++  output_tokens?: number;
++  cache_read_tokens?: number;
++  tool_calls?: Array<{ name?: string; args?: Record<string, unknown> }>;
++}
++
++interface Described {
++  kind: ActivityKind;
++  icon: string;
++  text: string;
++  detail?: string;
++}
++
++export interface Parsed {
++  steps: number;
++  activities: Activity[];
++  paths: string[];
++  title?: string;
++  model?: string;
++  startedAt: number;
++  toolCalls: number;
++  subagents: number;
++  tokensIn: number;
++  tokensOut: number;
++  /** A última fala do modelo não chamou ferramenta: o turno acabou. */
++  finished: boolean;
++  asking: boolean;
++}
++
++/** Os argumentos vêm como JSON dentro de texto; devolve o valor simples. */
++export function argText(v: unknown): string {
++  if (v === undefined || v === null) return '';
++  if (typeof v !== 'string') return String(v);
++  if (v.startsWith('"')) {
++    try {
++      const p: unknown = JSON.parse(v);
++      if (typeof p === 'string') return p;
++    } catch {
++      // cortado no transcript: fica o texto como veio
++    }
++  }
++  return v;
++}
++
++const pathArg = (args: Record<string, unknown>) => argText(args.Path ?? args.AbsolutePath ?? args.TargetFile);
++
++function describe(name: string, args: Record<string, unknown>): Described {
++  if (name === 'run_command') return describeCommand(argText(args.CommandLine), argText(args.toolSummary) || undefined);
++  if (name === 'read_file' || name === 'view_file') return describeTool('Read', { file_path: pathArg(args) });
++  if (name === 'edit_file' || name.endsWith('replace_file_content')) return describeTool('Edit', { file_path: pathArg(args) });
++  if (name === 'write_file' || name === 'write_to_file') return describeTool('Write', { file_path: pathArg(args) });
++  if (name === 'ask_question') return { kind: 'ask', icon: '🙋', text: 'Fez uma pergunta' };
++  if (name === 'invoke_subagent') return { kind: 'delegate', icon: '🤝', text: 'Chamou um subagente' };
++  if (name === 'send_message') return { kind: 'communicate', icon: '💬', text: 'Mandou mensagem' };
++  if (name.includes('browser')) return { kind: 'browser', icon: '🌐', text: 'Usando o navegador' };
++  if (/grep|search|find|list_dir/.test(name)) return { kind: 'search', icon: '🔎', text: 'Procurando' };
++  if (/^(update_steps|update_focus|manage_task)$/.test(name)) return { kind: 'plan', icon: '📋', text: 'Organizando as tarefas' };
++  return { kind: 'other', icon: '🔧', text: truncate(maskSecrets(name), 46) };
++}
++
++function titleOf(content: string): string | undefined {
++  const body = /<USER_REQUEST>([\s\S]*?)(?:<\/USER_REQUEST>|$)/.exec(content)?.[1] ?? '';
++  // O T3 põe as instruções dele antes; o pedido de verdade fica no <user_request> interno.
++  const ask = /<user_request>([\s\S]*?)(?:<\/user_request>|$)/.exec(body)?.[1] ?? body;
++  return truncate(maskSecrets(ask.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()), 80) || undefined;
++}
++
++export function parseTranscript(id: string, text: string): Parsed {
++  const out: Parsed = { steps: 0, activities: [], paths: [], startedAt: 0, toolCalls: 0, subagents: 0, tokensIn: 0, tokensOut: 0, finished: false, asking: false };
++  for (const line of text.split('\n')) {
++    if (!line.trim()) continue;
++    let s: Step;
++    try {
++      s = JSON.parse(line) as Step;
++    } catch {
++      continue; // linha ainda sendo gravada
++    }
++    if (!s || typeof s !== 'object') continue;
++    out.steps++;
++    const at = Date.parse(s.created_at ?? '') || 0;
++    if (!out.startedAt) out.startedAt = at;
++    const push = (n: number, d: Described, tool?: string) => {
++      const a: Activity = { id: `${id}:${s.step_index ?? out.steps}:${n}`, kind: d.kind, icon: d.icon, text: d.text, at };
++      if (d.detail) a.detail = d.detail;
++      if (tool) a.tool = tool;
++      out.activities.push(a);
++    };
++    if (s.type === 'USER_INPUT') {
++      out.finished = out.asking = false;
++      out.title ??= titleOf(s.content ?? '');
++      push(0, { kind: 'prompt', icon: '📨', text: 'Recebeu instruções' });
++    } else if (s.type === 'PLANNER_RESPONSE') {
++      out.tokensIn += (s.input_tokens ?? 0) + (s.cache_read_tokens ?? 0);
++      out.tokensOut += s.output_tokens ?? 0;
++      if (typeof s.model === 'string') out.model = s.model;
++      const calls = s.tool_calls ?? [];
++      out.finished = calls.length === 0;
++      out.asking = calls.some((c) => c.name === 'ask_question');
++      calls.forEach((c, i) => {
++        const args = c.args ?? {};
++        out.toolCalls++;
++        if (c.name === 'invoke_subagent') out.subagents++;
++        const p = pathArg(args);
++        if (p) out.paths.push(p);
++        push(i, describe(c.name ?? 'ferramenta', args), c.name);
++      });
++      if (!calls.length) push(0, { kind: 'respond', icon: '💬', text: 'Respondeu' });
++    } else if (s.type === 'GENERIC') {
++      out.asking = false;
++    } else if (s.type === 'ERROR_MESSAGE') {
++      out.finished = true;
++      push(0, { kind: 'error', icon: '⚠️', text: 'Erro no Antigravity' });
++    }
++  }
++  return out;
++}
++
++export function statusOf(p: Pick<Parsed, 'finished' | 'asking'>, ageMs: number): AgentStatus {
++  if (p.asking) return 'waiting';
++  return p.finished || ageMs > BUSY_MS ? 'idle' : 'working';
++}
++
++/** URI file:// do Windows para o caminho como o Claude Code grava. */
++export function uriToPath(uri: string): string | undefined {
++  if (!uri.startsWith('file://')) return undefined;
++  try {
++    const p = decodeURIComponent(uri.slice(7));
++    return /^\/[A-Za-z]:/.test(p) ? p[1].toUpperCase() + p.slice(2).replaceAll('/', '\\') : p;
++  } catch {
++    return undefined;
++  }
++}
++
++const norm = (p: string) => p.replaceAll('\\', '/').replace(/\/+$/, '').toLowerCase();
++
++/** Sala já aberta que contém algum dos arquivos mexidos (a de caminho mais longo). */
++export function roomFor(paths: readonly string[], rooms: readonly string[]): string | undefined {
++  return rooms.filter((r) => paths.some((p) => norm(p).startsWith(`${norm(r)}/`))).sort((a, b) => b.length - a.length)[0];
++}
++
++interface Root {
++  dir: string;
++  account: string;
++  label: string;
++  error?: string;
++}
++
++interface Tracked {
++  root: Root;
++  mtime: number;
++  size: number;
++  seen: Set<string>;
++  parsed: Parsed;
++}
++
++export interface AntigravityOptions {
++  accounts: AccountsService;
++  office: Office;
++  /** "Nome=pasta" separados por ";" (HABBLAUD_AGY_DIRS). Cada pasta tem brain/ e conversation_summaries.db. */
++  dirs: string;
++}
++
++export class AntigravitySource implements AgentSource {
++  readonly provider = 'antigravity' as const;
++  private readonly roots: Root[];
++  private readonly open = new Map<string, Tracked>();
++  private readonly cwdSince = new Map<string, number>();
++  private timer: ReturnType<typeof setInterval> | null = null;
++  private readonly pace = new Pace(); // quotadesk
++
++  constructor(private readonly o: AntigravityOptions) {
++    const list = o.dirs.split(';').flatMap((e) => {
++      const i = e.indexOf('=');
++      return i > 0 ? [{ name: e.slice(0, i).trim(), dir: e.slice(i + 1).trim() }] : [];
++    });
++    const entries = o.accounts.setProviderAccounts(
++      'antigravity',
++      list.map((e, i) => ({
++        dir: e.dir,
++        detected: {
++          id: `.antigravity-${e.name.toLowerCase()}`,
++          provider: 'antigravity' as const,
++          configDir: e.dir,
++          short: `G${i + 1}`,
++          name: `Antigravity ${e.name}`,
++          color: i ? '#f06fa0' : '#a77bf3',
++        },
++      })),
++    );
++    this.roots = list.map((e, i) => ({ dir: e.dir, account: entries[i].id, label: `Antigravity ${e.name}` }));
++  }
++
++  start(): void {
++    this.o.office.beginBoot();
++    try {
++      this.poll(true);
++    } finally {
++      this.o.office.endBoot();
++    }
++    this.timer = setInterval(() => this.pace.run(() => this.poll(false)), POLL_MS);
++  }
++
++  stop(): void {
++    if (this.timer) clearInterval(this.timer);
++    this.timer = null;
++  }
++
++  sources(): SourceInfo[] {
++    return this.roots.map((r) => ({
++      label: r.account,
++      provider: 'antigravity' as const,
++      path: r.dir,
++      sessions: [...this.open.values()].filter((t) => t.root === r).length,
++      ok: !r.error,
++      ...(r.error ? { error: r.error } : {}),
++    }));
++  }
++
++  /** Sem terminal (o formato é outro): o escritório mostra só a atividade. */
++  transcriptPathOf(_agentId: string): string | undefined {
++    return undefined;
++  }
++
++  private poll(boot: boolean): void {
++    const now = Date.now();
++    for (const root of this.roots) {
++      let ids: string[];
++      try {
++        ids = readdirSync(join(root.dir, 'brain'));
++        root.error = undefined;
++      } catch (err) {
++        root.error = errMsg(err);
++        continue;
++      }
++      for (const sid of ids) {
++        try {
++          this.check(root, sid, now, boot);
++        } catch (err) {
++          const code = (err as NodeJS.ErrnoException).code;
++          if (code !== 'ENOENT' && code !== 'ENOTDIR') log.warnOnce(`agy:${sid}`, `Antigravity: ${errMsg(err)}`);
++        }
++      }
++    }
++    for (const [id, t] of this.open) {
++      if (now - t.mtime <= OPEN_MS || this.o.office.holdsT3(id)) continue; // quotadesk: esperando você no T3
++      this.open.delete(id);
++      this.o.office.closeMain(id);
++    }
++  }
++
++  private check(root: Root, sid: string, now: number, boot: boolean): void {
++    const path = join(root.dir, 'brain', sid, '.system_generated', 'logs', 'transcript.jsonl');
++    const st = statSync(path);
++    const age = now - st.mtimeMs;
++    if (age > OPEN_MS && !this.o.office.holdsT3Session('antigravity', sid)) return; // quotadesk
++    const id = `${root.account}:${sid}`;
++    const prev = this.open.get(id);
++    if (prev && prev.mtime === st.mtimeMs && prev.size === st.size) {
++      this.setStatus(id, prev.parsed, age);
++      return;
++    }
++    const parsed = parseTranscript(id, readFileSync(path, 'utf8'));
++    if (!parsed.steps) return;
++    let t = prev;
++    if (!t) {
++      const cwd = this.cwdOf(root, sid, parsed, now, boot);
++      if (!cwd) return;
++      t = { root, mtime: 0, size: 0, seen: new Set(), parsed };
++      this.open.set(id, t);
++      this.cwdSince.delete(id);
++      this.o.office.addMain({
++        id,
++        provider: 'antigravity',
++        account: root.account,
++        sessionId: sid,
++        cwd,
++        role: root.label,
++        startedAt: parsed.startedAt || now,
++        status: statusOf(parsed, age),
++      });
++    }
++    t.mtime = st.mtimeMs;
++    t.size = st.size;
++    t.parsed = parsed;
++    const seen = t.seen;
++    const fresh = parsed.activities.filter((a) => !seen.has(a.id));
++    for (const a of fresh) seen.add(a.id);
++    fresh.slice(-30).forEach((a, i, arr) => this.o.office.addActivity(id, a, i === arr.length - 1, { feed: !!prev }));
++    this.o.office.applyTranscript(id, {
++      title: parsed.title,
++      tasks: [],
++      stats: { toolCalls: parsed.toolCalls, tokensIn: parsed.tokensIn, tokensOut: parsed.tokensOut, subagents: parsed.subagents },
++      model: parsed.model,
++      lastAt: st.mtimeMs,
++    });
++    this.setStatus(id, parsed, age);
++  }
++
++  private setStatus(id: string, p: Parsed, age: number): void {
++    const s = statusOf(p, age);
++    this.o.office.setStatus(id, s, s === 'waiting' ? 'responder no Antigravity' : undefined);
++  }
++
++  private cwdOf(root: Root, sid: string, p: Parsed, now: number, boot: boolean): string | undefined {
++    const rooms = this.o.office.list().flatMap((a) => this.o.office.roomPath(a.roomId) ?? []);
++    const found = this.cwdFromDb(root, sid) ?? roomFor(p.paths, rooms);
++    if (found) return rooms.find((r) => norm(r) === norm(found)) ?? found;
++    const id = `${root.account}:${sid}`;
++    const since = this.cwdSince.get(id) ?? now;
++    this.cwdSince.set(id, since);
++    return boot || now - since < CWD_WAIT_MS ? undefined : '/Antigravity';
++  }
++
++  /** O banco está em WAL e montado só leitura: `immutable` lê o arquivo principal (pode estar um pouco atrasado). */
++  private cwdFromDb(root: Root, sid: string): string | undefined {
++    let db: DatabaseSync | undefined;
++    try {
++      const url = pathToFileURL(join(root.dir, 'conversation_summaries.db'));
++      url.search = 'immutable=1';
++      db = new DatabaseSync(url, { readOnly: true });
++      const row = db.prepare('select workspace_uris from conversation_summaries where conversation_id = ?').get(sid);
++      const uris: unknown = JSON.parse(String(row?.workspace_uris || '[]'));
++      return Array.isArray(uris) && typeof uris[0] === 'string' ? uriToPath(uris[0]) : undefined;
++    } catch {
++      return undefined;
++    } finally {
++      db?.close();
++    }
++  }
++}
+diff --git a/server/sources/codex/source.ts b/server/sources/codex/source.ts
+index e0accad7640f3e81dd8afdf122945382e27e8b82..67dea7ecb738f37a7b938f70621281ddaf9e6717 100644
+--- a/server/sources/codex/source.ts
++++ b/server/sources/codex/source.ts
+@@ -24,6 +24,7 @@
+ // Status: aplicado por bordas (início/fim de turno no rollout, eventos de hook), a informação mais nova vence; um
+ // rollout relido nunca sobrescreve o 'waiting' de um PermissionRequest mais novo. Boot curto e síncrono (só a janela
+ // final de rollouts grandes; o começo é lido depois, em segundo plano), com endBoot num `finally`.
++import { Pace } from '../quotadesk-pace'; // quotadesk
+ import { createReadStream, readdirSync, realpathSync, statSync, watch, type FSWatcher } from 'node:fs';
+ import { basename, join, resolve, sep } from 'node:path';
+ import type { AccountUsage, Activity, AgentStatus, SourceInfo } from '../../../shared/types';
+@@ -277,9 +278,11 @@ export class CodexSource implements AgentSource, CodexLive {
+ 
+   // ---------------------------------------------------------------- polling
+ 
++  private readonly pace = new Pace(); // quotadesk
++
+   private safePoll(): void {
+     try {
+-      this.poll(false);
++      this.pace.run(() => this.poll(false)); // quotadesk
+     } catch (err) {
+       log.warnOnce(`codex-poll:${errMsg(err)}`, tr('Codex: falha no ciclo de leitura: {0}', [errMsg(err)]));
+     }
+diff --git a/server/sources/quotadesk-pace.ts b/server/sources/quotadesk-pace.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ecba6fd40c8d110d2c091966cab214999eb37b4a
+--- /dev/null
++++ b/server/sources/quotadesk-pace.ts
+@@ -0,0 +1,37 @@
++// Ritmo das leituras (personalização local do QuotaDesk, 29/11/2026). As pastas chegam pelo Docker no Windows e cada
++// consulta é síncrona: com o PC carregado, uma volta passava de 1 s e a seguinte começava em cima, sem sobrar tempo
++// para responder às páginas. Depois de uma volta lenta, descansa o dobro do que ela levou (até 10 s).
++const SLOW_MS = 200;
++const REST_MAX_MS = 10_000;
++/** Depois da última volta lenta, continua poupando por este tempo (senão liga e desliga sem parar). */
++const STAY_SLOW_MS = 30_000;
++
++export class Pace {
++  private restUntil = 0;
++  private slowUntil = 0;
++  private turn = 0;
++
++  constructor(private readonly clock: () => number = () => performance.now()) {}
++
++  /** Roda a volta, a não ser que esteja descansando. */
++  run(work: () => void): void {
++    const start = this.clock();
++    if (start < this.restUntil) return;
++    this.turn++;
++    try {
++      work();
++    } finally {
++      const end = this.clock();
++      const took = end - start;
++      if (took > SLOW_MS) {
++        this.restUntil = end + Math.min(REST_MAX_MS, took * 2);
++        this.slowUntil = end + STAY_SLOW_MS;
++      }
++    }
++  }
++
++  /** Nas voltas poupadas, cada arquivo já conhecido é conferido uma vez a cada 8 voltas. */
++  skips(index: number): boolean {
++    return this.clock() < this.slowUntil && (index + this.turn) % 8 !== 0;
++  }
++}
+diff --git a/server/sources/quotadesk-waits.ts b/server/sources/quotadesk-waits.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5638b258bd5d1aca6e519e7f2bf7e8bc9619e647
+--- /dev/null
++++ b/server/sources/quotadesk-waits.ts
+@@ -0,0 +1,79 @@
++// Esperas do T3 Code (personalização local do QuotaDesk, 29/11/2026). O QuotaDesk lê no T3 quem espera a aprovação da
++// pessoa e deixa aqui, na pasta do uso (já montada, só leitura), um arquivo pequeno: conversa, tipo e desde quando. Nada do
++// conteúdo da conversa passa por aqui, e aprovar continua sendo no T3.
++import { readFileSync, statSync } from 'node:fs';
++import { join } from 'node:path';
++
++const POLL_MS = 2_000;
++const MAX_BYTES = 64 * 1024;
++/** O QuotaDesk regrava enquanto alguém espera: sem novidade por este tempo, ele fechou e a espera deixa de valer. */
++export const STALE_MS = 30_000;
++
++const REASONS: Record<string, string> = {
++  command: 'aprovar um comando no T3 Code',
++  'file-change': 'aprovar uma alteração no T3 Code',
++  question: 'responder no T3 Code',
++};
++
++/** Chave: ferramenta + conversa. */
++export const waitKey = (provider: string, session: string) => `${provider}:${session}`;
++
++/** null = não deu para ler (pela metade, formato estranho ou horário fora): não é o mesmo que ninguém esperando. */
++export function parseWaits(raw: string, now: number): Map<string, string> | null {
++  const out = new Map<string, string>();
++  try {
++    const j = JSON.parse(raw) as { at?: unknown; waits?: unknown };
++    if (!j || typeof j.at !== 'number' || Math.abs(now - j.at) > STALE_MS || !Array.isArray(j.waits)) return null;
++    for (const w of j.waits.slice(0, 50) as Array<{ provider?: unknown; session?: unknown; kind?: unknown }>) {
++      if (!w || typeof w.provider !== 'string' || typeof w.session !== 'string' || !w.session) continue;
++      const kind = typeof w.kind === 'string' ? w.kind : '';
++      out.set(waitKey(w.provider, w.session), Object.hasOwn(REASONS, kind) ? REASONS[kind] : 'aprovar no T3 Code');
++    }
++  } catch {
++    return null;
++  }
++  return out;
++}
++
++export class T3WaitsReader {
++  private timer: NodeJS.Timeout | null = null;
++  private readonly file: string;
++  private last = new Map<string, string>();
++  private until = 0;
++
++  constructor(
++    usageDir: string,
++    private readonly apply: (waits: Map<string, string>) => void,
++  ) {
++    this.file = join(usageDir, 'quotadesk', 't3-waits.json');
++  }
++
++  start(): void {
++    this.read();
++    this.timer = setInterval(() => this.read(), POLL_MS);
++    this.timer.unref();
++  }
++
++  stop(): void {
++    if (this.timer) clearInterval(this.timer);
++    this.timer = null;
++  }
++
++  read(now = Date.now()): void {
++    // Uma leitura que falha não desfaz a espera: vale a última boa até vencer.
++    let got: Map<string, string> | null = null;
++    try {
++      if (statSync(this.file).size <= MAX_BYTES) {
++        const raw = readFileSync(this.file, 'utf8');
++        got = parseWaits(raw, now);
++        // O prazo conta da gravação: reler o mesmo arquivo não o renova.
++        if (got) this.until = Math.min(now, (JSON.parse(raw) as { at: number }).at) + STALE_MS;
++      }
++    } catch {
++      // sem QuotaDesk ou nunca houve espera
++    }
++    if (got) this.last = got;
++    else if (now > this.until) this.last = new Map();
++    this.apply(this.last);
++  }
++}
+diff --git a/server/sources/watcher.ts b/server/sources/watcher.ts
+index a14ad001a451f0111440be6625fc359092ad4da4..b891469502e95597edcbf38f7571c2d4c5f78213 100644
+--- a/server/sources/watcher.ts
++++ b/server/sources/watcher.ts
+@@ -14,6 +14,7 @@ import type { AccountsService } from '../accounts/service';
+ import { errMsg, log } from '../log';
+ import type { Office, TranscriptSummary } from '../model/office';
+ import { compareVersions, registryStatus, RegistryReader, SHELL_STATUS_VERSION, type RegistryEntry } from './registry';
++import { Pace } from './quotadesk-pace'; // quotadesk
+ import { SHELL_FALLBACK_MAX_AGE_MS, ShellTracker, toShellJob, type ShellFinish } from './shells';
+ import type { AgentSource } from './source';
+ import {
+@@ -243,9 +244,11 @@ export class ClaudeWatcher implements AgentSource {
+ 
+   // ---------------------------------------------------------------- polling
+ 
++  private readonly pace = new Pace(); // quotadesk
++
+   private safePoll(): void {
+     try {
+-      this.poll(false);
++      this.pace.run(() => this.poll(false)); // quotadesk
+     } catch (err) {
+       log.warnOnce(`poll:${errMsg(err)}`, tr('Falha no ciclo de leitura: {0}', [errMsg(err)]));
+     }
+@@ -673,8 +676,9 @@ export class ClaudeWatcher implements AgentSource {
+     // Primeira varredura da sessão (boot ou sessão retomada): só entra quem foi escrito há pouco —
+     // ou quem ainda está no meio de uma ferramenta (ex.: comando longo, sem gravar nada há minutos).
+     const firstScan = !t.scanned;
+-    for (const file of files) {
++    for (const [i, file] of files.entries()) { // quotadesk: i
+       if (t.subs.has(file.agentId)) continue;
++      if (t.known.has(file.path) && this.pace.skips(i)) continue; // quotadesk
+       let size: number;
+       let mtimeMs: number;
+       try {
+diff --git a/shared/types.ts b/shared/types.ts
+index 6c8cde9f31db525cca8cc5e80f6f14627bc72f1b..50651ac916d9f419d2223fd549b8d11017cc1be2 100644
+--- a/shared/types.ts
++++ b/shared/types.ts
+@@ -15,7 +15,7 @@ export type AgentKind = 'main' | 'sub';
+  * - claude: Claude Code;
+  * - codex: OpenAI Codex (CLI `codex` e o app desktop, que gravam no mesmo CODEX_HOME).
+  */
+-export type Provider = 'claude' | 'codex';
++export type Provider = 'claude' | 'codex' | 'antigravity';
+ 
+ /**
+  * Estado de alto nível de um agente — é o que dirige o comportamento do personagem.
+diff --git a/shared/world/office-from-world.ts b/shared/world/office-from-world.ts
+index f899e73f65efeeeea76d4f7f7e9b94025bba21d8..82e738bc6ace18083277c52149912249b70ac737 100644
+--- a/shared/world/office-from-world.ts
++++ b/shared/world/office-from-world.ts
+@@ -52,6 +52,7 @@ export function isWorldId(id: string): boolean {
+ export const WORLD_TOOL_ACCOUNTS: Readonly<Record<Provider, { short: string; name: string; color: string }>> = {
+   claude: { short: 'C', name: 'Claude Code', color: '#f08a3c' },
+   codex: { short: 'X', name: 'Codex', color: '#a77bf3' },
++  antigravity: { short: 'G', name: 'Antigravity', color: '#a77bf3' },
+ };
+ const PROVIDERS: readonly Provider[] = ['claude', 'codex'];
+ /** Status que existem no mundo; um que esta versão não conhece vira 'idle' (passeia, sem prometer nada). */

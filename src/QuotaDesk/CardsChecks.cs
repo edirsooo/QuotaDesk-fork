@@ -1,0 +1,445 @@
+using System.Reflection;
+using System.Text;
+
+namespace AIUsageMonitor;
+
+/// <summary>
+/// The cards' order, hiding and dragging, and (with the Central) their place at the bottom or on the right and the
+/// whole name on the chat's corner button. Synthetic readings, windows below the screen, nothing saved to
+/// the user's files. Part of --selftest-central.
+/// </summary>
+internal static class CardsChecks
+{
+    private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+
+    public static void Run(StringBuilder log)
+    {
+        void Check(string name, bool ok) => log.AppendLine((ok ? "ok   " : "FAIL ") + "cartões: " + name);
+        var (order, hidden, persist, todoOn, pcOn) = (CardCatalog.OrderSetting, CardCatalog.HiddenSetting, CardCatalog.Persist, CardCatalog.TodoOn, CardCatalog.PcOn);
+        var (modern, credits) = (Theme.Modern, CreditChoice.Selected);
+        var warn = CardCatalog.Warn;
+        try
+        {
+            CardCatalog.Persist = null;
+            CardCatalog.Warn = null;
+            CardCatalog.Load(null, null);
+            CardCatalog.SetAvailable(true, true);
+            Theme.Modern = false;
+            Catalog(Check);
+            Saved(Check);
+            Recovery(Check);
+            SaveFailures(Check);
+            Panel(Check, log);
+#if WITH_CENTRAL
+            Central(Check, log);
+#endif
+        }
+        catch (Exception ex) { log.AppendLine("FAIL cartões: " + ex); }
+        finally
+        {
+            Theme.Modern = modern;
+            CreditChoice.Selected = credits;
+            CardCatalog.SetAvailable(todoOn, pcOn);
+            CardCatalog.Load(order, hidden);
+            CardCatalog.Persist = persist;
+            CardCatalog.Warn = warn;
+        }
+    }
+
+    /// <summary>Only the routine chosen and then switched off: the lists mark what is on screen, and hiding one works.</summary>
+    private static void Recovery(Action<string, bool> check)
+    {
+        string[] others = ["codex", "claude", "antigravity", "creative", "pc"];
+        CardCatalog.SetAvailable(true, true);
+        CardCatalog.Load(null, others);
+        check("só a Rotina visível", CardCatalog.Visible().SequenceEqual(["todo"]));
+        CardCatalog.SetAvailable(false, true);
+        check("Rotina desligada: os cinco disponíveis contam como visíveis", CardCatalog.Visible().SequenceEqual(others) && others.All(CardCatalog.CanHide));
+        check("sem mexer, a escolha salva continua a mesma", CardCatalog.HiddenSetting?.SequenceEqual(others) == true);
+        CardCatalog.SetAvailable(true, true);
+        check("religada, a Rotina volta sozinha", CardCatalog.Visible().SequenceEqual(["todo"]));
+        CardCatalog.SetAvailable(false, true);
+        check("esconder um cartão nesse estado tem efeito", CardCatalog.SetHidden("antigravity", true)
+            && CardCatalog.Visible().SequenceEqual(["codex", "claude", "creative", "pc"]) && CardCatalog.HiddenSetting?.SequenceEqual(["antigravity"]) == true);
+        foreach (var id in new[] { "codex", "claude", "creative" }) CardCatalog.SetHidden(id, true);
+        check("e o último visível continua travado", CardCatalog.Visible().SequenceEqual(["pc"]) && !CardCatalog.CanHide("pc") && !CardCatalog.SetHidden("pc", true));
+        CardCatalog.SetAvailable(true, true);
+        CardCatalog.Load(null, null);
+    }
+
+    private static void SaveFailures(Action<string, bool> check)
+    {
+        var settings = AppSettings.Load(Path.Combine(Path.GetTempPath(), "quotadesk-cartoes-falha-" + Environment.ProcessId + ".json"));
+        settings.CardOrder = null;
+        settings.HiddenCards = null;
+        var warnings = new List<string>();
+        var before = AppSettings.SaveOverrideForTests;
+        CardCatalog.Load(null, null);
+        CardCatalog.Persist = () => MonitorContext.PersistCards(settings);
+        CardCatalog.Warn = warnings.Add;
+        var seen = new List<string>();
+        void Watch() => seen.Add(string.Join(",", CardCatalog.Visible()));
+        try
+        {
+            AppSettings.SaveOverrideForTests = _ => false;
+            using var panel = NewPanel();
+            CardCatalog.Changed += Watch;
+            var moved = CardCatalog.Move("pc", "codex");
+            var hid = CardCatalog.SetHidden("claude", true);
+            check("falha ao gravar: ordem e escondidos voltam, no arquivo e na memória",
+                !moved && !hid && !CardCatalog.IsCustom && settings.CardOrder is null && settings.HiddenCards is null);
+            check("falha ao gravar: o painel e as telas só veem o que está salvo",
+                panel.ShownCards.SequenceEqual(CardCatalog.All) && seen.Count == 2 && seen.All(s => s == string.Join(",", CardCatalog.All)));
+            check("falha ao gravar: avisa em português", warnings.Count == 2 && warnings.All(w => w == CardCatalog.SaveFailedText));
+            AppSettings.SaveOverrideForTests = null;
+            CardCatalog.Move("claude", "codex");
+            AppSettings.SaveOverrideForTests = _ => false;
+            CardCatalog.Reset();
+            check("falha ao restaurar o padrão: fica a última ordem confirmada",
+                CardCatalog.Order[0] == "claude" && settings.CardOrder?[0] == "claude");
+        }
+        finally
+        {
+            CardCatalog.Changed -= Watch;
+            AppSettings.SaveOverrideForTests = before;
+            CardCatalog.Persist = null;
+            CardCatalog.Warn = null;
+            CardCatalog.Load(null, null);
+        }
+#if WITH_CENTRAL
+        var central = new CentralSettings { Volatile = true };
+        var hook = CentralSettings.SaveOverrideForTests;
+        try
+        {
+            CentralSettings.SaveOverrideForTests = _ => false;
+            check("posição: falha ao gravar mantém a anterior", !central.Save() && !central.TrySetCardsPosition("right") && central.CardsPosition == "bottom");
+            CentralSettings.SaveOverrideForTests = null;
+            check("posição: gravação que funciona aplica a nova", central.TrySetCardsPosition("right") && central.CardsPosition == "right");
+        }
+        finally { CentralSettings.SaveOverrideForTests = hook; }
+#endif
+    }
+
+    private static void Catalog(Action<string, bool> check)
+    {
+        check("ordem salva limpa: válidos sem repetir e os que faltam no fim",
+            CardCatalog.Normalize(["pc", "xx", "claude", "pc"]).SequenceEqual(["pc", "claude", "codex", "antigravity", "creative", "todo"]));
+        check("sem escolha nada é gravado e os seis aparecem", CardCatalog.OrderSetting is null && CardCatalog.HiddenSetting is null && CardCatalog.Visible().SequenceEqual(CardCatalog.All));
+        CardCatalog.Load(CardCatalog.All, []);
+        check("a ordem padrão escrita por extenso continua sendo o padrão", !CardCatalog.IsCustom);
+        var saves = 0;
+        CardCatalog.Persist = () => { saves++; return true; };
+        check("arrastar leva o cartão ao lugar do outro", CardCatalog.Move("claude", "codex") && CardCatalog.Order.Take(2).SequenceEqual(["claude", "codex"]) && saves == 1);
+        check("soltar no próprio lugar não grava", !CardCatalog.Move("claude", "claude") && saves == 1);
+        check("subir e descer na lista", CardCatalog.Shift("pc", -1) && CardCatalog.Order[4] == "pc" && !CardCatalog.Shift("claude", -1));
+        foreach (var id in CardCatalog.All.Skip(1)) CardCatalog.SetHidden(id, true);
+        check("o último cartão não pode ser escondido", CardCatalog.Visible().SequenceEqual(["codex"]) && !CardCatalog.CanHide("codex") && !CardCatalog.SetHidden("codex", true));
+        CardCatalog.Load(null, CardCatalog.All);
+        check("arquivo com todos escondidos: mostra todos", CardCatalog.Visible().Count == 6);
+        CardCatalog.Load(null, ["codex", "claude", "antigravity", "creative", "pc"]);
+        CardCatalog.SetAvailable(false, true);
+        check("só a Rotina escolhida e ela desligada: a tela não fica vazia", CardCatalog.Visible().Count > 0 && !CardCatalog.Visible().Contains("todo"));
+        CardCatalog.SetAvailable(true, false);
+        CardCatalog.Load(null, null);
+        check("PC desligado nas configurações não tem cartão", !CardCatalog.Visible().Contains("pc") && !CardCatalog.IsAvailable("pc"));
+        CardCatalog.SetAvailable(true, true);
+        CardCatalog.Load(["pc"], ["todo"]);
+        CardCatalog.Reset();
+        check("restaurar padrão volta os seis na ordem de fábrica", !CardCatalog.IsCustom && CardCatalog.Visible().SequenceEqual(CardCatalog.All));
+        CardCatalog.Persist = null;
+    }
+
+    private static void Saved(Action<string, bool> check)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "quotadesk-cartoes-" + Environment.ProcessId + ".json");
+        var settings = AppSettings.Load(path);
+        settings.CardOrder = ["claude", "codex"];
+        settings.HiddenCards = ["creative"];
+        var saved = settings.Save();
+        var back = AppSettings.Load(path);
+        check("a ordem e os escondidos ficam salvos", saved && back.CardOrder?.SequenceEqual(["claude", "codex"]) == true && back.HiddenCards?.SequenceEqual(["creative"]) == true);
+#if WITH_CENTRAL
+        check("posição: embaixo é o padrão", new CentralSettings().CardsPosition == "bottom" && CentralSettings.FromJson("{}").CardsPosition == "bottom");
+        check("posição: à direita fica salva", CentralSettings.FromJson("{\"CardsPosition\":\"right\"}").CardsPosition == "right");
+        check("posição: valor desconhecido volta para embaixo", CentralSettings.FromJson("{\"CardsPosition\":\"left\"}").CardsPosition == "bottom"
+            && CentralSettings.FromJson("{\"CardsPosition\":null}").CardsPosition == "bottom");
+#endif
+    }
+
+    internal static AgentStatus[] Sample()
+    {
+        var now = DateTimeOffset.Now;
+        AgentStatus Agent(string id, string name, ActivityState state, double used, WindowKind kind) =>
+            new(id, name, state, false, "Estado de teste", "Simulação", new ProviderSnapshot(name, [new LimitWindow(kind == WindowKind.Monthly ? "Mensal" : "Semanal", used, now.AddDays(4), kind)], now));
+        return [Agent("codex", "Codex e Work", ActivityState.Idle, 34, WindowKind.Weekly), Agent("claude", "Claude Code", ActivityState.Idle, 48, WindowKind.Weekly),
+            Agent("antigravity", "Antigravity", ActivityState.Idle, 22, WindowKind.Weekly), Agent("creative", "Criativos", ActivityState.Idle, 61, WindowKind.Monthly)];
+    }
+
+    private static MonitorForm NewPanel()
+    {
+        var panel = new MonitorForm();
+        panel.ShowData(Sample());
+        panel.ShowTodo(true, TodoView.Empty);
+        panel.ShowPc(true, null, [], new PcLimits(85, 97, 90, 50));
+        return panel;
+    }
+
+    private static T Read<T>(MonitorForm panel, string property) => (T)typeof(MonitorForm).GetProperty(property, Hidden)!.GetValue(panel)!;
+
+    private static bool Apart(IReadOnlyList<RectangleF> rects) =>
+        Enumerable.Range(0, rects.Count).All(i => Enumerable.Range(i + 1, rects.Count - i - 1).All(j => !RectangleF.Inflate(rects[i], -0.5f, -0.5f).IntersectsWith(rects[j])));
+
+    private static bool Fits(MonitorForm panel) =>
+        panel.ShownCards.Select(panel.RectOfCard).ToList() is var cards && Apart(cards) &&
+        cards.All(r => r.Width > 100 && r.Height > 100 && r.X >= 0 && r.Y >= 0 && r.Right <= Read<int>(panel, "LogicalWidth") + 0.5f && r.Bottom <= Read<int>(panel, "TotalHeight") + 0.5f);
+
+    private static void Panel(Action<string, bool> check, StringBuilder log)
+    {
+        using var panel = NewPanel();
+        var plain = CardCatalog.All.Select(panel.RectOfCard).ToArray();
+        var size = (Read<int>(panel, "LogicalWidth"), Read<int>(panel, "TotalHeight"));
+        check("painel padrão: seis cartões em uma fileira", panel.ShownCards.SequenceEqual(CardCatalog.All) && plain.All(r => r.Top == plain[0].Top) && Fits(panel));
+
+        CardCatalog.Move("claude", "codex");
+        foreach (var id in new[] { "antigravity", "creative", "todo" }) CardCatalog.SetHidden(id, true);
+        var chosen = new[] { "claude", "codex", "pc" };
+        var rects = chosen.Select(panel.RectOfCard).ToList();
+        check("só Claude, Codex e PC, nesta ordem", panel.ShownCards.SequenceEqual(chosen) && rects[0].Right < rects[1].Left && rects[1].Right < rects[2].Left && Fits(panel));
+        check("os escondidos não têm lugar", new[] { "antigravity", "creative", "todo" }.All(id => panel.RectOfCard(id).IsEmpty));
+        check("leitor de tela segue a ordem da tela", panel.KeyPartsForTests().Where(p => p.Id.StartsWith("card", StringComparison.Ordinal) || p.Id is "pc" or "org").Select(p => p.Id).SequenceEqual(["card1", "card0", "pc"]));
+        using (var shot = panel.Snapshot(3, 1f)) check("desenha as salas só dos cartões na tela", shot.Width > 200 && shot.Height > 200);
+        foreach (var (w, h) in new[] { (600, 1100), (1700, 800), (1000, 1000) })
+            using (var shot = panel.Snapshot(3, new Size(w, h))) check($"janela {w}x{h} com 3 cartões desenha", shot.Width == w);
+        foreach (var code in new[] { 0f, -1f, -2f, -3f, -4f, 330f, 2276f, 1300f })
+        {
+            panel.FooterCard = code;
+            var strip = panel.SceneStripSize;
+            var inStrip = chosen.Select(panel.FooterCardBounds).ToList();
+            var inside = inStrip.All(r => !r.IsEmpty && r.X >= -0.5f && r.Y >= -0.5f && r.Right <= strip.Width + 0.5f && r.Bottom <= strip.Height + 0.5f);
+            var found = chosen.Select((id, i) => panel.FooterCardAt(new PointF(inStrip[i].X + inStrip[i].Width / 2, inStrip[i].Y + inStrip[i].Height / 2), false) == id).All(x => x);
+            using var picture = panel.SceneStrip(0.5f, false);
+            check($"Central (arranjo {code}): 3 cartões dentro, sem se cobrir e clicáveis", inside && Apart(inStrip) && found && picture is not null);
+        }
+        panel.FooterCard = 0;
+        panel.CardsOnly = true;
+        check("só os cartões: 3 cartões na ordem escolhida", panel.ShownCards.SequenceEqual(chosen) && Fits(panel));
+        panel.CardsOnly = false;
+        Theme.Modern = true;
+        CardCatalog.Shift("pc", -1);
+        CardCatalog.Shift("pc", 1);
+        check("Moderno: 3 cartões na ordem escolhida", panel.ShownCards.SequenceEqual(chosen) && Fits(panel));
+        Theme.Modern = false;
+
+        CardCatalog.Reset();
+        check("restaurar padrão volta o desenho de antes", (Read<int>(panel, "LogicalWidth"), Read<int>(panel, "TotalHeight")) == size && CardCatalog.All.Select(panel.RectOfCard).SequenceEqual(plain));
+
+        // Mouse: a press that stays put is a click; one that travels moves the card.
+        CreditChoice.Selected = "magnific";
+        var scale = (float)typeof(MonitorForm).GetField("_scale", Hidden)!.GetValue(panel)!;
+        Point At(string id, float x = .5f) { var r = panel.RectOfCard(id); return new((int)((r.X + r.Width * x) * scale), (int)((r.Y + r.Height * .6f) * scale)); }
+        void Mouse(string method, Point p, MouseButtons button = MouseButtons.Left) =>
+            typeof(MonitorForm).GetMethod(method, Hidden)!.Invoke(panel, [new MouseEventArgs(button, 1, p.X, p.Y, 0)]);
+        var press = At("creative", .75f);
+        Mouse("OnMouseDown", press);
+        Mouse("OnMouseMove", press + new Size(3, 2));
+        Mouse("OnMouseUp", press + new Size(3, 2));
+        check("clique curto continua sendo clique (troca o serviço do Criativos)", CreditChoice.Selected != "magnific" && !CardCatalog.IsCustom);
+        CreditChoice.Selected = "magnific";
+        Mouse("OnMouseDown", At("pc"));
+        Mouse("OnMouseMove", At("codex"));
+        var carrying = panel.Dragging && panel.DropTargetForTests == "codex";
+        using (var picture = panel.Snapshot(3, 1f)) { }
+        Mouse("OnMouseUp", At("codex"));
+        check("arrastar o PC até o Codex muda a ordem", carrying && !panel.Dragging && panel.ShownCards[0] == "pc" && panel.ShownCards[1] == "codex");
+        CardCatalog.Reset();
+        Mouse("OnMouseDown", At("creative"));
+        Mouse("OnMouseMove", At("claude"));
+        Mouse("OnMouseUp", At("claude"));
+        check("arraste não dispara o clique do cartão", CreditChoice.Selected == "magnific" && panel.ShownCards[1] == "creative");
+        CardCatalog.Reset();
+        Mouse("OnMouseDown", At("claude"));
+        Mouse("OnMouseMove", At("pc"));
+        typeof(MonitorForm).GetMethod("AbortDrag", Hidden)!.Invoke(panel, null);
+        Mouse("OnMouseUp", At("pc"));
+        check("Esc cancela o arraste", !panel.Dragging && !CardCatalog.IsCustom);
+
+        // Given up under the pointer: letting go neither moves nor clicks. The button is "held" for the capture check.
+        panel.HeldButtons = () => MouseButtons.Left;
+        void Lose() => typeof(MonitorForm).GetMethod("OnMouseCaptureChanged", Hidden)!.Invoke(panel, [EventArgs.Empty]);
+        CreditChoice.Selected = "magnific";
+        Mouse("OnMouseDown", At("creative", .75f));
+        Mouse("OnMouseMove", At("claude"));
+        Lose();
+        Mouse("OnMouseUp", At("creative", .75f));
+        check("captura perdida no meio do arraste: soltar não move nem clica", !panel.Dragging && !CardCatalog.IsCustom && CreditChoice.Selected == "magnific");
+        Mouse("OnMouseDown", At("creative", .75f));
+        CardCatalog.Shift("pc", -1);
+        Mouse("OnMouseUp", At("creative", .75f));
+        check("cartões mudaram com o botão apertado: soltar não clica", CreditChoice.Selected == "magnific");
+        CardCatalog.Reset();
+        Mouse("OnMouseDown", At("creative", .75f));
+        Mouse("OnMouseUp", At("creative", .75f));
+        check("o clique seguinte volta a valer", CreditChoice.Selected != "magnific");
+        panel.HeldButtons = () => MouseButtons.None;
+
+        // The destination is where the button went up, not the last move.
+        Mouse("OnMouseDown", At("pc"));
+        Mouse("OnMouseMove", At("codex"));
+        Mouse("OnMouseUp", At("claude"));
+        check("o destino vale pela posição em que o botão foi solto", panel.ShownCards[1] == "pc" && panel.ShownCards[0] == "codex");
+        CardCatalog.Reset();
+        CreditChoice.Selected = "magnific";
+        Mouse("OnMouseDown", At("creative", .75f));
+        Mouse("OnMouseMove", At("codex"));
+        Mouse("OnMouseUp", At("creative", .75f));
+        check("soltar de volta no próprio cartão não move nem clica", !CardCatalog.IsCustom && CreditChoice.Selected == "magnific");
+    }
+
+#if WITH_CENTRAL
+    private static void Central(Action<string, bool> check, StringBuilder log)
+    {
+        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
+            check($"botão \"Falar com a IA\" inteiro a {scale * 100:0}%", CentralForm.FloatNameFits("Falar com a IA", scale));
+        foreach (var height in new[] { 40, 50, 60, 80 })
+        {
+            using var b = CentralForm.FloatButtonImage("Falar com a IA", height, Theme.Orange, false, false);
+            var partial = 0;
+            for (var y = 0; y < b.Height; y++) for (var x = 0; x < b.Width; x++) if (b.GetPixel(x, y).A is > 0 and < 255) partial++;
+            check($"borda do botão suave, {height} px: cantos vazios, curva com meios-tons, meio cheio", b.GetPixel(0, 0).A == 0 && b.GetPixel(b.Width - 1, b.Height - 1).A == 0 &&
+                partial >= height && b.GetPixel(b.Width / 2, b.Height / 2).A == 255 && b.GetPixel(b.Width / 2, 0).A == 255 && b.GetPixel(0, b.Height / 2).A > 200);
+        }
+        check("99,6% usado ainda não é esgotado; 100% é", !new LimitWindow("x", 99.6, null).UsedUp && new LimitWindow("x", 100, null).UsedUp && new LimitWindow("x", 99.95, null).UsedUp && !new LimitWindow("x", 99.94, null).UsedUp);
+        check("botão com os outros textos também inteiro", new[] { "A IA precisa de você", "IA trabalhando…" }.All(t => CentralForm.FloatNameFits(t, 1f) && CentralForm.FloatNameFits(t, 1.5f)));
+
+        using var panel = NewPanel();
+        var position = "bottom";
+        var scene = new CentralScene(new PanelScene(panel.SceneStripSizeOf, card => panel.FooterCard = card, (zoom, tick) => panel.SceneStrip(zoom, tick), () => 200, panel.FooterClick, panel.FooterWheel, panel.FooterHot)
+        {
+            Items = () => panel.CardCount, Rooms = () => panel.FooterHasRooms, CardAt = panel.FooterCardAt, CardBounds = panel.FooterCardBounds,
+            Revision = () => panel.SceneRevision,
+        });
+        scene.Position = () => position;
+        scene.CardsOnly = () => panel.CardsOnly || panel.Modern;
+        var missing = 0;
+        scene.MissingHeight = () => missing;
+        string? menuFor = null;
+        scene.CardMenu = (id, _) => menuFor = id;
+        using var host = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(-9000, -9000), ShowInTaskbar = false, ClientSize = new Size(1600, 880) };
+        var page = new Panel { Dock = DockStyle.Fill };
+        host.Controls.Add(scene);
+        host.Controls.Add(page);
+        page.BringToFront();
+        host.Show();
+        void Settle()
+        {
+            for (var i = 0; i < 4; i++) { scene.Relayout(); Application.DoEvents(); host.PerformLayout(); Application.DoEvents(); }
+        }
+        bool AllInside(IReadOnlyList<string> cards) => cards.All(id => scene.CardRectForTests(id) is { IsEmpty: false } r &&
+            r.Left >= -0.5f && r.Top >= -0.5f && r.Right <= scene.Width + 0.5f && r.Bottom <= scene.Height + 0.5f);
+
+        foreach (var (shape, w, h) in new[] { ("horizontal", 1600, 880), ("vertical", 900, 1500) })
+            foreach (var style in new[] { "Escritório", "Só os cartões", "Moderno" })
+            {
+                host.ClientSize = new Size(w, h);
+                Theme.Modern = style == "Moderno";
+                panel.CardsOnly = style == "Só os cartões";
+                foreach (var where in new[] { "bottom", "right" })
+                {
+                    position = where;
+                    Settle();
+                    var right = where == "right";
+                    var fits = right ? scene.Dock == DockStyle.Right && scene.Width <= host.ClientSize.Width * 0.46f && scene.Height == host.ClientSize.Height
+                        : scene.Dock == DockStyle.Bottom && scene.Width == host.ClientSize.Width && scene.Height <= host.ClientSize.Height * 0.62f;
+                    check($"{style}, janela {shape}, {(right ? "à direita" : "embaixo")}: lugar certo e os 6 cartões inteiros ({scene.Dock} {scene.Width}x{scene.Height})", fits && AllInside(panel.ShownCards));
+                }
+                // The T3 tab has no address row, a site has one 38 px tall: the column keeps its width and its cards their place.
+                position = "right";
+                missing = 38;
+                Settle();
+                var tall = (scene.Width, Middle: scene.CardCenterForTests("codex"));
+                host.ClientSize = new Size(w, h - 38);
+                missing = 0;
+                Settle();
+                var below = scene.CardCenterForTests("codex");
+                check($"{style}, janela {shape}: a coluna não muda de largura entre o T3 e um site ({tall.Width} e {scene.Width})",
+                    scene.Width == tall.Width && tall.Middle is { } a && below is { } b && Math.Abs(a.Y - 38 - b.Y) <= 2 && a.X == b.X);
+            }
+
+        // Three cards, reordered, in the Central; then a drag there.
+        Theme.Modern = false;
+        panel.CardsOnly = false;
+        CardCatalog.Load(["claude", "codex", "pc"], ["antigravity", "creative", "todo"]);
+        foreach (var (w, h) in new[] { (1600, 880), (900, 1500) })
+            foreach (var where in new[] { "bottom", "right" })
+            {
+                host.ClientSize = new Size(w, h);
+                position = where;
+                Settle();
+                check($"3 cartões na Central {w}x{h} {where}: inteiros e dentro", panel.ShownCards.SequenceEqual(["claude", "codex", "pc"]) && AllInside(panel.ShownCards));
+            }
+        CardCatalog.Load(null, null);
+        host.ClientSize = new Size(1600, 880);
+        position = "bottom";
+        Settle();
+        void Mouse(string method, Point p, MouseButtons button = MouseButtons.Left) =>
+            typeof(CentralScene).GetMethod(method, Hidden)!.Invoke(scene, [new MouseEventArgs(button, 1, p.X, p.Y, 0)]);
+        Point Card(string id) => scene.CardCenterForTests(id)!.Value;
+        CreditChoice.Selected = "magnific";
+        Mouse("OnMouseDown", Card("creative"));
+        Mouse("OnMouseUp", Card("creative"));
+        check("Central: clique curto continua sendo clique", CreditChoice.Selected != "magnific" && !CardCatalog.IsCustom);
+        Settle();
+        Mouse("OnMouseDown", Card("pc"));
+        Mouse("OnMouseMove", Card("codex"));
+        var carrying = scene.Dragging;
+        using (var picture = new Bitmap(scene.Width, scene.Height)) scene.DrawToBitmap(picture, new Rectangle(0, 0, scene.Width, scene.Height));
+        Mouse("OnMouseUp", Card("codex"));
+        check("Central: arrastar muda a ordem no painel e na Central", carrying && !scene.Dragging && panel.ShownCards[0] == "pc");
+        CardCatalog.Reset();
+        Settle();
+        Mouse("OnMouseDown", Card("claude"));
+        Mouse("OnMouseMove", Card("todo"));
+        scene.PressEscapeForTests();
+        Mouse("OnMouseUp", Card("todo"));
+        check("Central: Esc cancela o arraste", !scene.Dragging && !CardCatalog.IsCustom);
+
+        scene.HeldButtons = () => MouseButtons.Left;
+        foreach (var (why, give) in new (string, Action)[]
+        {
+            ("captura perdida", () => typeof(CentralScene).GetMethod("OnMouseCaptureChanged", Hidden)!.Invoke(scene, [EventArgs.Empty])),
+            ("layout refeito", scene.Relayout),
+            ("janela redimensionada", () => { host.ClientSize = new Size(1500, 860); Application.DoEvents(); }),
+        })
+            foreach (var carried in new[] { true, false })
+            {
+                Settle();
+                CreditChoice.Selected = "magnific";
+                var at = Card("creative");
+                Mouse("OnMouseDown", at);
+                if (carried) Mouse("OnMouseMove", Card("codex"));
+                give();
+                Mouse("OnMouseUp", Card("creative"));
+                check($"Central: {why} {(carried ? "no arraste" : "com o botão apertado")}: soltar não move nem clica", !scene.Dragging && !CardCatalog.IsCustom && CreditChoice.Selected == "magnific");
+                host.ClientSize = new Size(1600, 880);
+            }
+        scene.HeldButtons = () => MouseButtons.None;
+        Settle();
+        Mouse("OnMouseDown", Card("pc"));
+        Mouse("OnMouseMove", Card("codex"));
+        Mouse("OnMouseUp", Card("claude"));
+        check("Central: o destino vale pela posição em que o botão foi solto", panel.ShownCards[0] == "codex" && panel.ShownCards[1] == "pc");
+        CardCatalog.Reset();
+        Settle();
+        Mouse("OnMouseUp", Card("claude"), MouseButtons.Right);
+        check("Central: clique direito num cartão sem ação própria abre o menu", menuFor == "claude");
+        menuFor = null;
+        var asked = 0;
+        void Asked() => asked++;
+        panel.CreditsSettingsRequested += Asked;
+        Mouse("OnMouseUp", Card("creative"), MouseButtons.Right);
+        panel.CreditsSettingsRequested -= Asked;
+        check("Central: clique direito no Criativos continua abrindo Créditos", menuFor is null && asked == 1);
+        host.Close();
+    }
+#endif
+}

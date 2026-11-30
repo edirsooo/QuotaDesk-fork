@@ -5,12 +5,7 @@ namespace AIUsageMonitor;
 
 internal enum ActivityState { Unknown, Idle, Waiting, Working }
 
-internal enum ServiceAvailability { Unknown, Operational, Degraded, PartialOutage, MajorOutage, Maintenance }
-
-internal sealed record ServiceHealthSnapshot(ServiceAvailability State, string Label, string Detail,
-    DateTimeOffset CheckedAt, bool Stale = false);
-
-internal enum WindowKind { FiveHour, Weekly, Other }
+internal enum WindowKind { FiveHour, Weekly, Other, Monthly }
 
 /// <summary>A quota window. UsedPercent comes from the tool; ResetsAt may be exact or estimated.</summary>
 internal sealed record LimitWindow(string Label, double UsedPercent, DateTimeOffset? ResetsAt,
@@ -21,20 +16,27 @@ internal sealed record LimitWindow(string Label, double UsedPercent, DateTimeOff
     public DateTimeOffset? RenewedAt { get; init; }
     /// <summary>Quota group that shares this window (Antigravity: "Gemini", "Claude e GPT"...); null for single-pool tools.</summary>
     public string? Group { get; init; }
-    /// <summary>Balance in the tool's own unit (OpenRouter US$, Magnific credits), shown in place of the bare percentage.</summary>
-    public string? Amount { get; init; }
-    /// <summary>Credit balance and measured burn rate (Magnific, OpenRouter); null for percentage-only quotas.</summary>
-    public CreditBalance? Credits { get; init; }
+    /// <summary>When the percentage was read, if not with the rest of the set (<see cref="ProviderSnapshot.UpdatedAt"/>).</summary>
+    public DateTimeOffset? SampledAt { get; init; }
+    /// <summary>Its renewal time passed and no reading came since: the percentage is the old one, kept until the next reading.</summary>
+    public bool Waiting { get; init; }
+    /// <summary>Switched off by the service (Antigravity): there is no usage to show, count or announce.</summary>
+    public bool Unavailable { get; init; }
+    /// <summary>Explicit billing-cycle start. Calendar months must not be treated as 30-day windows.</summary>
+    public DateTimeOffset? StartsAt { get; init; }
 
     public int UsedRounded => (int)Math.Round(Math.Clamp(UsedPercent, 0, 100));
     public int RemainingPercent => 100 - UsedRounded;
-    public string RemainingText => L.T($"{RemainingPercent}% restante", $"{RemainingPercent}% left");
+    /// <summary>Really used up: 99.6% is shown as 100% but still has something left.</summary>
+    public bool UsedUp => UsedPercent >= 99.95;
+    public string RemainingText => $"{RemainingPercent}% restante";
 
     /// <summary>Length of the window when the tool defines it (5 hours / 7 days); unknown for per-model quotas.</summary>
     public TimeSpan? Duration => Kind switch
     {
         WindowKind.FiveHour => TimeSpan.FromHours(5),
         WindowKind.Weekly => TimeSpan.FromDays(7),
+        WindowKind.Monthly when StartsAt is { } start && ResetsAt is { } end && end > start => end - start,
         _ => null
     };
 
@@ -62,56 +64,38 @@ internal sealed record LimitWindow(string Label, double UsedPercent, DateTimeOff
         if (emptyAt < reset)
         {
             var local = emptyAt.ToLocalTime();
-            var when = local.Date == now.LocalDateTime.Date ? L.T($"hoje {local:HH:mm}", $"today {local:HH:mm}") : local.ToString(L.T("ddd dd/MM HH:mm", "ddd MM/dd HH:mm"), L.Culture);
-            return L.T($"nesse ritmo a cota acaba ~{when}, antes de renovar", $"at this pace the limit runs out ~{when}, before it resets");
+            var when = local.Date == now.LocalDateTime.Date ? $"hoje {local:HH:mm}" : local.ToString("ddd dd/MM HH:mm", CultureInfo.GetCultureInfo("pt-BR"));
+            return $"nesse ritmo a cota acaba ~{when}, antes de renovar";
         }
-        var left = Math.Clamp(100 - UsedPercent * 100 / pace, 0, 100);
-        return L.T($"nesse ritmo sobram ~{left:0}% na renovação", $"at this pace ~{left:0}% will be left at the reset");
+        return $"nesse ritmo sobram ~{Math.Clamp(100 - UsedPercent * 100 / pace, 0, 100):0}% na renovação";
     }
 
     public string? Countdown(DateTimeOffset now)
     {
         if (ResetsAt is null) return null;
         var time = ResetsAt.Value - now;
-        return time <= TimeSpan.Zero ? null : Span(time);
-    }
-
-    public static string Span(TimeSpan time)
-    {
+        if (time <= TimeSpan.Zero) return null;
         if (time.TotalDays >= 1) return $"{(int)time.TotalDays}d {time.Hours}h";
         if (time.TotalHours >= 1) return $"{(int)time.TotalHours}h {time.Minutes:00}min";
         return $"{Math.Max(1, (int)Math.Ceiling(time.TotalMinutes))}min";
     }
 
-    /// <summary>
-    /// When the quota runs out if the average rate since the window started continues (linear: used / elapsed).
-    /// BeforeReset says whether that happens before the renewal. Null when the window has no known start, too little
-    /// time has passed (under 2% of it) or nothing was used yet.
-    /// </summary>
-    public (DateTimeOffset At, bool BeforeReset)? Depletion(DateTimeOffset now)
-    {
-        if (PacePercent(now) is not { } pace || ResetsAt is not { } reset || Duration is not { } duration || pace < 2 || UsedPercent < 1 || UsedPercent >= 100)
-            return null;
-        var start = reset - duration;
-        var emptyAt = start + (now - start) * (100 / UsedPercent);
-        return (emptyAt, emptyAt < reset);
-    }
-
     public string ResetText(DateTimeOffset now)
     {
-        if (ResetsAt is null) return ResetHint ?? L.T("renovação indisponível", "reset time unavailable");
+        if (ResetsAt is null) return ResetHint ?? "renovação indisponível";
         var countdown = Countdown(now);
-        if (countdown is null) return ResetEstimated ? L.T("renovação estimada já passou", "estimated reset has passed") : L.T("renovação pendente", "reset pending");
-        return ResetEstimated ? L.T($"renova em ~{countdown}", $"resets in ~{countdown}") : L.T($"renova em {countdown}", $"resets in {countdown}");
+        if (countdown is null) return ResetEstimated ? "renovação estimada já passou" : "renovação pendente";
+        return ResetEstimated ? $"renova em ~{countdown}" : $"renova em {countdown}";
     }
 
     public string? ResetClock(DateTimeOffset now)
     {
         if (ResetsAt is null) return null;
         var local = ResetsAt.Value.ToLocalTime();
-        var text = local.Date == now.LocalDateTime.Date ? L.T($"hoje {local:HH:mm}", $"today {local:HH:mm}")
-            : local.Date == now.LocalDateTime.Date.AddDays(1) ? L.T($"amanhã {local:HH:mm}", $"tomorrow {local:HH:mm}")
-            : local.ToString(L.T("ddd dd/MM HH:mm", "ddd MM/dd HH:mm"), L.Culture);
+        var pt = CultureInfo.GetCultureInfo("pt-BR");
+        var text = local.Date == now.LocalDateTime.Date ? $"hoje {local:HH:mm}"
+            : local.Date == now.LocalDateTime.Date.AddDays(1) ? $"amanhã {local:HH:mm}"
+            : local.ToString("ddd dd/MM HH:mm", pt);
         return ResetEstimated ? "~" + text : text;
     }
 }
@@ -130,24 +114,40 @@ internal sealed record ProviderSnapshot(string Name, IReadOnlyList<LimitWindow> 
     /// <summary>Null when the tool does not report limit resets at all.</summary>
     public ResetCredits? Resets { get; init; }
 
+    /// <summary>Credit-based services (Criativos): the figures the card shows as short lines.</summary>
+    public CreditFigures? Credits { get; init; }
+
+    /// <summary>Plan name when the tool reports it (credit services, Codex "planType"); used to notice plan changes.</summary>
+    public string? Plan { get; init; }
+
+    /// <summary>Windows the plan has but the service suspended for now (Antigravity): not shown, and not a change of plan.</summary>
+    public IReadOnlyList<WindowKind>? Suspended { get; init; }
+
+    /// <summary>Short line the Criativos card shows in place of the usage line: a reading that broke, credits about to expire.</summary>
+    public string? Alert { get; init; }
+    /// <summary>When the credit cycle renews (credit services), even when the allowance is unknown and no window is drawn.</summary>
+    public DateTimeOffset? RenewsAt { get; init; }
+    /// <summary>The alert is a problem (red) rather than a heads-up (amber).</summary>
+    public bool AlertSevere { get; init; }
+
     public static ProviderSnapshot Unavailable(string name, string message, string? source = null) =>
         new(name, [], null, message, source);
 
     public LimitWindow? Find(WindowKind kind) => Windows.FirstOrDefault(x => x.Kind == kind);
 
     /// <summary>
-    /// Windows whose reset time already passed are shown as renewed (0% used) instead of their last, stale reading.
-    /// Applied once, before the panel, the tray icon and the renewal notifications read the data, so they agree.
+    /// A window whose reset time already passed waits for a new reading, keeping its last percentage. Only the windows
+    /// themselves wait: the set is stale when none of them is current, so a 5-hour window that ended does not
+    /// hide a valid weekly one. Applied once, before the panel, the tray icon and the renewal notifications read the data, so they agree.
     /// </summary>
     public ProviderSnapshot WithRenewals(DateTimeOffset now)
     {
         if (!Windows.Any(w => w.ResetsAt is { } r && r <= now)) return this;
         var windows = Windows.Select(w => w.ResetsAt is { } reset && reset <= now
-            ? w with { ResetsAt = null, ResetHint = L.T("aguardando nova leitura", "waiting for a new reading"), Renewed = false, RenewedAt = null }
+            ? w with { ResetsAt = null, ResetHint = "aguardando nova leitura", Renewed = false, RenewedAt = null, Waiting = true }
             : w).ToList();
-        return this with { Windows = windows, Stale = true,
-            Note = L.T("Horário de renovação passou; percentual preservado até uma nova leitura confirmar o uso. ",
-                "Reset time passed; the percentage is kept until a new reading confirms the usage. ") + Note };
+        return this with { Windows = windows, Stale = Stale || windows.All(w => w.Waiting),
+            Note = "Horário de renovação passou; percentual preservado até uma nova leitura confirmar o uso. " + Note };
     }
 }
 
@@ -155,73 +155,19 @@ internal sealed record ProviderSnapshot(string Name, IReadOnlyList<LimitWindow> 
 internal sealed record AgentStatus(string Id, string Name, ActivityState State, bool StateEstimated,
     string StateDetail, string StateSource, ProviderSnapshot Quota)
 {
-    /// <summary>Global health reported by the provider's public status page; this is not user activity.</summary>
-    public ServiceHealthSnapshot? ServiceHealth { get; init; }
-    /// <summary>Sessions blocked on the user (permission, question). Only tools that report them fill this; empty otherwise.</summary>
-    public IReadOnlyList<PendingItem> Pending { get; init; } = [];
-    /// <summary>A session is open even though nothing is running (shown as "Ativo" instead of "Ocioso").</summary>
-    public bool SessionOpen { get; init; }
-    /// <summary>What the agent is doing right now, for the character's speech bubble; null when the tool does not say.</summary>
-    public AgentActivity? Activity { get; init; }
+    /// <summary>Finer phase than <see cref="State"/> when the source reports it: "needs_user", "error" or "tool".</summary>
+    public string? Phase { get; init; }
+    /// <summary>Sanitized tool name of the running tool (Claude hooks only), never its arguments.</summary>
+    public string? Tool { get; init; }
+    /// <summary>When the activity was observed (last hook or session-log write).</summary>
+    public DateTimeOffset? ActivityAt { get; init; }
+    /// <summary>Every quota window before the card narrows it to one group (Antigravity).</summary>
+    public IReadOnlyList<LimitWindow>? AllWindows { get; init; }
+    /// <summary>Each credit service separately (Criativos: Magnific and Higgsfield), never summed.</summary>
+    public IReadOnlyList<(string Id, ProviderSnapshot Snapshot, bool Connected)>? Services { get; init; }
+    /// <summary>Every creative service, shown on the card or not: costs and history do not change when one is hidden.</summary>
+    public IReadOnlyList<(string Id, ProviderSnapshot Snapshot, bool Connected)>? AllServices { get; init; }
 }
-
-/// <summary>
-/// The latest step of a session in a few words: the task title (Codex thread name, or the project folder) and the action
-/// ("Executou o comando"). Built from event and tool names only; prompts, answers and file contents are never read.
-/// </summary>
-internal sealed record AgentActivity(string? Title, string Action, DateTimeOffset At);
-
-internal enum ActionKind { Thinking, Command, Edit, Read, Search, Web, Delegate, Plan, Connector, Other }
-
-internal static class AgentActions
-{
-    public static string Describe(ActionKind kind, bool done, string? other = null) => (kind, done) switch
-    {
-        (ActionKind.Thinking, _) => L.T("Pensando…", "Thinking…"),
-        (ActionKind.Command, false) => L.T("Executando um comando", "Running a command"),
-        (ActionKind.Command, true) => L.T("Executou o comando", "Ran the command"),
-        (ActionKind.Edit, false) => L.T("Editando um arquivo", "Editing a file"),
-        (ActionKind.Edit, true) => L.T("Editou um arquivo", "Edited a file"),
-        (ActionKind.Read, false) => L.T("Lendo um arquivo", "Reading a file"),
-        (ActionKind.Read, true) => L.T("Leu um arquivo", "Read a file"),
-        (ActionKind.Search, false) => L.T("Procurando no código", "Searching the code"),
-        (ActionKind.Search, true) => L.T("Procurou no código", "Searched the code"),
-        (ActionKind.Web, false) => L.T("Pesquisando na web", "Searching the web"),
-        (ActionKind.Web, true) => L.T("Pesquisou na web", "Searched the web"),
-        (ActionKind.Delegate, false) => L.T("Delegando a um subagente", "Delegating to a subagent"),
-        (ActionKind.Delegate, true) => L.T("Subagente terminou", "Subagent finished"),
-        (ActionKind.Plan, _) => L.T("Atualizou o plano", "Updated the plan"),
-        (ActionKind.Connector, false) => L.T("Usando um conector", "Using a connector"),
-        (ActionKind.Connector, true) => L.T("Usou um conector", "Used a connector"),
-        (_, false) => other is null ? L.T("Usando uma ferramenta", "Using a tool") : L.T($"Usando {other}", $"Using {other}"),
-        _ => other is null ? L.T("Usou uma ferramenta", "Used a tool") : L.T($"Usou {other}", $"Used {other}")
-    };
-
-    /// <summary>Claude Code tool names (already reduced to [A-Za-z0-9_]; MCP tools arrive as "MCP").</summary>
-    public static ActionKind ForClaudeTool(string? tool) => tool switch
-    {
-        "Bash" or "PowerShell" or "BashOutput" or "KillShell" => ActionKind.Command,
-        "Edit" or "Write" or "MultiEdit" or "NotebookEdit" => ActionKind.Edit,
-        "Read" or "NotebookRead" => ActionKind.Read,
-        "Grep" or "Glob" or "LS" => ActionKind.Search,
-        "WebFetch" or "WebSearch" => ActionKind.Web,
-        "Task" or "Agent" => ActionKind.Delegate,
-        "TodoWrite" => ActionKind.Plan,
-        "MCP" => ActionKind.Connector,
-        _ => ActionKind.Other
-    };
-
-    /// <summary>A title for the bubble: control characters removed and cut to a length that fits two short lines.</summary>
-    public static string? CleanTitle(string? text, int max = 40)
-    {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        var clean = new string(text.Where(c => !char.IsControl(c)).ToArray()).Trim();
-        return clean.Length == 0 ? null : clean.Length <= max ? clean : clean[..(max - 1)].TrimEnd() + "…";
-    }
-}
-
-/// <summary>One session that cannot continue until the user answers. Key identifies it so it is announced and dismissed once.</summary>
-internal sealed record PendingItem(string Key, string Provider, string Project, string Kind, DateTimeOffset Since);
 
 internal interface IAgentSource : IDisposable
 {
@@ -232,21 +178,28 @@ internal interface IAgentSource : IDisposable
     void SetForeground(bool visible) { }
 }
 
+internal static class Exhaustion
+{
+    /// <summary>
+    /// The window that is used up right now (100%, reset still ahead), or null. Antigravity statuses already carry only
+    /// the group picked on its card, so switching to a group with quota left clears it. One that already renewed and
+    /// waits for a reading does not count.
+    /// When several are spent, the one that renews last is the one that blocks.
+    /// </summary>
+    public static LimitWindow? Of(AgentStatus agent, DateTimeOffset now) => agent.Quota.Windows
+        .Where(w => w.UsedUp && !w.Waiting && !w.Unavailable && (w.ResetsAt is null || w.ResetsAt > now))
+        .OrderByDescending(w => w.ResetsAt ?? DateTimeOffset.MaxValue).FirstOrDefault();
+}
+
 internal static class StateText
 {
     public static string Label(ActivityState state) => state switch
     {
-        ActivityState.Working => L.T("Trabalhando", "Working"),
-        ActivityState.Waiting => L.T("Aguardando", "Waiting"),
-        ActivityState.Idle => L.T("Ocioso", "Idle"),
-        _ => L.T("Sem sinal", "No signal")
+        ActivityState.Working => "Trabalhando",
+        ActivityState.Waiting => "Aguardando",
+        ActivityState.Idle => "Ocioso",
+        _ => "Sem sinal"
     };
-
-    public static string Label(AgentStatus agent)
-    {
-        if (agent.ServiceHealth is not { } health) return Label(agent.State) + (agent.StateEstimated ? " ~" : "");
-        return health.Label + (health.Stale ? " ~" : "");
-    }
 }
 
 internal static class LimitParsing
@@ -284,16 +237,15 @@ internal static class LimitParsing
 
     public static string LabelForMinutes(int minutes) => minutes switch
     {
-        300 => L.T("5 horas", "5 hours"), 10080 => L.T("Semanal", "Weekly"), 1440 => L.T("24 horas", "24 hours"),
+        300 => "5 horas", 10080 => "Semanal", 1440 => "24 horas",
         _ when minutes > 0 => $"{minutes.ToString(CultureInfo.InvariantCulture)} min",
-        _ => L.T("Limite", "Limit")
+        _ => "Limite"
     };
 
     public static string Ago(TimeSpan span) =>
-        span.TotalMinutes < 1 ? L.T("agora", "now") :
-        span.TotalHours < 1 ? L.T($"há {(int)span.TotalMinutes} min", $"{(int)span.TotalMinutes} min ago") :
-        span.TotalDays < 1 ? L.T($"há {(int)span.TotalHours}h {span.Minutes:00}min", $"{(int)span.TotalHours}h {span.Minutes:00}min ago")
-            : L.T($"há {(int)span.TotalDays}d", $"{(int)span.TotalDays}d ago");
+        span.TotalMinutes < 1 ? "agora" :
+        span.TotalHours < 1 ? $"há {(int)span.TotalMinutes} min" :
+        span.TotalDays < 1 ? $"há {(int)span.TotalHours}h {span.Minutes:00}min" : $"há {(int)span.TotalDays}d";
 }
 
 /// <summary>
@@ -310,79 +262,106 @@ internal static class ModelChoice
 
     private static string Key(LimitWindow w) => w.Group ?? w.Label;
 
+    /// <summary>The group (or model) on the card, also when the service switched it off and it has no window to show.</summary>
+    public static string? Current() => Options.Count > 0 ? Options[Index] : null;
+
+    /// <summary>The chosen group exists, but the service switched all of it off: unavailable, not used up.</summary>
+    public static bool Off(AgentStatus agent) =>
+        agent.Id == "antigravity" && agent.AllWindows is { Count: > 0 } all && all.Any(w => w.Unavailable) && Narrow(all).Count == 0;
+
     /// <summary>Only the windows of the chosen group (both its 5-hour and weekly windows), or the chosen model.</summary>
     public static IReadOnlyList<LimitWindow> Narrow(IReadOnlyList<LimitWindow> all)
     {
         Options = all.Select(Key).Distinct().ToList();
         if (Options.Count == 0) return all;
         var chosen = Options[Index];
-        return all.Where(w => Key(w) == chosen).ToList();
+        return all.Where(w => Key(w) == chosen && !w.Unavailable).ToList();
     }
 
     /// <summary>The window that limits the chosen group first (for a single model, that model).</summary>
-    public static LimitWindow? Current(AgentStatus agent) =>
-        agent.Quota.Windows.OrderBy(w => w.RemainingPercent).FirstOrDefault();
+    public static LimitWindow? Current(AgentStatus agent)
+    {
+        var source = agent.AllWindows is { Count: > 0 } all ? Narrow(all) : agent.Quota.Windows;
+        return source.OrderBy(w => w.Waiting).ThenBy(w => w.RemainingPercent).FirstOrDefault();
+    }
 
-    /// <summary>When the user last picked a group by hand: automatic following stays quiet for a while after that.</summary>
-    public static DateTime LastManualStep { get; private set; } = DateTime.MinValue;
+    /// <summary>Counts every change of the choice: an automatic suggestion computed before a manual pick is dropped.</summary>
+    public static int Generation { get { lock (Sync) return _generation; } }
+    private static int _generation;
+    private static readonly object Sync = new();
 
     public static void Step(int step)
     {
-        if (Options.Count < 2) return;
-        Selected = Options[((Index + step) % Options.Count + Options.Count) % Options.Count];
-        LastManualStep = DateTime.UtcNow;
+        lock (Sync)
+        {
+            if (Options.Count < 2) return;
+            Selected = Options[((Index + step) % Options.Count + Options.Count) % Options.Count];
+            _generation++;
+        }
         Changed?.Invoke();
     }
 
-    /// <summary>Shows the group whose usage just went up (the one being used), unless the user chose a group recently.</summary>
-    public static void Follow(string group)
+    public static void SelectGroup(string group)
     {
-        if (Selected == group || DateTime.UtcNow - LastManualStep < TimeSpan.FromMinutes(30)) return;
-        Selected = group;
+        lock (Sync)
+        {
+            if (string.IsNullOrWhiteSpace(group) || Selected == group) return;
+            Selected = group;
+            _generation++;
+        }
+        Changed?.Invoke();
+    }
+
+    /// <summary>The automatic pick: applied only when nothing changed the choice since it was computed.</summary>
+    public static void SelectGroupIf(string group, int generation)
+    {
+        lock (Sync)
+        {
+            if (_generation != generation || string.IsNullOrWhiteSpace(group) || Selected == group) return;
+            Selected = group;
+            _generation++;
+        }
         Changed?.Invoke();
     }
 }
 
-internal enum PauseKind { None, FiveHour, Weekly }
-
 /// <summary>
-/// Why a tool is out of quota and until when. Weekly (or credits) wins over 5 hours: renewing the short window does not
-/// bring back a tool whose week is spent, so the return time is the latest reset among the exhausted windows.
-/// Stale or already-expired readings never count.
+/// The reading line, the same on every card: always "LEITURA" and when. What QuotaDesk asks by itself is old
+/// after minutes; a balance read from a site (it only changes when its tab is opened in the Central) is old after hours.
 /// </summary>
-internal sealed record QuotaPause(PauseKind Kind, DateTimeOffset? Until, bool Estimated)
+internal static class ReadingLine
 {
-    public static readonly QuotaPause None = new(PauseKind.None, null, false);
+    internal static readonly TimeSpan ClaudeFresh = TimeSpan.FromMinutes(20), PageFresh = TimeSpan.FromHours(6);
 
-    public static QuotaPause For(AgentStatus agent, DateTimeOffset now)
+    internal static bool FromPage(ProviderSnapshot q) => q.Source is { } s && s.StartsWith("Central ·", StringComparison.Ordinal);
+
+    internal static (string Text, bool Old) Of(string agentId, ProviderSnapshot q, DateTimeOffset now, bool? stale = null)
     {
-        if (agent.Quota.Stale) return None;
-        var spent = agent.Quota.Windows.Where(w => w.UsedRounded >= 100 && w.Renewed != true &&
-            !(w.ResetsAt is { } reset && reset <= now && !w.ResetEstimated)).ToList();
-        if (spent.Count == 0) return None;
-        var kind = spent.All(w => w.Kind == WindowKind.FiveHour) ? PauseKind.FiveHour : PauseKind.Weekly;
-        var until = spent.Any(w => w.ResetsAt is null) ? null : spent.Max(w => w.ResetsAt);
-        return new(kind, until, spent.Any(w => w.ResetEstimated));
+        if (q.UpdatedAt is not { } at) return ("AGUARDANDO LEITURA", true);
+        var age = now - at;
+        var old = (stale ?? q.Stale) || agentId == "claude" && age > ClaudeFresh || agentId == "creative" && FromPage(q) && age > PageFresh;
+        var (day, today) = (at.LocalDateTime.Date, now.LocalDateTime.Date);
+        return (day >= today ? (old && age >= TimeSpan.FromMinutes(1) ? $"LEITURA {LimitParsing.Ago(age).ToUpperInvariant()}" : $"LEITURA {at.LocalDateTime:HH:mm}")
+            : day == today.AddDays(-1) ? $"LEITURA ONTEM {at.LocalDateTime:HH:mm}"
+            : $"LEITURA {at.LocalDateTime:dd/MM} · HÁ {(today - day).Days}D", old);
     }
 
-    /// <summary>Two short ASCII lines for the pixel sign: the return day and time, a countdown in the last hour.</summary>
-    public string[] SignLines(DateTimeOffset now)
-    {
-        var head = Kind == PauseKind.FiveHour ? L.T("PAUSA", "PAUSE") : L.T("VOLTO", "BACK");
-        if (Until is not { } until) return Kind == PauseKind.Weekly ? [L.T("SEM", "NO"), L.T("COTA", "LIMIT")] : [head, "--:--"];
-        var tilde = Estimated ? "~" : "";
-        var left = until - now;
-        if (left <= TimeSpan.FromHours(1))
-        {
-            var clamp = left < TimeSpan.Zero ? TimeSpan.Zero : left;
-            return [head + L.T(" EM", " IN"), $"{tilde}{(int)clamp.TotalMinutes:00}:{clamp.Seconds:00}"];
-        }
-        var local = until.ToLocalTime();
-        var today = now.ToLocalTime().Date;
-        var isToday = local.Date == today;
-        var day = isToday ? L.T("HOJE", "TODAY") : local.Date == today.AddDays(1) ? L.T("AMANHA", "TMRW")
-            : (L.En ? new[] { "SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT" } : new[] { "DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SAB" })[(int)local.DayOfWeek];
-        var clock = local.ToString("HH:mm", CultureInfo.InvariantCulture); // the pixel sign has no glyph for other separators
-        return [Kind == PauseKind.FiveHour ? L.T("PAUSA ATE", "PAUSE UNTIL") : head + " " + day, $"{tilde}{(Kind == PauseKind.FiveHour && !isToday ? day + " " : "")}{clock}"];
-    }
+    /// <summary>For the details: with the day when it is not today's.</summary>
+    internal static string Full(DateTimeOffset at, DateTimeOffset now) =>
+        (at.LocalDateTime.Date == now.LocalDateTime.Date ? $"Leitura de {at.LocalDateTime:HH:mm}" : $"Leitura de {at.LocalDateTime:dd/MM HH:mm}") + $" ({LimitParsing.Ago(now - at)})";
+}
+
+internal sealed record CreditFigures(double Available, double? Allowance, double? Used, bool UsedEstimated)
+{
+    private static readonly System.Globalization.CultureInfo Pt = System.Globalization.CultureInfo.GetCultureInfo("pt-BR");
+    /// <summary>The allowance was typed by the user; the service did not report one.</summary>
+    public bool AllowanceManual { get; init; }
+    /// <summary>The usage is the last one known, not read together with this balance.</summary>
+    public bool UsedUnconfirmed { get; init; }
+    public static string N(double n) => n.ToString(n % 1 == 0 || n >= 1000 ? "N0" : "N2", Pt);
+    public string AvailableLine => $"DISPONÍVEIS {N(Available)}";
+    /// <summary>The card's line: with the allowance when the balance fits in it (bought extras can pass it).</summary>
+    public string CardLine => AvailableLine + (Allowance is { } a && Available <= a ? $" DE {N(a)}" : "");
+    /// <summary>Null when usage is unknown (no allowance or no counter).</summary>
+    public string? UsedLine => Used is { } u ? $"USADOS {(UsedEstimated || UsedUnconfirmed ? "~" : "")}{N(u)}" + (Allowance is { } a ? $" / {N(a)}" : "") + (UsedUnconfirmed ? " · A CONFIRMAR" : "") : null;
 }

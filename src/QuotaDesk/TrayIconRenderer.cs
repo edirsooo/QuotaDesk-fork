@@ -11,8 +11,7 @@ namespace AIUsageMonitor;
 /// </summary>
 internal static partial class TrayIconRenderer
 {
-    public readonly record struct Gauge(Color Accent, double? Remaining, bool Working,
-        ActivityState State = ActivityState.Unknown, ProviderDensity Density = ProviderDensity.Full);
+    public readonly record struct Gauge(Color Accent, double? Remaining, bool Working);
 
     public static Bitmap Render(int size, IReadOnlyList<Gauge> gauges)
     {
@@ -38,6 +37,7 @@ internal static partial class TrayIconRenderer
         var inner = size - 2 * pad;
         var gap = Math.Max(1, size / 10);
         var barW = Math.Max(2, (inner - gap * (count - 1)) / count);
+        if (count == 2 && (inner - barW * count - gap) % 2 != 0) gap++;   // the odd pixel goes between the two bars, not to one side
         var totalW = barW * count + gap * (count - 1);
         var x0 = (size - totalW) / 2;
         var top = pad;
@@ -48,7 +48,7 @@ internal static partial class TrayIconRenderer
             var x = x0 + i * (barW + gap);
             using (var track = new SolidBrush(Color.FromArgb(small ? 70 : 60, gauge.Accent)))
                 g.FillRectangle(track, x, top, barW, height);
-            if (gauge.Density != ProviderDensity.IconAndState && gauge.Remaining is { } remaining)
+            if (gauge.Remaining is { } remaining)
             {
                 var h = (int)Math.Round(height * Math.Clamp(remaining, 0, 100) / 100.0);
                 if (remaining > 0) h = Math.Max(1, h);
@@ -61,12 +61,6 @@ internal static partial class TrayIconRenderer
                     using var shine = new SolidBrush(Color.FromArgb(120, Color.White));
                     g.FillRectangle(shine, x, top + height - h, barW, Math.Max(1, size / 48));
                 }
-            }
-            if (gauge.Density == ProviderDensity.IconAndState)
-            {
-                var state = Theme.StateColor(gauge.State);
-                using var marker = new SolidBrush(state);
-                g.FillRectangle(marker, x, top, barW, small ? 2 : 4);
             }
         }
         return bmp;

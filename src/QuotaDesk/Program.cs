@@ -1,6 +1,5 @@
 ﻿using System.Drawing;
 using System.Drawing.Imaging;
-using System.Diagnostics;
 using System.Windows.Forms;
 
 namespace AIUsageMonitor;
@@ -13,225 +12,258 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
-        AppPaths.Configure(args);
-        // Self-tests check Portuguese wording; everything else follows the saved choice (or Windows).
-        var selfTest = args.Length > 0 && args[0].StartsWith("--selftest", StringComparison.Ordinal);
-        var saved = selfTest ? new AppSettings() : AppSettings.Load();
-        L.Configure(selfTest ? "pt" : saved.Language);
-        Theme.UseFonts(saved.TextFont, saved.TitleFont);
-        if (args.Length == 2 && args[0] == "--selftest-integrations")
-        {
-            try { IntegrationChecks.Run(args[1]); return 0; }
-            catch (Exception ex)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
-                File.WriteAllText(args[1], "FAIL: " + ex);
-                return 1;
-            }
-        }
-        // Runs one provider's browser login without the tray (the running instance picks up the saved login on its next refresh).
-        if (args.Length == 1 && args[0] == "--connect-magnific")
-        {
-            using var magnific = new MagnificAgent();
-            magnific.ConnectAsync().GetAwaiter().GetResult();
-            var quota = magnific.GetStatus(DateTimeOffset.Now).Quota;
-            Console.WriteLine(quota.Windows.Count > 0 ? "Magnific conectado: " + quota.Windows[0].ResetHint : "Magnific não conectado: " + quota.Error);
-            return quota.Windows.Count > 0 ? 0 : 1;
-        }
-        // Diagnostic: one Antigravity reading (waits for the first poll, then forces one) printed to a file.
-        if (args.Length == 2 && args[0] == "--antigravity-once")
-        {
-            using var agent = new AntigravityAgent();
-            Thread.Sleep(2500);
-            agent.RefreshQuotaAsync(true).GetAwaiter().GetResult();
-            var status = agent.GetStatus(DateTimeOffset.Now);
-            File.WriteAllText(args[1], $"state={status.State} stale={status.Quota.Stale} error={status.Quota.Error} updated={status.Quota.UpdatedAt}{Environment.NewLine}" +
-                string.Join(Environment.NewLine, status.Quota.Windows.Select(w => $"{w.Group} {w.Label} {w.UsedRounded}% reset={w.ResetsAt}")) + Environment.NewLine + "note=" + status.Quota.Note);
-            return 0;
-        }
-        // Diagnostic for the 3.5" USB screen: one test picture (borders, colour bars, labels) and the time the link took.
-        if (args.Length >= 1 && args[0] == "--usb-screen-test")
-        {
-            var name = UsbSerialScreen.FindPortName();
-            Console.WriteLine("porta: " + (name ?? "nenhuma"));
-            if (name is null) return 1;
-            using var screen = new UsbSerialScreen();
-            if (!screen.TryOpen(name)) { File.WriteAllText(Path.Combine(Path.GetTempPath(), "usb-test.txt"), "nao abriu " + name); return 2; }
-            using var bmp = new System.Drawing.Bitmap(UsbScreenProtocol.Width, UsbScreenProtocol.Height);
-            using (var g = System.Drawing.Graphics.FromImage(bmp))
-            {
-                g.Clear(System.Drawing.Color.Black);
-                var colors = new[] { System.Drawing.Color.Red, System.Drawing.Color.Lime, System.Drawing.Color.Blue, System.Drawing.Color.Yellow, System.Drawing.Color.Cyan, System.Drawing.Color.Magenta, System.Drawing.Color.White, System.Drawing.Color.Gray };
-                for (var i = 0; i < colors.Length; i++) using (var b = new System.Drawing.SolidBrush(colors[i])) g.FillRectangle(b, i * 40, 60, 40, 120);
-                using var pen = new System.Drawing.Pen(System.Drawing.Color.White, 3); g.DrawRectangle(pen, 1, 1, bmp.Width - 3, bmp.Height - 3);
-                using var font = new System.Drawing.Font("Segoe UI", 22, System.Drawing.FontStyle.Bold);
-                g.DrawString("TOPO 320x480", font, System.Drawing.Brushes.White, 10, 8);
-                for (var y = 200; y < bmp.Height - 20; y += 40) g.DrawString($"linha {y}", font, System.Drawing.Brushes.Orange, 10, y);
-                g.FillRectangle(System.Drawing.Brushes.Red, 0, 0, 30, 30); // top-left corner marker
-                g.DrawString("FIM", font, System.Drawing.Brushes.Lime, 220, bmp.Height - 48);
-            }
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            screen.Send(UsbScreenProtocol.ToRgb565(bmp));
-            File.WriteAllText(Path.Combine(Path.GetTempPath(), "usb-test.txt"), $"enviado em {sw.ElapsedMilliseconds} ms na {name}");
-            Thread.Sleep(1500);
-            return 0;
-        }
-        // Benchmark of the 3.5" USB link: full frames with several write sizes, then small rectangles. Results go to a file.
-        if (args.Length == 1 && args[0] == "--usb-screen-bench")
-        {
-            var report = new System.Text.StringBuilder();
-            var name = UsbSerialScreen.FindPortName();
-            if (name is null) { File.WriteAllText(Path.Combine(Path.GetTempPath(), "usb-bench.txt"), "sem porta"); return 1; }
-            byte[] Solid(int w, int h, ushort rgb) { var b = new byte[w * h * 2]; for (var i = 0; i < b.Length; i += 2) { b[i] = (byte)rgb; b[i + 1] = (byte)(rgb >> 8); } return b; }
-            foreach (var (baud, writeBuffer, chunk, handshake) in new[] { (115200, 2048, 2560, System.IO.Ports.Handshake.RequestToSend), (115200, 2048, 2560, System.IO.Ports.Handshake.None),
-                (115200, 65536, 65536, System.IO.Ports.Handshake.RequestToSend), (115200, 65536, 65536, System.IO.Ports.Handshake.None), (921600, 65536, 65536, System.IO.Ports.Handshake.None) })
-            {
-                try
-                {
-                    using var port = new System.IO.Ports.SerialPort(name, baud) { Handshake = handshake, WriteTimeout = 8000, WriteBufferSize = writeBuffer };
-                    port.Open();
-                    var hello = UsbScreenProtocol.HelloPacket(); port.Write(hello, 0, hello.Length);
-                    var frame = Solid(320, 480, 0x001F);
-                    var sw = System.Diagnostics.Stopwatch.StartNew();
-                    var cmd = UsbScreenProtocol.BitmapCommand(0, 0, 320, 480); port.Write(cmd, 0, cmd.Length);
-                    for (var o = 0; o < frame.Length; o += chunk) port.Write(frame, o, Math.Min(chunk, frame.Length - o));
-                    report.AppendLine($"cheio baud={baud} buffer={writeBuffer} chunk={chunk} hs={handshake}: {sw.ElapsedMilliseconds} ms");
-                }
-                catch (Exception ex) { report.AppendLine($"baud={baud} buffer={writeBuffer} chunk={chunk} hs={handshake}: ERRO {ex.GetType().Name}"); }
-                Thread.Sleep(600);
-            }
-            try
-            {
-                using var port = new System.IO.Ports.SerialPort(name, 115200) { Handshake = System.IO.Ports.Handshake.None, WriteTimeout = 8000, WriteBufferSize = 65536 };
-                port.Open();
-                var hello = UsbScreenProtocol.HelloPacket(); port.Write(hello, 0, hello.Length);
-                var bg = Solid(320, 480, 0); var c0 = UsbScreenProtocol.BitmapCommand(0, 0, 320, 480); port.Write(c0, 0, c0.Length); port.Write(bg, 0, bg.Length);
-                Thread.Sleep(2500);
-                // 40 rectangles of 100x100 at moving positions, alternating colours: the screen should show a trail of squares.
-                var sw = System.Diagnostics.Stopwatch.StartNew();
-                for (var i = 0; i < 40; i++)
-                {
-                    var x = (i * 5) % 220; var y = (i * 9) % 380;
-                    var cr = UsbScreenProtocol.BitmapCommand(x, y, 100, 100); port.Write(cr, 0, cr.Length);
-                    var px = Solid(100, 100, (ushort)(i % 2 == 0 ? 0xF800 : 0x07E0)); port.Write(px, 0, px.Length);
-                }
-                report.AppendLine($"40 retangulos 100x100: {sw.ElapsedMilliseconds} ms ({40 * 1000.0 / Math.Max(1, sw.ElapsedMilliseconds):0.0} por segundo)");
-            }
-            catch (Exception ex) { report.AppendLine("retangulos: ERRO " + ex.GetType().Name + " " + ex.Message); }
-            File.WriteAllText(Path.Combine(Path.GetTempPath(), "usb-bench.txt"), report.ToString());
-            return 0;
-        }
-        if (args.Length == 1 && args[0] == "--connect-openrouter")
-        {
-            using var openRouter = new OpenRouterAgent();
-            openRouter.ConnectAsync().GetAwaiter().GetResult();
-            var quota = openRouter.GetStatus(DateTimeOffset.Now).Quota;
-            Console.WriteLine(quota.Windows.Count > 0 ? "OpenRouter conectado." : "OpenRouter não conectado: " + quota.Error);
-            return quota.Windows.Count > 0 ? 0 : 1;
-        }
-        // Diagnostic: calls the one read-only balance tool with the saved login and prints what came back (no browser).
-        if ((args.Length is 2 or 3) && args[0] == "--call-mcp-tool" && args[1] is "openrouter" or "magnific")
-        {
-            // Only read-only tools can be named here.
-            var chosen = args.Length == 3 && args[2] is "get-credits" or "get-current-key" or "ping" or "account_balance" ? args[2] : null;
-            var (endpoint, tool, cache) = args[1] == "openrouter"
-                ? (new Uri("https://mcp.openrouter.ai/mcp"), chosen ?? "get-credits", new OpenRouterTokenCache())
-                : (new Uri("https://mcp.magnific.com"), "account_balance", new OpenRouterTokenCache("magnific-mcp-token.dat", "QuotaDesk.Magnific.MCP.v1"));
-            try
-            {
-                var result = RemoteMcpTool.CallAsync(endpoint, args[1], tool, cache, false, CancellationToken.None).GetAwaiter().GetResult();
-                Console.WriteLine("structured: " + (result.StructuredContent?.ToString() ?? "(none)"));
-                foreach (var block in result.Content.OfType<ModelContextProtocol.Protocol.TextContentBlock>()) Console.WriteLine("text: " + block.Text);
-                return 0;
-            }
-            catch (Exception ex) { Console.WriteLine(ex.GetType().Name + ": " + ex.Message); return 1; }
-        }
-        // Lists a remote MCP server's tools with the saved login (no tool is called, no browser is opened).
-        if (args.Length == 2 && args[0] == "--list-mcp-tools" && args[1] is "openrouter" or "magnific")
-        {
-            var (endpoint, cache) = args[1] == "openrouter"
-                ? (new Uri("https://mcp.openrouter.ai/mcp"), new OpenRouterTokenCache())
-                : (new Uri("https://mcp.magnific.com"), new OpenRouterTokenCache("magnific-mcp-token.dat", "QuotaDesk.Magnific.MCP.v1"));
-            try
-            {
-                var tools = RemoteMcpTool.ListToolsAsync(endpoint, args[1], cache, CancellationToken.None).GetAwaiter().GetResult();
-                foreach (var tool in tools.OrderBy(t => t.Name, StringComparer.Ordinal))
-                {
-                    var p = tool.ProtocolTool;
-                    var readOnly = p.Annotations?.ReadOnlyHint is { } ro ? (ro ? "somente leitura" : "ESCREVE") : "sem indicação";
-                    var inputs = p.InputSchema.TryGetProperty("properties", out var props) && props.ValueKind == System.Text.Json.JsonValueKind.Object
-                        ? string.Join(", ", props.EnumerateObject().Select(x => x.Name)) : "";
-                    Console.WriteLine($"## {p.Name}  [{readOnly}]");
-                    Console.WriteLine($"   parâmetros: {(inputs.Length == 0 ? "(nenhum)" : inputs)}");
-                    Console.WriteLine($"   {(p.Description ?? "").Replace("\n", " ")}");
-                }
-                return 0;
-            }
-            catch (OpenRouterAuthorizationRequiredException)
-            {
-                Console.WriteLine("Sem login salvo válido; conecte pelo menu da bandeja primeiro.");
-                return 2;
-            }
-        }
-        if (args.Length == 1 && args[0] == "--review-mini-office")
-        {
-            ApplicationConfiguration.Initialize();
-            return MiniOfficePreview.Open();
-        }
-        if (args.Length == 2 && args[0] == "--preview-mini-office")
-        {
-            ApplicationConfiguration.Initialize();
-            return MiniOfficePreview.Run(args[1]);
-        }
-        if (args.Length == 2 && args[0] == "--selftest-providers")
-        {
-            try { ProviderAvailabilityChecks.Run(args[1]); return 0; }
-            catch (Exception ex)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
-                File.WriteAllText(args[1], "FAIL: " + ex);
-                return 1;
-            }
-        }
-        if (args.Length == 2 && args[0] == "--selftest-office")
-        {
-            ApplicationConfiguration.Initialize();
-            try { SharedOfficeChecks.Run(args[1]); return 0; }
-            catch (Exception ex) { Directory.CreateDirectory(args[1]); File.WriteAllText(Path.Combine(args[1], "shared-office-checks.txt"), "FAIL: " + ex); return 1; }
-        }
-        if (args.Length == 2 && args[0] == "--selftest-office-navigation")
-        {
-            ApplicationConfiguration.Initialize();
-            return OfficeNavigationChecks.Run(args[1]);
-        }
-        if (args.Length == 1 && args[0] == "--review-loft")
-        {
-            ApplicationConfiguration.Initialize();
-            return LoftReview.Run();
-        }
-        if (args.Length == 1 && args[0] == "--visual-preview")
-        {
-            ApplicationConfiguration.Initialize();
-            return LoftReview.Run();
-        }
+        // Previews with a given cast, whatever the settings say: --elenco1 (personal), --elenco2 (female), --elenco3 (male).
+        if (args.Contains("--elenco3")) Cast.Set(Cast.Male);
+        else if (args.Contains("--elenco2")) Cast.Set(Cast.Female);
+        else if (args.Contains("--elenco1")) Cast.Set(Cast.Personal);
+        // Previews of the modern panel: --moderno, whatever the settings say.
+        if (args.Contains("--moderno")) Theme.Modern = true;
+        args = args.Where(a => a is not ("--elenco1" or "--elenco2" or "--elenco3" or "--moderno")).ToArray();
         // Developer utilities (no tray, no single-instance lock):
         //   --export-icon <file.ico>   writes the application icon
         //   --preview <folder>         renders every visual state with SIMULATED data (watermarked) to PNG
         //   --snapshot <file.png>      renders the panel with the REAL local data to PNG
-        if (args.Length == 2 && args[0] == "--selftest-stability")
+        // Render scripts report progress here; the running QuotaDesk picks the file up on its next reading:
+        //   --render-status <id> <0..1 | 42% | done | failed> [title] [etaSeconds]
+        if (args.Length >= 3 && args[0] == "--render-status") return RenderStatus.Write(args);
+        // The UI watchdog's helper: --write-dump <pid> <file.dmp> writes a dump of a frozen QuotaDesk.
+        if (args.Length == 3 && args[0] == "--write-dump") return UiWatchdog.WriteDump(args[1], args[2]);
+#if PRO || SALE
+        // Licence checks of the official Pro edition (runs against a local test server):
+        //   --selftest-licenca <file> <email> <transaction>   activates, reads the pass, checks renewal & expiry
+        //   --licenca-foto <file.png>                          the supporter/activation window, as a picture
+        if (args.Length == 4 && args[0] == "--selftest-licenca")
         {
-            ApplicationConfiguration.Initialize();
-            return StabilityChecks.Run(args[1]);
+            var log = new System.Text.StringBuilder();
+            var (token, error) = License.AskAsync("ativar", args[2], args[3]).GetAwaiter().GetResult();
+            log.AppendLine($"ativar: {(token is null ? "erro " + error : License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow).ToString())}");
+            (token, error) = License.AskAsync("conferir", args[2], args[3]).GetAwaiter().GetResult();
+            log.AppendLine($"conferir: {(token is null ? "erro " + error : License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow).ToString())}");
+            if (token is not null)
+            {
+                var forged = token[..5] + (token[5] == 'A' ? 'B' : 'A') + token[6..];
+                log.AppendLine("passe alterado: " + License.Judge(License.Read(forged), License.Machine, DateTimeOffset.UtcNow));
+                log.AppendLine("outro computador: " + License.Judge(License.Read(token), "0000", DateTimeOffset.UtcNow));
+                log.AppendLine("2 dias depois: " + License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow.AddDays(2)));
+                log.AppendLine("20 dias depois: " + License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow.AddDays(20)));
+                log.AppendLine("40 dias depois: " + License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow.AddDays(40)));
+            }
+            File.WriteAllText(args[1], log.ToString());
+            return 0;
         }
-        if (args.Length == 2 && args[0] == "--selftest-ui")
+        if (args.Length == 2 && args[0] == "--licenca-foto")
         {
             ApplicationConfiguration.Initialize();
-            return UiChecks.Run(args[1]);
+            using var form = new SupporterDialog(withActivation: true, initialEmail: "voce@exemplo.com") { Opacity = 0, ShowInTaskbar = false };
+            form.Show();
+            Application.DoEvents();
+            using var shot = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(shot, new Rectangle(Point.Empty, form.Size));
+            shot.Save(args[1], System.Drawing.Imaging.ImageFormat.Png);
+            return 0;
         }
-        if (args.Length == 2 && args[0] == "--settings-preview")
+#endif
+        // Routine from the command line (scripts, other programs): see TodoCommand.
+        if (args.Length >= 3 && args[0] == "--todo") return TodoCommand.Run(args);
+        // The other process of --selftest-todo, always on the scratch file it is given (see TodoChecks.Other).
+        if (args.Length >= 3 && args[0] == "--selftest-todo-outro") return TodoChecks.Other(args);
+        if (args.Length == 2 && args[0] == "--selftest-todo")
+        {
+            var report = TodoChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+#if WITH_CENTRAL
+        if (args.Length is 2 or 3 && args[0] == "--central-shot")
+            return CentralChecks.Shoot(args[1], only: args.Length == 3 ? args[2] : null);
+        if (args.Length is 2 or 3 && args[0] == "--central-live") return CentralChecks.Shoot(args[1], live: true, only: args.Length == 3 ? args[2] : null);
+        // The sidebar lists as the Central would show them now, one conversation per line (to compare with the apps).
+        if (args.Length == 2 && args[0] == "--central-list")
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var text = new System.Text.StringBuilder();
+            foreach (var (name, list) in new[] { ("CLAUDE", ChatSessions.Claude(140)), ("CODEX", ChatSessions.Codex(140)) })
+            {
+                text.AppendLine($"== {name}: {list.Count} ({clock.ElapsedMilliseconds} ms)");
+                foreach (var s in list) text.AppendLine($"{s.When:dd/MM HH:mm} | {s.Title} | {s.Cwd} | {s.Id}");
+            }
+            clock.Restart();
+            ChatSessions.Claude(140); ChatSessions.Codex(140);
+            text.AppendLine($"== de novo (com cache): {clock.ElapsedMilliseconds} ms; carimbos: {ChatSessions.ClaudeStamp()} / {ChatSessions.CodexStamp()}");
+            File.WriteAllText(args[1], text.ToString());
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--selftest-central")
         {
             ApplicationConfiguration.Initialize();
-            return SettingsForm.RenderPreviews(args[1]);
+            var report = CentralChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        // the AI's browser in the Central, driven through its local MCP endpoint ("live": by the real agents).
+        if (args.Length == 2 && args[0] == "--selftest-chat-sites")
+        {
+            ApplicationConfiguration.Initialize();
+            return CentralSiteChecks.Run(args[1]);
+        }
+        if (args.Length is 2 or 3 && args[0] == "--selftest-navegador")
+        {
+            ApplicationConfiguration.Initialize();
+            return CentralBrowserChecks.Run(args[1], args.Length == 3 && args[2] == "live");
+        }
+#if !PRO && !SALE
+        // T3 Code in the Central, phase 0: the proof window and a read-only diagnosis, personal build only.
+        if (args.Length == 1 && args[0] == "--t3-probe")
+        {
+            ApplicationConfiguration.Initialize();
+            Application.Run(new CentralT3Probe());
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--music-check")
+        {
+            ApplicationConfiguration.Initialize();
+            return PanelSound.LiveCheck(args[1]);
+        }
+        if (args.Length == 2 && args[0] == "--t3-check")
+        {
+            ApplicationConfiguration.Initialize();
+            return CentralT3LiveChecks.Run(args[1]);
+        }
+        if (args.Length == 2 && args[0] == "--t3-discover")
+        {
+            var found = CentralT3Discovery.FindAsync().GetAwaiter().GetResult();
+            // Only the result, the validated version and protocol and whether the environment matched (no ids, no addresses).
+            File.WriteAllText(args[1], $"estado={found.State}\nversao={found.ServerVersion}\nprotocolo={found.Protocol}\nmesmo_ambiente={(found.State == CentralT3Discovery.T3State.Ready ? "sim" : "nao")}\n");
+            return found.State == CentralT3Discovery.T3State.Ready ? 0 : 1;
+        }
+#endif
+        if (args.Length is 2 or 3 && args[0] == "--selftest-voz")
+        {
+            ApplicationConfiguration.Initialize();
+            return CentralVoiceChecks.Run(args[1], args.Length == 3 && args[2] == "live");
+        }
+#endif
+        if (args.Length == 2 && args[0] == "--selftest-pc")
+        {
+            ApplicationConfiguration.Initialize();
+            var report = PcChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        // --preview-windows <folder>: the dialogs exactly as the running app builds them (on the UI thread, at this
+        // screen's scale), photographed off-screen. Used to check margins and alignment; deletes and changes nothing.
+        if (args.Length == 2 && args[0] == "--preview-windows")
+        {
+            ApplicationConfiguration.Initialize();
+            Directory.CreateDirectory(args[1]);
+            // Far below a monitor the window is invisible but still belongs to that monitor, so it takes its scale:
+            // one set of pictures per connected screen (each at its own scale).
+            static void Shoot(Form form, Screen screen, string folder, string name, int waits)
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(screen.Bounds.X + 60, screen.Bounds.Bottom + 4000);
+                form.Show();
+                for (var i = 0; i < waits; i++) { Application.DoEvents(); Thread.Sleep(100); }
+                using var shot = new Bitmap(form.Width, form.Height);
+                form.DrawToBitmap(shot, new Rectangle(0, 0, form.Width, form.Height));
+                shot.Save(Path.Combine(folder, $"{name}-{screen.DeviceName.Trim('\\', '.')}-{form.DeviceDpi * 100 / 96}.png"), ImageFormat.Png);
+            }
+            var saved = AppSettings.Load();
+            var host = new SettingsHost
+            {
+                Settings = saved, GetTopMost = () => true, SetTopMost = _ => { }, SetSideDock = _ => { }, SetCloseOnClickOutside = _ => { }, SetWeather = _ => { },
+                ChooseCity = () => Task.CompletedTask, Refresh = () => { }, OpenCredits = () => { }, TestNotification = () => { },
+                AppearanceChanged = () => { }, HidePanel = () => { }, Exit = () => { }
+            };
+            foreach (var screen in Screen.AllScreens)
+            {
+                using (var store = new TodoStore(watch: false))
+                using (var todo = new TodoForm(store))
+                    Shoot(todo, screen, args[1], "rotina", 4);
+                // Goals and the focus tab, with sample data in a file of its own (the real routine is not touched).
+                var samplePath = Path.Combine(args[1], "rotina-exemplo.json");
+                File.Delete(samplePath);
+                using (var sample = new TodoStore(samplePath, watch: false))
+                {
+                    var today = TodoDay.Today;
+                    var goal = sample.Add("Faturar no mês", null, target: 10000);
+                    sample.AddProgress(goal.Id, 2500, today);
+                    var pages = sample.Add("Ler 12 livros no ano", null, target: 12);
+                    sample.AddProgress(pages.Id, 12, today);
+                    sample.Add("Organizar o estúdio", null);
+                    sample.Add("Gravar o vídeo de quinta", today.AddDays(2), new TimeOnly(14, 30));
+                    sample.Add("Enviar proposta", today.AddDays(1));
+                    var water = sample.Add("Beber água", today, new TimeOnly(9, 0), "daily");
+                    sample.Toggle(water.Id, today);
+                    sample.Add("Responder os clientes", today, new TimeOnly(10, 30));
+                    sample.Add("Revisar o roteiro", today);
+                    sample.Add("Academia", today, new TimeOnly(18, 0), "weekdays");
+                    // Yesterday: one done on time, one finished only today, one still late.
+                    var yesterday = today.AddDays(-1);
+                    sample.Toggle(sample.Add("Programar posts da semana", yesterday, new TimeOnly(14, 0)).Id, yesterday);
+                    sample.Toggle(sample.Add("Subir campanhas de lead", yesterday, new TimeOnly(23, 59)).Id, today);
+                    sample.Add("Ligar para o contador", yesterday);
+                    sample.Toggle(water.Id, yesterday);
+                    foreach (var tab in new[] { 0, 1, 3, 4 })
+                    {
+                        using var todo = new TodoForm(sample);
+                        todo.ShowTab(tab, tab == 0 ? 1 : tab == 1 ? 3 : tab == 3 ? 0 : -1);   // one row as if the pointer were on it: its buttons show
+                        Shoot(todo, screen, args[1], "rotina-aba" + tab, 4);
+                    }
+                    using (var todo = new TodoForm(sample))
+                    {
+                        todo.ShowTab(0, -1, yesterday);
+                        Shoot(todo, screen, args[1], "rotina-ontem", 4);
+                    }
+                    using (var todo = new TodoForm(sample))
+                    {
+                        todo.ShowTab(0, -1, today.AddDays(2));
+                        Shoot(todo, screen, args[1], "rotina-depois", 4);
+                    }
+                }
+                using (var cleanup = new CleanupDialog(string.IsNullOrWhiteSpace(saved.CleanupFolder) ? DiskCleanup.DefaultFolder : saved.CleanupFolder!))
+                    Shoot(cleanup, screen, args[1], "esvaziar", 45);
+                for (var step = 0; step < WelcomeForm.Steps; step++)
+                {
+                    using var welcome = new WelcomeForm(new WelcomeHost { Modern = Theme.Modern });
+                    welcome.ShowStep(step);
+                    Shoot(welcome, screen, args[1], "boas-vindas-" + (step + 1), 4);
+                }
+                foreach (var tab in SettingsForm.Tabs)
+                {
+                    using var settings = new SettingsForm(host);
+                    settings.ShowTab(tab);
+                    Shoot(settings, screen, args[1], "config-" + tab, 4);
+                }
+                // Aparência has different rows in each style: the other one too (nothing is saved).
+                var style = saved.PanelStyle;
+                saved.PanelStyle = style == "modern" ? "classic" : "modern";
+                using (var settings = new SettingsForm(host))
+                {
+                    settings.ShowTab("Aparência");
+                    Shoot(settings, screen, args[1], "config-Aparência-" + (saved.PanelStyle == "modern" ? "moderno" : "escritorio"), 4);
+                }
+                saved.PanelStyle = style;
+                using (var volume = new VolumePopup(() => null))
+                {
+                    volume.StartPosition = FormStartPosition.Manual;
+                    volume.Location = new Point(screen.Bounds.X + 60, screen.Bounds.Bottom + 4000);
+                    _ = volume.Handle;
+                    volume.Arrange(volume.DeviceDpi / 96f);
+                    Shoot(volume, screen, args[1], "volume", 3);
+                }
+                HabblaudSound.Report("\"1|60\"");
+                using (var mixer = new VolumePopup(() => null, hold: true))
+                {
+                    mixer.StartPosition = FormStartPosition.Manual;
+                    mixer.Location = new Point(screen.Bounds.X + 60, screen.Bounds.Bottom + 4000);
+                    _ = mixer.Handle;
+                    mixer.Arrange(mixer.DeviceDpi / 96f);
+                    Shoot(mixer, screen, args[1], "volume-central", 3);
+                    HabblaudSound.Forget();
+                }
+            }
+            return 0;
         }
         if (args.Length == 2 && args[0] == "--export-icon")
         {
@@ -248,10 +280,156 @@ internal static class Program
             Preview.RenderAll(args[1]);
             return 0;
         }
-        if (args.Length == 2 && args[0] == "--mini")
+        // Every shape of the cards' text (countdowns, dates, words, both periods) in the grid and the row, 100% and 150%.
+        if (args.Length == 2 && args[0] == "--preview-cartoes")
         {
             ApplicationConfiguration.Initialize();
-            MiniScreenForm.RenderPreviews(args[1]);
+            Preview.RenderCardFormats(args[1]);
+            return 0;
+        }
+        // The credits dialog in its main states at 100% and 150%, with simulated data (and a layout report).
+        if (args.Length == 2 && args[0] == "--preview-credits-dialog")
+        {
+            ApplicationConfiguration.Initialize();
+            CreditsDialog.RenderPreviews(args[1]);
+            return 0;
+        }
+        // history/costs window, the phone page with simulated data, the signed update feed, their self-test.
+        if (args.Length == 2 && args[0] == "--preview-history")
+        {
+            ApplicationConfiguration.Initialize();
+            ExtrasPreview.History(args[1]);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--preview-info")
+        {
+            // The "?" sheets with sample data, at 100% and 150%.
+            ApplicationConfiguration.Initialize();
+            Directory.CreateDirectory(args[1]);
+            var now = DateTimeOffset.Now;
+            var codex = new AgentStatus("codex", "Codex e Work", ActivityState.Idle, true, "sessão parada · há 26 min", "log local",
+                new ProviderSnapshot("Codex", [new LimitWindow("Semanal", 23, now.AddDays(2.7), WindowKind.Weekly)], now, Source: "codex app-server",
+                    Note: "O Codex não informa janela de 5 horas para esta conta."));
+            AntigravityAgent.GroupModels["Gemini"] = ["Gemini 4 Neon", "Gemini 4 Carbon", "Gemini 4 Argon", "Gemini 4 Hydrogen", "Orchestrator (Neon)", "Orchestrator (Carbon)", "Orchestrator (Argon)", "Gemini 3.8 Flash"];
+            var antigravity = new AgentStatus("antigravity", "Antigravity", ActivityState.Working, false, "Execução ativa informada pelo Antigravity.", "Servidor local",
+                new ProviderSnapshot("Antigravity", [new LimitWindow("5 horas", 82, now.AddHours(1.5), WindowKind.FiveHour) { Group = "Gemini" },
+                    new LimitWindow("Semanal", 41, now.AddDays(4), WindowKind.Weekly) { Group = "Gemini" }], now.AddMinutes(-1), Source: "Antigravity · servidor local"));
+            TodoView.Line L(string id, string text, bool done, string? time = null, bool late = false) => new(id, text, done, time, late);
+            var routine = new TodoView([L("a", "Ligar para o contador", false, null, true), L("b", "Programar posts da semana", false, "14:00"), L("c", "Responder os clientes", true, "10:30")],
+                1, 3, "14:00", "Programar posts da semana", 2, 0);
+            var sheets = new (string Name, InfoSheet Sheet)[] { ("codex", InfoSheets.Agent(codex, TimeSpan.FromMinutes(20))), ("antigravity", InfoSheets.Agent(antigravity, TimeSpan.FromMinutes(20))),
+                ("rotina", InfoSheets.Routine(routine)) };
+            foreach (var scale in new[] { 1f, 1.5f })
+                foreach (var (name, sheet) in sheets)
+                {
+                    using var popup = new InfoPopup();
+                    popup.ShowAt(sheet, name, new Rectangle(-30000, -30000, 16, 16), scale);
+                    for (var i = 0; i < 3; i++) { Application.DoEvents(); Thread.Sleep(50); }
+                    using var bmp = new Bitmap(popup.Width, popup.Height);
+                    popup.DrawToBitmap(bmp, new Rectangle(0, 0, popup.Width, popup.Height));
+                    bmp.Save(Path.Combine(args[1], $"info-{name}-{scale * 100:0}.png"), ImageFormat.Png);
+                }
+            return 0;
+        }
+        // the routine card alone, in its states, at two widths and two scales.
+        if (args.Length == 2 && args[0] == "--preview-rotina")
+        {
+            ApplicationConfiguration.Initialize();
+            Directory.CreateDirectory(args[1]);
+            TodoView.Line L(string id, string text, bool done, string? time = null, bool late = false) => new(id, text, done, time, late);
+            var cases = new (string Name, TodoView View)[]
+            {
+                ("0de4", new([L("a", "Programar posts da semana no Instagram", false, "14:00"), L("b", "Finalizar configurações do QuotaDesk", false, "16:00"),
+                    L("c", "Responder os clientes", false), L("d", "Revisar a proposta", false, "18:30")], 0, 4, "14:00", "Programar posts da semana", 1, 0)),
+                ("2de6-atraso", new([L("a", "Gravar o vídeo do dia", false, "09:00", true), L("b", "Fechar o relatório mensal", false, "15:00"),
+                    L("c", "Ligar para o contador", false), L("d", "Enviar orçamento", false), L("e", "Responder e-mails", true), L("f", "Backup", true)], 2, 6, "15:00", "Fechar o relatório mensal", 0, 0)),
+                ("2de3", new([L("a", "Responder os clientes", true), L("b", "Gravar o vídeo do dia", true, "16:00"), L("c", "Revisar a proposta", false, "18:30")], 2, 3, "18:30", "Revisar a proposta", 0, 0)),
+                ("tudo-feito", new([L("a", "Responder os clientes", true), L("b", "Gravar o vídeo do dia", true, "16:00")], 2, 2, null, null, 0, 0)),
+                ("vazio", TodoView.Empty),
+            };
+            foreach (var scale in new[] { 1f, 1.5f })
+                foreach (var width in new[] { 236, 275 })
+                    foreach (var (name, view) in cases)
+                    {
+                        using var bmp = new Bitmap((int)((width + 20) * scale), (int)((296 + 20) * scale));
+                        using var g = Graphics.FromImage(bmp);
+                        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        g.Clear(Color.FromArgb(5, 10, 16));
+                        g.ScaleTransform(scale, scale);
+                        OrgPaint.Card(g, new RectangleF(10, 10, width, 296), view, false, null, 0);
+                        bmp.Save(Path.Combine(args[1], $"rotina-{name}-{width}-{scale * 100:0}.png"), ImageFormat.Png);
+                    }
+            return 0;
+        }
+        if (args.Length == 4 && args[0] == "--preview-phone")
+        {
+            ApplicationConfiguration.Initialize();
+            ExtrasPreview.Phone(args[1], int.Parse(args[2]), int.Parse(args[3]));
+            return 0;
+        }
+        if (args.Length == 3 && args[0] == "--publish-update")
+        {
+            using var log = new StringWriter();
+            var code = UpdateFeed.Publish(args[1], args[2], log);
+            Console.Out.Write(log.ToString());
+            try { File.WriteAllText(Path.Combine(Path.GetFullPath(Path.Combine(args[1], "..")), "update-feed-ultimo.txt"), log.ToString()); } catch (IOException) { }
+            return code;
+        }
+        // Checks a publishing PC from this folder: downloads what differs into a folder of its own in TEMP, never swaps nor saves state.
+        if (args.Length == 3 && args[0] == "--check-update")
+        {
+            using var updater = new AutoUpdater(new AppSettings { UpdateSource = args[1], CustomPath = Path.Combine(Path.GetTempPath(), "qd-check-update.json") }, () => false, (_, _) => { }, _ => false);
+            File.WriteAllText(args[2], updater.CheckAsync(CancellationToken.None, applyNow: false, dryRun: true).GetAwaiter().GetResult());
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--export-notice-sounds")
+        {
+            Directory.CreateDirectory(args[1]);
+            foreach (var k in Enum.GetValues<NoticeSound.Kind>())
+                File.WriteAllBytes(Path.Combine(args[1], $"{(int)k + 1} - {NoticeSound.Describe(k).Split(':')[0]}.wav"), NoticeSound.Build(k));
+            return 0;
+        }
+        // The icon of each kind of notice, as PNG (64 px, what the balloon gets, and 256 px to look at).
+        if (args.Length == 2 && args[0] == "--export-notice-icons")
+        {
+            Directory.CreateDirectory(args[1]);
+            foreach (var k in Enum.GetValues<NoticeKind>())
+                foreach (var size in new[] { 64, 256 })
+                    using (var icon = ToolToast.KindBitmap(k, size)) icon.Save(Path.Combine(args[1], $"{(int)k + 1:00}-{k}-{size}.png"), ImageFormat.Png);
+            return 0;
+        }
+        // the cleanup window (simulated data) and its self-test (only files the test itself creates).
+        if (args.Length is 2 or 3 && args[0] == "--selftest-cleanup")
+        {
+            ApplicationConfiguration.Initialize();
+            var report = CleanupChecks.Run(big: args.Length == 3 && args[2] == "big");
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        if (args.Length == 2 && args[0] == "--preview-cleanup")
+        {
+            ApplicationConfiguration.Initialize();
+            CleanupForm.Preview(args[1]);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--selftest-extras")
+        {
+            ApplicationConfiguration.Initialize();
+            var report = ExtrasChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        if (args.Length == 2 && args[0] == "--preview-credits")
+        {
+            ApplicationConfiguration.Initialize();
+            Preview.RenderCredits(args[1]);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--preview-creative-voxel")
+        {
+            ApplicationConfiguration.Initialize();
+            Preview.RenderCreativeArt(args[1]);
             return 0;
         }
         if (args.Length == 2 && args[0] == "--selftest-renewal")
@@ -259,23 +437,135 @@ internal static class Program
             File.WriteAllText(args[1], Preview.RenewalSelfTest());
             return 0;
         }
+        if (args.Length == 2 && args[0] == "--selftest-credits")
+        {
+#if WITH_CENTRAL
+            ApplicationConfiguration.Initialize();
+#endif
+            var report = CreditParsingChecks.Run() + Environment.NewLine + CreditProjectionChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1])));
+#if WITH_CENTRAL
+            report += Environment.NewLine + PageCreditsChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
+#endif
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        if (args.Length == 2 && args[0] == "--selftest-credits-ui")
+        {
+            ApplicationConfiguration.Initialize();
+            var report = CreditsUiChecks.Run();
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        if (args.Length == 2 && args[0] == "--selftest-creative-voxel")
+        {
+            var report = CreativeVoxelChecks.Run(requireArt: true) + Environment.NewLine + RoomCats.SelfTest();
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        // Every pose of the routine's character in his room, by day and by night (art check and demo frames).
+        if (args.Length == 2 && args[0] == "--org-art")
+        {
+            ApplicationConfiguration.Initialize();
+            Preview.RenderOrgArt(args[1]);
+            return 0;
+        }
+        // "--selftest-sound <file> play" also opens and plays every sound through Windows, at 1/1000 of the volume.
+        if (args.Length is 2 or 3 && args[0] == "--selftest-sound")
+        {
+            var report = PanelSound.SelfTest(play: args.Length == 3 && args[2] == "play");
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
+        // Writes what the sweep button would run (the Claude command found and the launcher script) without running it.
+        if (args.Length == 2 && args[0] == "--sweep-check")
+        {
+            var settings = AppSettings.Load();
+            var folder = string.IsNullOrWhiteSpace(settings.CleanupFolder) ? DiskCleanup.DefaultFolder : settings.CleanupFolder;
+            var claude = DiskCleanup.FindClaude();
+            var launcher = claude is null ? null : DiskCleanup.WriteLauncher(claude, folder);
+            File.WriteAllText(args[1], $"claude: {claude ?? "(nao encontrado)"}\npasta: {folder}\nlauncher: {launcher}\n\n{(launcher is null ? "" : File.ReadAllText(launcher))}");
+            return claude is null ? 1 : 0;
+        }
+        if (args.Length == 2 && args[0] == "--selftest-mcp")
+        {
+            var report = CreditMcpChecks.RunAsync(Path.GetDirectoryName(Path.GetFullPath(args[1]))).GetAwaiter().GetResult();
+            File.WriteAllText(args[1], report);
+            return report.Contains("FAIL") ? 1 : 0;
+        }
         if (args.Length == 2 && args[0] == "--selftest-claude")
         {
             File.WriteAllText(args[1], ClaudeQuotaChecks.Run());
             return 0;
-        }        if (args.Length == 2 && args[0] == "--selftest-antigravity")
+        }
+        if (args.Length == 2 && args[0] == "--selftest-plans")
+        {
+            File.WriteAllText(args[1], PlanWatcherChecks.Run());
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--selftest-antigravity")
         {
             File.WriteAllText(args[1], AntigravityChecks.Run());
             return 0;
         }
-        if (args.Length == 1 && args[0] == "--notify-test")
+        if (args.Length == 2 && args[0] == "--preview-notice")
         {
             ApplicationConfiguration.Initialize();
-            Preview.NotificationTest();
+            return NoticePopupChecks.Shoot(args[1]);
+        }
+        if (args.Length is 1 or 2 && args[0] == "--notify-test")
+        {
+            AppIdentity.Register();
+            ApplicationConfiguration.Initialize();
+            if (args.Length == 2 && Enum.TryParse<NoticeKind>(args[1], true, out var kind)) Preview.NotificationTest(kind);
+            else Preview.NotificationTest();
             return 0;
         }
-        if (args.Length == 2 && args[0] == "--snapshot")
+        // Frame sequences of the real panel for presentation videos: a whole day, the weathers, the characters at work.
+        if (args.Length == 2 && args[0] == "--timelapse")
         {
+            ApplicationConfiguration.Initialize();
+            return Preview.RenderTimelapse(args[1]).GetAwaiter().GetResult();
+        }
+        // The panel alive for 36 s, frame by frame on a pinned clock: characters, cats and the routine's events.
+        if (args.Length == 2 && args[0] == "--life")
+        {
+            ApplicationConfiguration.Initialize();
+            return Preview.RenderLife(args[1]).GetAwaiter().GetResult();
+        }
+        // Site loops: the panel alive with simulated readings only (no account, no PC data), frame by frame.
+        if (args.Length == 2 && args[0] == "--site-loops")
+        {
+            ApplicationConfiguration.Initialize();
+            return Preview.RenderSiteLoops(args[1]);
+        }
+        // frames for a narrated video following a script (see VideoScript).
+        if (args.Length == 3 && args[0] == "--video-roteiro")
+        {
+            ApplicationConfiguration.Initialize();
+            return VideoScript.Render(args[1], args[2]);
+        }
+        if (args.Length == 2 && args[0] == "--site-grid")
+        {
+            ApplicationConfiguration.Initialize();
+            return Preview.RenderSiteLoops(args[1], gridOnly: true);
+        }
+        // The server-room technician through the machine states, frame by frame (see Preview.RenderTechVideo).
+        if (args.Length == 2 && args[0] == "--tech-video")
+        {
+            ApplicationConfiguration.Initialize();
+            return Preview.RenderTechVideo(args[1]);
+        }
+        // The rooms at fixed hours with simulated readings (light and art check; see Preview.RenderRoomsLight).
+        if (args.Length == 2 && args[0] == "--rooms-light")
+        {
+            ApplicationConfiguration.Initialize();
+            Preview.RenderRoomsLight(args[1]);
+            return 0;
+        }
+        // Optional third argument picks the Criativos service shown (magnific | higgsfield).
+        if (args.Length is 2 or 3 && args[0] == "--snapshot")
+        {
+            if (args.Length == 3 && CreditChoice.All.Contains(args[2])) CreditChoice.Selected = args[2];
             ApplicationConfiguration.Initialize();
             return Preview.RenderReal(args[1]).GetAwaiter().GetResult();
         }
@@ -284,20 +574,20 @@ internal static class Program
         // closing or updating would take QuotaDesk down with it. Relaunch outside the group when Windows allows it.
         if (!args.Contains("--detached") && Detach.TryRelaunchOutsideJob(args)) return 0;
 
-        // --test-instance: a review build can run next to the installed one (own lock, show signal and data folder;
-        // the hook port stays with the installed instance, so the test one reports Claude's state as unavailable).
-        // Each named environment (QUOTADESK_ENV: dev, homolog) gets its own lock, so dev and staging can run together.
-        var test = args.Contains("--test-instance") || AppPaths.Isolated;
-        var suffix = !test ? "" : AppPaths.EnvironmentName is { } env ? ".Test." + env : ".Test";
-        using var mutex = new Mutex(true, "Local\\AIUsageMonitor.SingleInstance" + suffix, out var created);
-        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MonitorContext.ShowSignalName + suffix);
-        using var launcherSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MonitorContext.ShowLauncherSignalName + suffix);
+        // The Monitor always opens for free in every edition (Community, Pro and Personal).
+        // In the Pro edition, the Supporter subscription gate runs only when the user opens Central/Mesa/Arsenal.
+        // --test-instance: a review build can run next to the installed one (own lock and show signal; the hook
+        // port stays with the installed instance, so the test one reports Claude's state as unavailable).
+        var test = args.Contains("--test-instance");
+        using var mutex = new Mutex(true, "Local\\AIUsageMonitor.SingleInstance" + (test ? ".Test" : ""), out var created);
+        using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MonitorContext.ShowSignalName + (test ? ".Test" : ""));
+        // "--central" opens the Central instead of the panel (a shortcut can point at it).
+        using var centralSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MonitorContext.CentralSignalName + (test ? ".Test" : ""));
         if (!created)
         {
-            // A second launch routes to the existing process and preserves the requested destination.
+            // Already running in the tray: ask that instance to open its panel (and let it take focus).
             AllowSetForegroundWindow(-1);
-            if (args.Contains("--launcher")) launcherSignal.Set();
-            else showSignal.Set();
+            if (args.Contains("--central")) centralSignal.Set(); else showSignal.Set();
             return 0;
         }
 
@@ -308,30 +598,14 @@ internal static class Program
         TaskScheduler.UnobservedTaskException += (_, e) => { ErrorLog.Write("task", e.Exception); e.SetObserved(); };
         // If Windows closes the app for an update or restart, ask it to start QuotaDesk again afterwards.
         if (!test) _ = RegisterApplicationRestart("--restarted", 0);
+        // Name and logo in the Windows notifications (instead of the blue "?").
+        AppIdentity.Register();
 
         ApplicationConfiguration.Initialize();
-        var context = new MonitorContext(showSignal, launcherSignal, args.Contains("--open"), args.Contains("--launcher"), args.Contains("--voxel"));
-        Application.Run(context);
-        if (context.RestartRequested)
-        {
-            // Release the single-instance mutex before the replacement process claims it.
-            launcherSignal.Dispose();
-            showSignal.Dispose();
-            mutex.ReleaseMutex();
-            mutex.Dispose();
-            try
-            {
-                Process.Start(new ProcessStartInfo(Environment.ProcessPath!, test ? "--launcher --test-instance" : "--launcher")
-                {
-                    UseShellExecute = true,
-                    WorkingDirectory = AppContext.BaseDirectory
-                });
-            }
-            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-            {
-                ErrorLog.Write("restart", ex);
-            }
-        }
+        // a frozen window leaves a trace (error.log line + one dump) instead of nothing.
+        using var watchdogProbe = new Control();
+        UiWatchdog.Start(watchdogProbe);
+        Application.Run(new MonitorContext(showSignal, args.Contains("--open"), centralSignal, args.Contains("--central")));
         return 0;
     }
 
@@ -386,91 +660,285 @@ internal static partial class Detach
     }
 }
 
-/// <summary>Appends exception type, message and stack to error.log in the data folder (no data, no secrets).</summary>
-internal static partial class ErrorLog
+/// <summary>Appends exception type, message and stack to %LOCALAPPDATA%\AIUsageMonitor\error.log (no data, no secrets).</summary>
+internal static class ErrorLog
 {
-    public static void Write(string kind, Exception? ex)
+    internal static readonly string BuildTag = ReadBuildTag();
+
+    private static string ReadBuildTag()
+    {
+        var attr = typeof(ErrorLog).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+            .OfType<System.Reflection.AssemblyInformationalVersionAttribute>().FirstOrDefault()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(attr)) return attr;
+        return typeof(ErrorLog).Assembly.GetName().Version?.ToString(3) ?? "0.11.0";
+    }
+
+    public static void Write(string kind, Exception? ex) => Append($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss} · {BuildTag}] {kind}: {ex}{Environment.NewLine}{Environment.NewLine}");
+
+    /// <summary>A plain line (no exception), same file and same size cap.</summary>
+    public static void Note(string kind, string text) => Append($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss} · {BuildTag}] {kind}: {text}{Environment.NewLine}");
+
+    // One writer at a time: the watchdog's thread now writes here too, and the size cap must not race.
+    private static readonly object Sync = new();
+
+    private static void Append(string text)
     {
         try
         {
-            var path = Path.Combine(AppPaths.DataDirectory, "error.log");
-            Directory.CreateDirectory(AppPaths.DataDirectory);
-            if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024) File.Delete(path);
-            File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {kind}: {Redact(ex?.ToString() ?? "")}{Environment.NewLine}{Environment.NewLine}");
+            lock (Sync)
+            {
+                var path = Path.Combine(ClaudeIntegration.DataDirectory, "error.log");
+                Directory.CreateDirectory(ClaudeIntegration.DataDirectory);
+                if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024)
+                    File.Move(path, path + ".1", overwrite: true);
+                File.AppendAllText(path, text);
+            }
         }
         catch (Exception) { }
     }
-
-    /// <summary>
-    /// The log is what users attach to bug reports: an exception from an HTTP or OAuth library can carry a URL or body
-    /// with a token, code or key, and paths carry the Windows user name. Mask both before anything reaches the disk.
-    /// </summary>
-    internal static string Redact(string text)
-    {
-        text = SecretValue().Replace(text, m => m.Groups["key"].Value + m.Groups["sep"].Value + "[redigido]");
-        text = BearerValue().Replace(text, "Bearer [redigido]");
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        return profile.Length > 3 ? text.Replace(profile, "%USERPROFILE%", StringComparison.OrdinalIgnoreCase) : text;
-    }
-
-    [System.Text.RegularExpressions.GeneratedRegex(
-        @"(?<key>[""']?(?:access_token|refresh_token|id_token|client_secret|code_verifier|code|state|token|api[_-]?key|apikey|password|secret|csrf[_-]?token|x-codeium-csrf-token)[""']?)(?<sep>\s*[:=]\s*[""']?)[^\s""'&,;}]+",
-        System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
-    private static partial System.Text.RegularExpressions.Regex SecretValue();
-
-    [System.Text.RegularExpressions.GeneratedRegex(@"Bearer\s+[A-Za-z0-9._~+/=-]+", System.Text.RegularExpressions.RegexOptions.IgnoreCase)]
-    private static partial System.Text.RegularExpressions.Regex BearerValue();
 }
 
 /// <summary>Offscreen rendering used to verify the layout. Simulated data is always watermarked.</summary>
 internal static class Preview
 {
+    public static void RenderOrgArt(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var settings = new AppSettings();
+        var saved = OrgVoxelOffice.ForcedPose;
+        try
+        {
+            foreach (var (label, hour) in new[] { ("noite", 21), ("dia", 11) })
+            {
+                var sky = SkyService.Compute(DateTime.Today.AddHours(hour), settings, null, Weather.Clear);
+                RoomCats.ForceMoving = label == "dia";   // the cat's second frame shows in the day set
+                foreach (var pose in OrgVoxelOffice.Poses)
+                    for (var beat = 0; beat < (pose is "sleep" or "alarm" or "think" ? 4 : 1); beat++)
+                    {
+                        OrgVoxelOffice.ForcedPose = pose;
+                        using var station = new Bitmap(996, 762);
+                        using (var g = Graphics.FromImage(station))
+                        {
+                            g.ScaleTransform(2, 2);
+                            OrgVoxelOffice.Render(g, new RectangleF(0, 0, 498, 381), 1, 3, -1, sky, beat * 8);
+                        }
+                        station.Save(Path.Combine(folder, $"{label}-{pose}-{beat}.png"), ImageFormat.Png);
+                        if (beat < 3 && pose is "sleep" or "alarm" or "think") Thread.Sleep(380);   // the effects run on the clock
+                    }
+            }
+        }
+        finally { OrgVoxelOffice.ForcedPose = saved; RoomCats.ForceMoving = false; OrgVoxelOffice.Release(); }
+    }
+
+    public static void RenderCreativeArt(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var now = DateTimeOffset.Now;
+        var agent = new AgentStatus("creative", "Criativos", ActivityState.Idle, false, "Animação decorativa", "Prévia",
+            new ProviderSnapshot("Magnific", [], now));
+        using var contact = new Bitmap(498 * 4, 405 * 3);
+        using var cg = Graphics.FromImage(contact);
+        cg.Clear(Color.FromArgb(5, 10, 16));
+        using var font = new Font("Segoe UI", 14, FontStyle.Bold, GraphicsUnit.Pixel);
+        var saved = CreativeVoxelOffice.ForcedPose;
+        try
+        {
+            for (var i = 0; i < CreativeVoxelOffice.Poses.Length; i++)
+            {
+                var pose = CreativeVoxelOffice.Poses[i];
+                CreativeVoxelOffice.ForcedPose = pose;
+                using var station = new Bitmap(498, 381);
+                using (var g = Graphics.FromImage(station)) CreativeVoxelOffice.Render(g, new RectangleF(0, 0, 498, 381), agent, 0);
+                station.Save(Path.Combine(folder, pose + ".png"), ImageFormat.Png);
+                cg.DrawImageUnscaled(station, i % 4 * 498, i / 4 * 405);
+                cg.DrawString(pose, font, Brushes.White, i % 4 * 498 + 12, i / 4 * 405 + 383);
+            }
+            contact.Save(Path.Combine(folder, "poses.png"), ImageFormat.Png);
+        }
+        finally { CreativeVoxelOffice.ForcedPose = saved; }
+    }
+
+    public static void RenderCredits(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var now = DateTimeOffset.Now;
+        var cycle = new CreditCycleSettings { Allowance = 1000, StartsAt = now.AddDays(-15), ResetsAt = now.AddDays(15), BalanceIsCycleOnly = true };
+        AgentStatus Other(string id, string name, double used) => new(id, name, ActivityState.Idle, false, "Simulação", "Simulação",
+            new ProviderSnapshot(name, [new LimitWindow("Semanal", used, now.AddDays(3), WindowKind.Weekly)], now));
+        var others = new[] { Other("codex", "Codex e Work", 35), Other("claude", "Claude Code", 50), Other("antigravity", "Antigravity", 20) };
+        using var form = new MonitorForm();
+        var saved = CreditChoice.Selected;
+        foreach (var (tag, id, available, stale) in new[] { ("folga", "magnific", 700d, false), ("acima", "higgsfield", 100d, false), ("antigo", "magnific", 400d, true), ("conectar", "higgsfield", -1d, false),
+                     ("elevenlabs", "elevenlabs", 640d, false), ("suno", "suno", 480d, false), ("heygen", "heygen", 120d, false), ("firefly-sem-leitura", "firefly", -1d, false),
+                     ("vencendo", "magnific", 380d, false), ("leitura-quebrada", "suno", 480d, false) })
+        {
+            CreditChoice.Selected = id;
+            var page = CreditChoice.Kind(id) == CreditKind.Page;
+            var q = available < 0 ? ProviderSnapshot.Unavailable(CreditChoice.Label, page ? $"Abra a aba {CreditChoice.Label} na Central para ler o saldo." : "Conecte sua conta e configure o ciclo.") :
+                page ? PageCredits.Snapshot(id, new PageCredits.Reading(available, 1000, now.AddDays(15), now.AddMinutes(-20)), new CreditCycleSettings(), now) :
+                CreditProjection.Snapshot(id, new CreditReading(new CreditBalanceFacts(available, 1000, 1000 - available), now), cycle, now) with { Stale = stale };
+            if (tag == "vencendo") q = CreditProjection.Snapshot(id, new CreditReading(new CreditBalanceFacts(available, 1000, 1000 - available), now),
+                cycle with { StartsAt = now.AddDays(-28), ResetsAt = now.AddDays(2) }, now);
+            var creative = new AgentStatus("creative", "Criativos", available < 0 ? ActivityState.Unknown : ActivityState.Idle, false, "Monitoramento de créditos", "Simulação", q)
+                { Services = [(id, q, true)] };
+            creative = CreditAlerts.Annotate(creative, now, 3, s => tag == "leitura-quebrada");
+            form.ShowData([..others, creative]);
+            using var bmp = form.Snapshot(25);
+            Watermark(bmp, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
+            bmp.Save(Path.Combine(folder, tag + ".png"), ImageFormat.Png);
+        }
+        CreditChoice.Selected = saved;
+    }
+
+    /// <summary>
+    /// the cards with every countdown
+    /// shape (hours+minutes, whole hour, minutes, days, estimated), every date shape (Hoje, Amanhã, weekday) and the word
+    /// states (renovada, sem dados, cheia), in the 3-column grid and in the row, at 100% and 150%.
+    /// </summary>
+    public static void RenderCardFormats(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var now = DateTimeOffset.Now;
+        TimeSpan T(int d, int h, int m) => new TimeSpan(d, h, m, 30);
+        LimitWindow W(WindowKind k, double used, TimeSpan? left, bool est = false) =>
+            new(k == WindowKind.FiveHour ? "5 horas" : k == WindowKind.Monthly ? "Mensal" : "Semanal", used,
+                left is { } l ? now + l : null, k, est, est ? "estimativa" : null);
+        AgentStatus A(string id, string name, ActivityState s, params LimitWindow[] w) =>
+            new(id, name, s, false, "Simulação", "Simulação", w.Length == 0
+                ? ProviderSnapshot.Unavailable(name, "Sem dados.")
+                : new ProviderSnapshot(name, w, now.AddMinutes(-1)));
+        AgentStatus Ag(LimitWindow gemini, LimitWindow claude)
+        {
+            var all = new[] { gemini with { Group = "Gemini" }, claude with { Group = "Claude e GPT" } };
+            return new AgentStatus("antigravity", "Antigravity", ActivityState.Idle, false, "Simulação", "Simulação",
+                new ProviderSnapshot("Antigravity", [all[0]], now.AddMinutes(-1))) { AllWindows = all };
+        }
+        var scenarios = new (string Tag, AgentStatus[] Agents)[]
+        {
+            ("a-print", [
+                A("codex", "Codex e Work", ActivityState.Waiting, W(WindowKind.Weekly, 76, T(0, 15, 26))),
+                A("claude", "Claude Code", ActivityState.Working, W(WindowKind.Weekly, 90, T(1, 4, 0))),
+                Ag(W(WindowKind.Weekly, 32, T(5, 18, 0)), W(WindowKind.Weekly, 0, T(5, 18, 0))),
+                A("creative", "Criativos", ActivityState.Idle, W(WindowKind.Monthly, 29, T(22, 23, 0), true))]),
+            ("b-horas", [
+                A("codex", "Codex e Work", ActivityState.Idle, W(WindowKind.Weekly, 8, T(0, 0, 44))),
+                A("claude", "Claude Code", ActivityState.Idle, W(WindowKind.Weekly, 100, T(0, 2, 0))),
+                Ag(W(WindowKind.Weekly, 99, T(0, 23, 59)), W(WindowKind.Weekly, 50, T(0, 23, 59))),
+                A("creative", "Criativos", ActivityState.Idle, W(WindowKind.Monthly, 3, T(9, 0, 0)))]),
+            ("c-estimado", [
+                A("codex", "Codex e Work", ActivityState.Idle, W(WindowKind.Weekly, 55, T(0, 11, 5), true)),
+                A("claude", "Claude Code", ActivityState.Idle, W(WindowKind.Weekly, 47, T(6, 23, 0), true)),
+                Ag(W(WindowKind.Weekly, 12, T(13, 10, 0), true), W(WindowKind.Weekly, 0, null)),
+                A("creative", "Criativos", ActivityState.Idle, W(WindowKind.Monthly, 64, T(30, 0, 0), true))]),
+            ("d-palavras", [
+                A("codex", "Codex e Work", ActivityState.Idle, W(WindowKind.Weekly, 10, T(6, 0, 0)) with { Renewed = true, RenewedAt = now.AddMinutes(-15) }),
+                A("claude", "Claude Code", ActivityState.Unknown),
+                Ag(W(WindowKind.Weekly, 0, null), W(WindowKind.Weekly, 0, null)),
+                A("creative", "Criativos", ActivityState.Idle, W(WindowKind.Monthly, 40, null))]),
+            ("e-dois-periodos", [
+                A("codex", "Codex e Work", ActivityState.Working, W(WindowKind.FiveHour, 34, T(0, 3, 12)), W(WindowKind.Weekly, 77, T(3, 18, 0))),
+                A("claude", "Claude Code", ActivityState.Working, W(WindowKind.FiveHour, 93, T(0, 0, 36)), W(WindowKind.Weekly, 81, T(0, 20, 0))),
+                Ag(W(WindowKind.FiveHour, 15, T(0, 4, 24)), W(WindowKind.FiveHour, 87, T(0, 1, 36))),
+                A("creative", "Criativos", ActivityState.Idle, W(WindowKind.Monthly, 100, T(1, 0, 0)))]),
+            ("f-leitura-hoje", Read("Suno", 1930, 2500, 23, now.AddMinutes(-3), true)),
+            ("g-leitura-ontem", Read("Suno", 1930, 2500, 23, now.AddHours(-30), true)),
+            ("h-leitura-velha", Read("Firefly", 4000, 4000, 0, now.AddDays(-7), true, stale: true)),
+            ("i-falhou", Read("HeyGen", 200, 600, 66, now.AddDays(-3), true, stale: true, alert: "LEITURA FALHOU · SITE MUDOU?", severe: true)),
+            ("i2-falhou-recente", Read("Suno", 200, 600, 66, now.AddHours(-20), true, alert: "LEITURA FALHOU · SITE MUDOU?", severe: true)),
+            ("j-extras", Read("Magnific", 30000, 20000, 12, now.AddMinutes(-2), false, alert: "VENCE EM 3 DIAS · SOBRAM 20.000")),
+            ("k-tres-grupos", [.. Read("Flow", 1050, null, 0, now.AddDays(-9), true, stale: true, window: false).Where(a => a.Id != "antigravity"), Three()]),
+            // the 5 hours waiting beside a valid week, a group switched off and a usage not confirmed.
+            ("l-por-janela", [
+                A("codex", "Codex e Work", ActivityState.Idle, W(WindowKind.Weekly, 23, T(4, 13, 0))),
+                A("claude", "Claude Code", ActivityState.Working, W(WindowKind.FiveHour, 93, null) with { Waiting = true, ResetHint = "aguardando nova leitura" }, W(WindowKind.Weekly, 61, T(5, 2, 0))),
+                Ag(W(WindowKind.Weekly, 100, null) with { Unavailable = true }, W(WindowKind.Weekly, 41, T(4, 2, 0))) is var off ? off with { Quota = off.Quota with { Windows = [] } } : off,
+                Read("Higgsfield", 850, 1200, 25, now.AddMinutes(-2), false)[3] is var kept
+                    ? kept with { Quota = kept.Quota with { Windows = [kept.Quota.Windows[0] with { StartsAt = null, Waiting = true }], Credits = kept.Quota.Credits! with { UsedUnconfirmed = true } } } : kept]),
+        };
+        AgentStatus Three()
+        {
+            var all = new[] { W(WindowKind.Weekly, 34, T(6, 10, 0)) with { Group = "Gemini" }, W(WindowKind.Weekly, 41, T(4, 2, 0)) with { Group = "Gemini 4 Argon" }, W(WindowKind.Weekly, 100, T(3, 2, 0)) with { Group = "Claude e GPT" } };
+            return new AgentStatus("antigravity", "Antigravity", ActivityState.Idle, false, "Simulação", "Simulação", new ProviderSnapshot("Antigravity", [all[0]], now.AddHours(-5), Stale: true)) { AllWindows = all };
+        }
+        AgentStatus[] Read(string name, double left, double? whole, double used, DateTimeOffset at, bool page, bool stale = false, string? alert = null, bool severe = false, bool window = true) =>
+        [
+            A("codex", "Codex e Work", ActivityState.Working, W(WindowKind.Weekly, 23, T(4, 13, 0))),
+            A("claude", "Claude Code", ActivityState.Working, W(WindowKind.Weekly, 61, T(5, 2, 0))) is var c ? c with { Quota = c.Quota with { UpdatedAt = now.AddMinutes(-35) } } : c,
+            Ag(W(WindowKind.Weekly, 27, T(4, 9, 0)), W(WindowKind.Weekly, 0, T(4, 9, 0))),
+            new("creative", "Criativos", ActivityState.Idle, false, "Simulação", "Simulação",
+                new ProviderSnapshot(name, window ? [W(WindowKind.Monthly, used, T(15, 13, 0)) with { StartsAt = now.AddDays(-15) }] : [], at, Source: page ? PageCredits.Source : "MCP oficial", Stale: stale)
+                { Credits = new CreditFigures(left, whole, whole is null ? null : used / 100 * whole, true), Alert = alert, AlertSevere = severe })
+        ];
+        var defaults = new AppSettings();
+        using var form = new MonitorForm();
+        form.PcName = "Meu PC";
+        var pc = new PcSnapshot(now, 28, null, 75, true, "GPU", 40, 59, null, null, null, 0, 22.1, 32,
+            [new("E", 1024, 409, null, null, 0), new("C", 512, 184, null, null, 0)], false, null, [], [], [], null, [], PcVerdict.Free);
+        form.ShowPc(true, pc, [], new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb));
+        form.ShowTodo(true, TodoView.Empty);
+        foreach (var (tag, agents) in scenarios)
+        {
+            form.ShowData(agents);
+            foreach (var (shape, fit) in new[] { ("grade", new Size(1052, 1423)), ("linha", new Size(1920, 1080)) })
+            {
+                form.CardsOnly = shape == "linha";
+                using var bmp = form.Snapshot(12, fit);
+                bmp.Save(Path.Combine(folder, $"{tag}-{shape}.png"), ImageFormat.Png);
+            }
+        }
+        form.CardsOnly = false;
+        form.ShowData(scenarios[0].Agents);
+        foreach (var (dpi, sc) in new[] { ("100", 1f), ("150", 1.5f) })
+        {
+            using var bmp = form.Snapshot(12, sc);
+            bmp.Save(Path.Combine(folder, $"a-print-painel-{dpi}.png"), ImageFormat.Png);
+        }
+    }
+
     public static void RenderAll(string folder)
     {
         Directory.CreateDirectory(folder);
         var now = DateTimeOffset.Now;
         LimitWindow W(WindowKind k, double used, double hours, bool est = false) =>
-            new(k == WindowKind.FiveHour ? L.T("5 horas", "5 hours") : L.T("Semanal", "Weekly"), used, now.AddHours(hours), k, est,
-                est ? L.T("estimativa ±8 min", "estimate ±8 min") : null);
+            new(k == WindowKind.FiveHour ? "5 horas" : "Semanal", used, now.AddHours(hours), k, est, est ? "estimativa ±8 min" : null);
         ProviderSnapshot Codex(bool five) => new("Codex",
             five ? [W(WindowKind.FiveHour, 34, 2.3), W(WindowKind.Weekly, 77, 90)] : [W(WindowKind.Weekly, 77, 90)],
             now.AddMinutes(-1), null, "codex app-server · account/rateLimits/read",
-            Note: five ? null : L.T("O Codex não informa janela de 5 horas para esta conta.", "Codex does not report a 5-hour window for this account."));
+            Note: five ? null : "O Codex não informa janela de 5 horas para esta conta.");
         var claudeOk = new ProviderSnapshot("Claude Code", [W(WindowKind.FiveHour, 21, 3.8, true), W(WindowKind.Weekly, 5, 150, true)],
-            now.AddMinutes(-6), null, L.T("App Claude · histórico local de uso do plano", "Claude app · local plan usage history"));
+            now.AddMinutes(-6), null, "App Claude · histórico local de uso do plano");
         var claudeHot = claudeOk with { Windows = [W(WindowKind.FiveHour, 93, 0.6, true), W(WindowKind.Weekly, 81, 20, true)] };
-        var claudeStale = claudeOk with { UpdatedAt = now.AddHours(-3), Stale = true, Note = L.T("Dados desatualizados: última amostra há 3h 00min (o app Claude registra enquanto está aberto).",
-            "Outdated data: last sample 3h 00min ago (the Claude app records while it is open).") };
-        var claudeMissing = ProviderSnapshot.Unavailable("Claude Code", L.T("Sem dados de cota. Abra o app Claude (desktop) ou use o Claude Code no terminal.",
-            "No limit data. Open the Claude app (desktop) or use Claude Code in the terminal."));
-        var codexMissing = ProviderSnapshot.Unavailable("Codex", L.T("Codex CLI não encontrado.", "Codex CLI not found."), "codex app-server · account/rateLimits/read");
+        var claudeStale = claudeOk with { UpdatedAt = now.AddHours(-3), Stale = true, Note = "Dados desatualizados: última amostra há 3h 00min (o app Claude registra enquanto está aberto)." };
+        var claudeMissing = ProviderSnapshot.Unavailable("Claude Code", "Sem dados de cota. Abra o app Claude (desktop) ou use o Claude Code no terminal.");
+        var codexMissing = ProviderSnapshot.Unavailable("Codex", "Codex CLI não encontrado.", "codex app-server · account/rateLimits/read");
 
-        AgentStatus Cx(ActivityState s, ProviderSnapshot q) => new("codex", "ChatGPT Codex", s, true,
-            s == ActivityState.Working ? L.T("executando tarefa", "working on a task") : s == ActivityState.Waiting ? L.T("tarefa concluída · aguardando você", "task done · waiting for you")
-                : L.T("nenhuma tarefa recente", "no recent task"),
-            L.T("inferido do log local · há 12 s", "inferred from the local log · 12 s ago"), q);
+        AgentStatus Cx(ActivityState s, ProviderSnapshot q) => new("codex", "Codex e Work", s, true,
+            s == ActivityState.Working ? "executando tarefa" : s == ActivityState.Waiting ? "tarefa concluída · aguardando você" : "nenhuma tarefa recente",
+            "inferido do log local · há 12 s", q);
         AgentStatus Cl(ActivityState s, ProviderSnapshot q) => new("claude", "Claude Code", s, false,
-            s == ActivityState.Working ? L.T("usando Bash", "using Bash") : s == ActivityState.Waiting ? L.T("resposta concluída · aguardando você", "reply done · waiting for you")
-                : L.T("nenhuma sessão ativa", "no active session"),
-            L.T("hooks do Claude Code · último evento há 4 s", "Claude Code hooks · last event 4 s ago"), q);
+            s == ActivityState.Working ? "usando Bash" : s == ActivityState.Waiting ? "resposta concluída · aguardando você" : "nenhuma sessão ativa",
+            "hooks do Claude Code · último evento há 4 s", q);
 
         var cases = new (string Name, AgentStatus[] Agents)[]
         {
             ("1-working-both", [Cx(ActivityState.Working, Codex(false)), Cl(ActivityState.Working, claudeOk)]),
-            ("2-waiting-idle", [Cx(ActivityState.Idle, Codex(true) with { Windows = [W(WindowKind.FiveHour, 100, 2.8), W(WindowKind.Weekly, 42, 98)] }),
-                Cl(ActivityState.Waiting, claudeHot) with
-                {
-                    SessionOpen = true,
-                    Pending = [new("a", "Claude Code", "quotadesk", L.T("Permissão", "Permission"), now.AddMinutes(-3)),
-                        new("b", "Claude Code", L.T("meu-site", "my-site"), L.T("Pergunta", "Question"), now.AddMinutes(-1))]
-                }]),
+            ("2-waiting-idle", [Cx(ActivityState.Waiting, Codex(true)), Cl(ActivityState.Idle, claudeHot)]),
             ("3-idle-stale", [Cx(ActivityState.Idle, Codex(false)), Cl(ActivityState.Waiting, claudeStale)]),
             ("4-missing", [Cx(ActivityState.Unknown, codexMissing), Cl(ActivityState.Idle, claudeMissing)]),
         };
-        AgentStatus Ag(ActivityState state) => new("antigravity", "Antigravity", state, false, L.T("Estado de teste", "Test state"), L.T("Simulação visual", "Visual simulation"),
-            new ProviderSnapshot("Antigravity", [new LimitWindow("Gemini 3.1 Pro (High)", 24, now.AddHours(3))], now));
+        var groups = new[]
+        {
+            W(WindowKind.Weekly, 34, 159) with { Group = "Gemini" },
+            W(WindowKind.FiveHour, 15, 4.4) with { Group = "Gemini" },
+            W(WindowKind.Weekly, 41, 110) with { Group = "Gemini 4 Argon" },
+            W(WindowKind.FiveHour, 29, 3.9) with { Group = "Gemini 4 Argon" },
+            W(WindowKind.Weekly, 19, 94) with { Group = "Claude e GPT" },
+            W(WindowKind.FiveHour, 87, 1.6) with { Group = "Claude e GPT" }
+        };
+        AgentStatus Ag(ActivityState state, string group = "Gemini") => new("antigravity", "Antigravity", state, false, "Estado de teste", "Simulação visual",
+            new ProviderSnapshot("Antigravity", groups.Where(w => w.Group == group).ToArray(), now)) { AllWindows = groups };
         for (var i = 0; i < cases.Length; i++) cases[i].Agents = [..cases[i].Agents, Ag(i == 3 ? ActivityState.Unknown : cases[i].Agents[1].State)];
-        var settings = new AppSettings { City = L.T("Cidade de exemplo", "Sample city"), Latitude = -23.55, Longitude = -46.63 };
+        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55052, Longitude = -46.63331 };
         (int Hour, int Minute, Weather Weather)[] skies = [(14, 30, Weather.Clear), (18, 5, Weather.PartlyCloudy), (22, 0, Weather.Clear), (12, 0, Weather.Rain)];
         using var form = new MonitorForm();
         for (var c = 0; c < cases.Length; c++)
@@ -482,21 +950,75 @@ internal static class Preview
             for (var frame = 0; frame < 2; frame++)
             {
                 using var bmp = form.Snapshot(frame == 0 ? 3 : 51);
-                Watermark(bmp, L.T("PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS", "PREVIEW · SIMULATED DATA"));
+                Watermark(bmp, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
                 bmp.Save(Path.Combine(folder, $"{name}-f{frame}.png"), ImageFormat.Png);
             }
         }
-        // Compact mode (cards only), plus the refresh animation and the pending badge
-        form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(14), settings, null, Weather.Clear);
-        form.Settings.Compact = true;
-        foreach (var c in new[] { 0, 1, 3 })
+        // Both periods of the Antigravity list and the two quota layouts in the side-by-side dashboard.
+        var defaults = new AppSettings();
+        form.PcName = "Meu PC";
+        var pc = new PcSnapshot(now, 44, null, 67, true, "GPU", 8, 54, null, null, null, 0, 19.5, 32,
+            [new("E", 1024, 483, null, null, 0), new("C", 512, 176, null, null, 0)], false, null, [], [], [], null, [], PcVerdict.Free);
+        form.ShowPc(true, pc, [], new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb));
+        form.ShowTodo(true, TodoView.Empty);
+        var creative = new AgentStatus("creative", "Criativos", ActivityState.Idle, false, "Estado de teste", "Simulação visual",
+            new ProviderSnapshot("Criativos", [new LimitWindow("Mensal", 27, null, WindowKind.Monthly)], now));
+        foreach (var (tag, group) in new[] { ("semanal", "Gemini"), ("5-horas", "Claude e GPT") })
         {
-            form.ShowData(cases[c].Agents);
-            using var bmp = form.Snapshot(3);
-            Watermark(bmp, L.T("PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS", "PREVIEW · SIMULATED DATA"));
-            bmp.Save(Path.Combine(folder, $"compact-{cases[c].Name}.png"), ImageFormat.Png);
+            var codex = Cx(ActivityState.Working, Codex(false) with { Windows = [W(WindowKind.Weekly, 11, 158)] });
+            var claude = Cl(ActivityState.Idle, claudeOk with
+            {
+                Windows = [W(WindowKind.Weekly, 100, 5, true), W(WindowKind.FiveHour, 39, 3.8, true)]
+            });
+            form.ShowData([codex, claude, Ag(ActivityState.Working, group), creative]);
+            using var bmp = form.Snapshot(12, new Size(1152, 832));
+            Watermark(bmp, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
+            bmp.Save(Path.Combine(folder, $"antigravity-{tag}.png"), ImageFormat.Png);
         }
-        form.Settings.Compact = false;
+
+        // Fixed-clock 100% and 150% (96 & 144 DPI) snapshots covering RENOVA EM edge dates.
+        {
+            var fixedClock = new DateTimeOffset(2026, 11, 25, 16, 1, 0, TimeSpan.FromHours(-3));
+            var dSat = fixedClock.AddDays(24); // ~Sáb, 19/12
+            var dTom = fixedClock.AddDays(1).AddHours(1); // ~Amanhã
+            var wSat = new LimitWindow("Semanal", 42, dSat, WindowKind.Weekly, true, "estimativa");
+            var wTom = new LimitWindow("Semanal", 68, dTom, WindowKind.Weekly, true, "estimativa");
+            var wRen = new LimitWindow("Semanal", 10, fixedClock.AddDays(6), WindowKind.Weekly) { Renewed = true, RenewedAt = fixedClock.AddMinutes(-15) };
+            var fixedAgents = new[]
+            {
+                Cx(ActivityState.Working, new ProviderSnapshot("Codex", [wSat], fixedClock)),
+                Cl(ActivityState.Idle, new ProviderSnapshot("Claude Code", [wTom], fixedClock)),
+                new AgentStatus("antigravity", "Antigravity", ActivityState.Idle, false, "Renovado", "Simulação",
+                    new ProviderSnapshot("Antigravity", [wRen], fixedClock)) { AllWindows = [wRen] },
+                Cx(ActivityState.Unknown, codexMissing) with { Id = "creative", Name = "Criativos" }
+            };
+            using var dpiForm = new MonitorForm();
+            dpiForm.ShowData(fixedAgents);
+            foreach (var (tag, sc) in new[] { ("100", 1f), ("150", 1.5f) })
+            {
+                using var bmp = dpiForm.Snapshot(12, sc);
+                Watermark(bmp, $"DPI {Math.Round(sc * 96)} ({tag}%) · DADOS SIMULADOS");
+                bmp.Save(Path.Combine(folder, $"renova-em-{tag}.png"), ImageFormat.Png);
+            }
+        }
+        // Only the cards: the panel in a landscape and a portrait window, and the Central's footer in its
+        // three shapes (row, column on the right two wide, along the bottom three wide).
+        form.CardsOnly = true;
+        foreach (var (tag, fit) in new[] { ("deitada", new Size(1920, 1080)), ("em-pe", new Size(1080, 1920)), ("estreita", new Size(700, 1400)) })
+        {
+            using var bmp = form.Snapshot(12, fit);
+            Watermark(bmp, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
+            bmp.Save(Path.Combine(folder, $"so-cartoes-{tag}.png"), ImageFormat.Png);
+        }
+        var keepFooter = form.FooterCard;
+        foreach (var (tag, card) in new[] { ("rodape-linha", 0f), ("rodape-coluna-direita", -2f), ("rodape-embaixo", -1f) })
+        {
+            form.FooterCard = card;
+            using var strip = form.SceneStrip(1f, false);
+            strip?.Save(Path.Combine(folder, $"so-cartoes-{tag}.png"), ImageFormat.Png);
+        }
+        form.FooterCard = keepFooter;
+        form.CardsOnly = false;
         // The window at different times of day and weather (same agents)
         (int Hour, int Minute, Weather Weather, string Tag)[] timeline =
         [
@@ -510,7 +1032,7 @@ internal static class Preview
             form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(hour).AddMinutes(minute), settings, null, weather);
             form.ShowData(cases[0].Agents);
             using var bmp = form.Snapshot(40);
-            Watermark(bmp, L.T("PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS", "PREVIEW · SIMULATED DATA"));
+            Watermark(bmp, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
             bmp.Save(Path.Combine(folder, $"sky-{tag}.png"), ImageFormat.Png);
         }
         // Idle activities (sleep / read / game) for both desks
@@ -518,29 +1040,19 @@ internal static class Preview
         for (var cycle = 0; cycle < 5; cycle++)
         {
             PixelOffice.ForcedIdleActivity = cycle;
-            ClassicOffice.ForcedIdlePose = new[] { "coffee", "sip", "sleep", "stretch", "coffee" }[cycle];
+            VoxelOffice.ForcedIdlePose = new[] { "coffee", "sip", "sleep", "stretch", "coffee" }[cycle];
             form.ShowData([Cx(ActivityState.Idle, Codex(false)), Cl(ActivityState.Idle, claudeOk), Ag(ActivityState.Idle)]);
             using var bmp = form.Snapshot(5);
-            Watermark(bmp, L.T("PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS", "PREVIEW · SIMULATED DATA"));
+            Watermark(bmp, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
             bmp.Save(Path.Combine(folder, $"idle-{cycle}.png"), ImageFormat.Png);
         }
         PixelOffice.ForcedIdleActivity = null;
-        ClassicOffice.ForcedIdlePose = null;
+        VoxelOffice.ForcedIdlePose = null;
         foreach (var catFrame in new[] { 500, 560, 610 })
         {
             using var catPreview = form.Snapshot(catFrame);
-            Watermark(catPreview, L.T("PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS", "PREVIEW · SIMULATED DATA"));
+            Watermark(catPreview, "PRÉ-VISUALIZAÇÃO · DADOS SIMULADOS");
             catPreview.Save(Path.Combine(folder, $"cat-sleep-{catFrame}.png"), ImageFormat.Png);
-        }
-        // The edge widget (notch), open with a tool hovered and collapsed, on a transparent background.
-        using (var notch = new NotchForm())
-        {
-            notch.ShowData(cases[1].Agents);
-            notch.Place(Screen.PrimaryScreen!, WidgetEdge.Right);
-            notch.Preview(wide: true, hover: 1);
-            using (var open = notch.Snapshot()) open.Save(Path.Combine(folder, "notch-open.png"), ImageFormat.Png);
-            notch.Preview(wide: false, hover: -1);
-            using (var slim = notch.Snapshot()) slim.Save(Path.Combine(folder, "notch-slim.png"), ImageFormat.Png);
         }
         for (var size = 16; size <= 32; size += 8)
         {
@@ -556,9 +1068,313 @@ internal static class Preview
         }
     }
 
+    /// <summary>
+    /// The real panel (current quotas, routine and computer readings) drawn as frame sequences into
+    /// <paramref name="folder"/>: "dia-NNNN.jpg" runs the clock from before dawn to late night, "clima-NNNN.jpg" goes
+    /// through the weathers in the afternoon, "trabalho-NNNN.jpg" shows everyone working (activity simulated: it is
+    /// the only made-up part, so the typing and drawing animations can be seen).
+    /// </summary>
+    public static async Task<int> RenderTimelapse(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var sources = new List<IAgentSource> { new CodexAgent(), new ClaudeIntegration(), new AntigravityAgent(), new CreativeCreditsAgent() };
+        var settings = AppSettings.Load();
+        using var pcMonitor = settings.PcMonitor ? new PcMonitor(settings) { Foreground = true } : null;
+        var pcLimits = new PcLimits(settings.PcGpuTempLimit, settings.PcCpuTempLimit, settings.PcRamLimit, settings.PcDiskFreeGb);
+        try
+        {
+            await Task.WhenAll(sources.Select(s => s.RefreshQuotaAsync(true)));
+            await Task.Delay(12000);
+            var agents = MonitorContext.Collect(sources);
+            using var form = new MonitorForm();
+            form.PcName = PcText.MachineName(settings.PcName);
+            using var todoStore = settings.TodoEnabled ? new TodoStore(watch: false) : null;
+            form.ShowTodo(todoStore is not null, todoStore is null ? TodoView.Empty : TodoView.From(todoStore, DateTime.Now, 0));
+            var size = new Size(3840, 1404);
+            var frame = 0;
+            var jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            using var quality = new EncoderParameters(1);
+            quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 93L);
+            void Shot(string name, DateTime at, Weather weather, IReadOnlyList<AgentStatus> who)
+            {
+                form.SkyProvider = _ => SkyService.Compute(at, settings, null, weather);
+                form.ResetSky();
+                form.ShowData(who);
+                form.ShowPc(pcMonitor is not null, pcMonitor?.Current, pcMonitor?.History() ?? [], pcLimits);
+                using var bmp = form.Snapshot(frame++, size);
+                bmp.Save(Path.Combine(folder, name), jpeg, quality);
+            }
+
+            // 1. A whole day: 04:30 to 23:30, one frame every 6 minutes.
+            const int dayFrames = 190;
+            for (var i = 0; i < dayFrames; i++)
+                Shot($"dia-{i:0000}.jpg", DateTime.Today.AddHours(4.5).AddMinutes(i * 6), Weather.Clear, agents);
+            // 2. The weathers, mid afternoon: 30 frames each.
+            var weathers = new[] { Weather.Clear, Weather.PartlyCloudy, Weather.Cloudy, Weather.Rain, Weather.Storm, Weather.Fog };
+            for (var w = 0; w < weathers.Length; w++)
+                for (var i = 0; i < 30; i++)
+                    Shot($"clima-{w * 30 + i:0000}.jpg", DateTime.Today.AddHours(w == 4 ? 20.5 : 15), weathers[w], agents);
+            // 3. Everyone at work (simulated activity), early evening.
+            var busy = agents.Select(a => a with { State = ActivityState.Working }).ToArray();
+            for (var i = 0; i < 120; i++)
+                Shot($"trabalho-{i:0000}.jpg", DateTime.Today.AddHours(18.6), Weather.PartlyCloudy, busy);
+            return 0;
+        }
+        finally
+        {
+            foreach (var source in sources) source.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// 288 frames, 125 ms apart, of the real panel in the early evening. Simulated for the recording: who is working,
+    /// a three-task routine, a task being typed (6–9 s), a reminder (11 s) and a check mark (24 s).
+    /// </summary>
+    public static async Task<int> RenderLife(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var sources = new List<IAgentSource> { new CodexAgent(), new ClaudeIntegration(), new AntigravityAgent(), new CreativeCreditsAgent() };
+        var settings = AppSettings.Load();
+        using var pcMonitor = settings.PcMonitor ? new PcMonitor(settings) { Foreground = true } : null;
+        var pcLimits = new PcLimits(settings.PcGpuTempLimit, settings.PcCpuTempLimit, settings.PcRamLimit, settings.PcDiskFreeGb);
+        try
+        {
+            await Task.WhenAll(sources.Select(s => s.RefreshQuotaAsync(true)));
+            await Task.Delay(12000);
+            var agents = MonitorContext.Collect(sources).Select(a => a.Id is "codex" or "claude" ? a with { State = ActivityState.Working } : a.Id == "antigravity" ? a with { State = ActivityState.Idle } : a).ToArray();
+            using var form = new MonitorForm();
+            form.PcName = PcText.MachineName(settings.PcName);
+            form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(19.2), settings, null, Weather.PartlyCloudy);
+            form.ShowData(agents);
+            form.ShowPc(pcMonitor is not null, pcMonitor?.Current, pcMonitor?.History() ?? [], pcLimits);
+            TodoView Routine(int done, long check) => new(
+                [new("a", "Responder os clientes", true, null, false), new("b", "Gravar o vídeo do dia", done > 1, "19:10", false), new("c", "Fechar o relatório", false, "20:00", false)],
+                done, 3, done > 1 ? "20:00" : "19:10", done > 1 ? "Fechar o relatório" : "Gravar o vídeo do dia", 2, check);
+            var jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+            using var quality = new EncoderParameters(1);
+            quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 92L);
+            long check = 0;
+            for (var i = 0; i < 288; i++)
+            {
+                var now = 1_000 + i * 125L;
+                AnimClock.Fixed = now;
+                var t = i * 125;
+                if (t is >= 6_000 and < 9_000) OrgVoxelOffice.NoteTyping();
+                if (t == 11_000) OrgVoxelOffice.NoteReminder();
+                if (t == 24_000) check = now;
+                form.ShowTodo(true, Routine(check == 0 ? 1 : 2, check));
+                using var bmp = form.Snapshot(i, new Size(2560, 936));
+                bmp.Save(Path.Combine(folder, $"vida-{i:0000}.jpg"), jpeg, quality);
+            }
+            return 0;
+        }
+        finally
+        {
+            AnimClock.Fixed = null;
+            foreach (var source in sources) source.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Frames for the public site, nothing read from the accounts or the computer: "trabalho-NNNN.jpg" (14 s at the
+    /// panel's 125 ms pace, everyone working at midday) and "dia-NNNN.jpg" (a day from 06:00 to 23:30 with the usage
+    /// rising, 20 s). The cast comes from --elenco2 / --elenco3.
+    /// </summary>
+    public static int RenderSiteLoops(string folder, bool gridOnly = false)
+    {
+        Directory.CreateDirectory(folder);
+        var now = DateTimeOffset.Now;
+        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55, Longitude = -46.63 };
+        var defaults = new AppSettings();
+        var limits = new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb);
+        AgentStatus[] Agents(double k, ActivityState idle)
+        {
+            ProviderSnapshot Q(string name, params LimitWindow[] w) => new(name, w, now);
+            return
+            [
+                new("codex", "Codex e Work", ActivityState.Working, false, "Simulação", "Simulação",
+                    Q("Codex", new LimitWindow("Semanal", 18 + 34 * k, now.AddDays(3.2), WindowKind.Weekly))),
+                new("claude", "Claude Code", ActivityState.Working, false, "Simulação", "Simulação",
+                    Q("Claude", new LimitWindow("Semanal", 24 + 30 * k, now.AddDays(4.6), WindowKind.Weekly),
+                        new LimitWindow("5 horas", 8 + 55 * k, now.AddHours(3.4), WindowKind.FiveHour))),
+                new("antigravity", "Antigravity", idle, false, "Simulação", "Simulação",
+                    Q("Antigravity", new LimitWindow("Semanal", 12 + 22 * k, now.AddDays(5.1), WindowKind.Weekly))),
+                new("creative", "Criativos", idle, false, "Simulação", "Simulação",
+                    Q("Magnific", new LimitWindow("Mensal", 20 + 25 * k, now.AddDays(12), WindowKind.Monthly))
+                        with { Credits = new CreditFigures(2400 - 1000 * k, 3000, 600 + 1000 * k, false) }),
+            ];
+        }
+        PcSnapshot Pc(double cpu, double gpu) => new(DateTimeOffset.Now, cpu, 3200, 58, true, "GPU Exemplo", gpu, 51, 2100, 6144, 38, 0,
+            14.5, 32, [], false, null, [], [], [], null, [], PcVerdict.Free);
+        var history = new List<PcSample>();
+        var start = DateTimeOffset.Now.AddMinutes(-5);
+        for (var s = 0; s < 100; s++)
+        {
+            var load = 12 + 30 * Math.Max(0, Math.Sin(s / 11.0));
+            history.Add(new PcSample(start.AddSeconds(s * 3), load, load * 0.7, 45, 55, 50, 0));
+        }
+        TodoView Routine(int done) => new(
+            [new("a", "Responder os clientes", true, null, false), new("b", "Gravar o vídeo do dia", done > 1, "16:00", false), new("c", "Revisar a proposta", false, "18:30", false)],
+            done, 3, done > 1 ? "18:30" : "16:00", done > 1 ? "Revisar a proposta" : "Gravar o vídeo do dia", 2, 0);
+        var jpeg = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+        using var quality = new EncoderParameters(1);
+        quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 92L);
+        // 25 frames a second (was the panel's 8) at 1.5× the size, and a choreography so every character
+        // keeps changing what it does (typing, a look at you, a stretch, coffee...) instead of the two typing frames.
+        var size = new Size(3600, 1569);
+        const int step = 40;
+        using var form = new MonitorForm();
+        form.PcName = "PC";
+        void Pose(long t, long loop)
+        {
+            VoxelOffice.ForcedPoseFor = id => SiteChoreography.Desk(id, t, loop);
+            CreativeVoxelOffice.ForcedPose = SiteChoreography.Creative(t, loop);
+            OrgVoxelOffice.ForcedPose = SiteChoreography.Org(t, loop);
+            PcTech.ForcedPose = SiteChoreography.Tech(t, loop);
+            RoomCats.ForceMoving = SiteChoreography.CatsUp(t, loop);
+        }
+        try
+        {
+            var busy = Agents(0.35, ActivityState.Working);
+            form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(13), settings, null, Weather.PartlyCloudy);
+            form.ResetSky();
+            form.ShowData(busy);
+            form.ShowTodo(true, Routine(1));
+            form.ShowPc(true, Pc(18, 12), history, limits);
+            const long workLoop = 16_000;
+            if (gridOnly)
+            {
+                // The whole panel in its 3×2 layout (the tutorial's 1152×832 frame, at 1.5×), everyone working.
+                for (var i = 0; i < workLoop / step; i++)
+                {
+                    long t = i * step;
+                    AnimClock.Fixed = 1_000 + t;
+                    Pose(t, workLoop);
+                    using var bmp = form.Snapshot((int)(t / 125), new Size(1728, 1248));
+                    bmp.Save(Path.Combine(folder, $"grade-{i:0000}.jpg"), jpeg, quality);
+                }
+                // The tutorial's "rooms follow the clock": 4 s of everyone moving at each of its five hours.
+                foreach (var hour in new[] { 3.75, 13.0, 17 + 50 / 60.0, 19 + 20 / 60.0, 23.0 })
+                {
+                    form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(hour), settings, null, Weather.Clear);
+                    form.ResetSky();
+                    for (var i = 0; i < 100; i++)
+                    {
+                        long t = i * step;
+                        AnimClock.Fixed = 1_000 + t;
+                        Pose(t, workLoop);
+                        using var bmp = form.Snapshot((int)(t / 125), size);
+                        bmp.Save(Path.Combine(folder, $"hora-{(int)hour:00}{(int)Math.Round(hour % 1 * 60):00}-{i:0000}.jpg"), jpeg, quality);
+                    }
+                }
+                return 0;
+            }
+            for (var i = 0; i < workLoop / step; i++)
+            {
+                long t = i * step;
+                AnimClock.Fixed = 1_000 + t;
+                Pose(t, workLoop);
+                using var bmp = form.Snapshot((int)(t / 125), size);
+                bmp.Save(Path.Combine(folder, $"trabalho-{i:0000}.jpg"), jpeg, quality);
+            }
+            const long dayLoop = 20_000;
+            const int dayFrames = (int)(dayLoop / step);
+            for (var i = 0; i < dayFrames; i++)
+            {
+                long t = i * step;
+                var k = i / (double)(dayFrames - 1);
+                AnimClock.Fixed = 40_000 + t;
+                Pose(t, dayLoop);
+                form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(6 + 17.5 * k), settings, null, Weather.Clear);
+                form.ResetSky();
+                form.ShowData(Agents(k, k > 0.85 ? ActivityState.Idle : ActivityState.Working));
+                form.ShowTodo(true, Routine(k > 0.55 ? 2 : 1));
+                form.ShowPc(true, Pc(10 + 40 * k, 6 + 30 * k), history, limits);
+                using var bmp = form.Snapshot(1000 + (int)(t / 125), size);
+                bmp.Save(Path.Combine(folder, $"dia-{i:0000}.jpg"), jpeg, quality);
+            }
+            return 0;
+        }
+        finally
+        {
+            AnimClock.Fixed = null;
+            VoxelOffice.ForcedPoseFor = null;
+            CreativeVoxelOffice.ForcedPose = null;
+            OrgVoxelOffice.ForcedPose = null;
+            PcTech.ForcedPose = null;
+            RoomCats.ForceMoving = false;
+        }
+    }
+
+    /// <summary>
+    /// The server room alone, frame by frame (125 ms, the panel's own pace), through the four machine states with
+    /// simulated readings: a short film of the technician. Frames: tecnico-0000.png...
+    /// </summary>
+    public static int RenderTechVideo(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55, Longitude = -46.63 };
+        var defaults = new AppSettings();
+        var limits = new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb);
+        var sky = SkyService.Compute(DateTime.Today.AddHours(19.6), settings, null, Weather.PartlyCloudy);
+        PcSnapshot Pc(PcVerdict verdict, double cpu, double gpu, double ram, double cpuTemp, double gpuTemp, HeavyTask? task, IReadOnlyList<PcAlert> alerts) =>
+            new(DateTimeOffset.Now, cpu, 3200, cpuTemp, true, "GPU Exemplo", gpu, gpuTemp, 2100, 6144, 60, task is null ? 0 : 1,
+                ram / 100 * 32, 32, [], false, null, [], [], [], task, alerts, verdict);
+        var render = new HeavyTask(TaskKind.Render, "Renderizando", "ffmpeg", null, DateTimeOffset.Now.AddMinutes(-3));
+        // (label, snapshot, technician clock from, to)
+        var scenes = new (string Label, PcSnapshot? Pc, long From, long To)[]
+        {
+            ("Lendo o computador", null, 3_000, 6_500),
+            ("PC livre", Pc(PcVerdict.Free, 12, 8, 41, 52, 44, null, []), 11_000, 21_500),
+            ("PC livre", Pc(PcVerdict.Free, 9, 5, 40, 50, 43, null, []), 29_000, 35_000),
+            ("PC livre", Pc(PcVerdict.Free, 11, 6, 40, 50, 43, null, []), 44_000, 49_000),
+            ("PC ocupado", Pc(PcVerdict.Busy, 64, 38, 63, 71, 55, null, []), 14_000, 21_000),
+            ("Renderizando", Pc(PcVerdict.Rendering, 78, 86, 70, 79, 72, render, []), 12_000, 19_000),
+            ("No limite", Pc(PcVerdict.Limit, 97, 95, 94, 92, 86, render, [new PcAlert("ram", "Memória", "No limite")]), 0, 8_500),
+        };
+        var history = new List<PcSample>();
+        var start = DateTimeOffset.Now.AddMinutes(-5);
+        for (var s = 0; s < 100; s++)
+        {
+            var load = 15 + 60 * Math.Max(0, Math.Sin(s / 14.0));
+            history.Add(new PcSample(start.AddSeconds(s * 3), load, load * 0.9, 50, 60, 55, 0));
+        }
+        using var bmp = new Bitmap(996, 846, PixelFormat.Format32bppArgb);
+        using var label = new Font("Segoe UI Semibold", 20f, GraphicsUnit.Pixel);
+        var frame = 0;
+        try
+        {
+            foreach (var (text, pc, from, to) in scenes)
+            {
+                for (var t = from; t < to; t += 125)
+                {
+                    AnimClock.Fixed = t;
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.FromArgb(10, 12, 20));
+                        PcPaint.Scene(g, new RectangleF(0, 0, 996, 762), pc, history, limits, frame, sky);
+                        g.ResetTransform();
+                        g.ResetClip();
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        var verdict = pc is null ? Theme.TextFaint : PcPaint.VerdictColor(pc.Verdict);
+                        using var dot = new SolidBrush(verdict);
+                        g.FillEllipse(dot, 24, 790, 16, 16);
+                        TextRenderer.DrawText(g, text, label, new Point(50, 782), Color.FromArgb(220, 226, 240));
+                    }
+                    bmp.Save(Path.Combine(folder, $"tecnico-{frame++:0000}.png"), ImageFormat.Png);
+                }
+            }
+        }
+        finally { AnimClock.Fixed = null; }
+        return 0;
+    }
+
     public static async Task<int> RenderReal(string file)
     {
-        var sources = ProviderModuleCatalog.CreateSources();
+        var sources = new List<IAgentSource> { new CodexAgent(), new ClaudeIntegration(), new AntigravityAgent(), new CreativeCreditsAgent() };
+        var pcSettings = AppSettings.Load();
+        using var pcMonitor = pcSettings.PcMonitor ? new PcMonitor(pcSettings) { Foreground = true } : null;
+        var pcLimits = new PcLimits(pcSettings.PcGpuTempLimit, pcSettings.PcCpuTempLimit, pcSettings.PcRamLimit, pcSettings.PcDiskFreeGb);
         try
         {
             await Task.WhenAll(sources.Select(s => s.RefreshQuotaAsync(true)));
@@ -567,18 +1383,84 @@ internal static class Preview
             var agents = MonitorContext.Collect(sources);
             using var form = new MonitorForm { SkyProvider = sky.Current };
             form.ShowData(agents);
+            var pc = pcMonitor?.Current;
+            IReadOnlyList<PcSample> pcHistory = pcMonitor?.History() ?? [];
+            form.PcName = PcText.MachineName(pcSettings.PcName);
+            using var todoStore = pcSettings.TodoEnabled ? new TodoStore(watch: false) : null;
+            var todoView = todoStore is null ? null : TodoView.From(todoStore, DateTime.Now, 0);
+            form.ShowTodo(todoStore is not null, todoView ?? TodoView.Empty);
+            form.ShowPc(pcMonitor is not null, pc, pcHistory, pcLimits);
             using var bmp = form.Snapshot(0);
             bmp.Save(file, ImageFormat.Png);
-            // The office shows three seats at a time; save the last three as well so every provider is visible.
-            while (form.NavigateOffice(1)) { }
-            using (var last = form.Snapshot(0)) last.Save(Path.ChangeExtension(file, null) + "-2.png", ImageFormat.Png);
-            // The same readings in the classic template (original office and cards).
-            while (form.NavigateOffice(-1)) { }
-            form.Settings.QuotaTemplate = "classic";
-            form.ShowData(agents);
-            using (var classic = form.Snapshot(0)) classic.Save(Path.ChangeExtension(file, null) + "-classic.png", ImageFormat.Png);
-            form.Settings.Compact = true;
-            using (var compact = form.Snapshot(0)) compact.Save(Path.ChangeExtension(file, null) + "-classic-compact.png", ImageFormat.Png);
+            // A large render of the same panel (single row, about 2.2x), for presentations and close-ups.
+            using (var large = form.Snapshot(0, new Size(3840, 1404))) large.Save(Path.ChangeExtension(file, null) + "-hd.png", ImageFormat.Png);
+            // Side-dock cards, the settings tabs and an out-of-quota scene, next to the panel snapshot.
+            var stem = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file))!, Path.GetFileNameWithoutExtension(file));
+            // The same panel in windows of other shapes: portrait monitor, its two halves, half of a landscape one.
+            foreach (var (tag, size) in new[] { ("tela-cheia", new Size(1920, 1080)), ("retrato", new Size(1080, 1920)), ("retrato-metade", new Size(1080, 960)), ("paisagem-metade", new Size(960, 1032)), ("pequeno", new Size(760, 520)) })
+                using (var fitted = form.Snapshot(0, size)) fitted.Save($"{stem}-janela-{tag}.png", ImageFormat.Png);
+            // The side dock open (half disc): resting, and with one gauge under the pointer.
+            using (var dock = new DockForm { PcName = PcText.MachineName(pcSettings.PcName) })
+            {
+                using (var open = dock.Snapshot(agents, pcMonitor is not null, pc, -1, todoView)) open.Save($"{stem}-barra-circular.png", ImageFormat.Png);
+                using (var slim = dock.SnapshotSlim(agents, pcMonitor is not null, pc, todoView)) slim.Save($"{stem}-barra-repouso.png", ImageFormat.Png);
+                using (var hover = dock.Snapshot(agents, pcMonitor is not null, pc, 1, todoView)) hover.Save($"{stem}-barra-circular-claude.png", ImageFormat.Png);
+                using (var hoverOrg = dock.Snapshot(agents, pcMonitor is not null, pc, agents.Count, todoView)) hoverOrg.Save($"{stem}-barra-circular-rotina.png", ImageFormat.Png);
+            }
+            if (pcMonitor is not null)
+            {
+                using (var pcFlyout = new PcFlyout { PcName = PcText.MachineName(pcSettings.PcName) })
+                using (var card = pcFlyout.Snapshot(pc, pcHistory, pcLimits)) card.Save($"{stem}-cartao-pc.png", ImageFormat.Png);
+                using (var details = new PcDetailsForm { PcName = PcText.MachineName(pcSettings.PcName) })
+                using (var shot = details.Snapshot(pc, pcHistory, pcLimits)) shot.Save($"{stem}-pc-detalhes.png", ImageFormat.Png);
+                File.WriteAllText($"{stem}-pc.txt", PcPaint.Details(pc));
+            }
+            using (var flyout = new QuotaFlyout())
+                foreach (var a in agents)
+                    using (var card = flyout.Snapshot(a)) card.Save($"{stem}-cartao-{a.Id}.png", ImageFormat.Png);
+            var settingsHost = new SettingsHost
+            {
+                Settings = AppSettings.Load(), GetTopMost = () => true, SetTopMost = _ => { }, SetSideDock = _ => { }, SetCloseOnClickOutside = _ => { }, SetWeather = _ => { },
+                ChooseCity = () => Task.CompletedTask, Refresh = () => { }, OpenCredits = () => { }, TestNotification = () => { },
+                AppearanceChanged = () => { }, HidePanel = () => { }, Exit = () => { }
+            };
+            using (var settings = new SettingsForm(settingsHost))
+            {
+                settings.StartPosition = FormStartPosition.Manual;
+                settings.Location = new Point(-4000, -4000);
+                settings.Show();
+                Application.DoEvents();
+                foreach (var tab in new[] { "Geral", "Aparência", "Avisos", "Dados", "Provedores", "PC", "Central" })
+                {
+                    settings.ShowTab(tab);
+                    settings.PerformLayout();
+                    Application.DoEvents();
+                    using var shot = new Bitmap(settings.Width, settings.Height);
+                    settings.DrawToBitmap(shot, new Rectangle(0, 0, settings.Width, settings.Height));
+                    shot.Save($"{stem}-config-{tab}.png", ImageFormat.Png);
+                }
+            }
+            // The "empty" dialog as it opens (it only measures; nothing is deleted without the button).
+            {
+                using (var cleanup = new CleanupDialog(string.IsNullOrWhiteSpace(pcSettings.CleanupFolder) ? DiskCleanup.DefaultFolder : pcSettings.CleanupFolder!))
+                {
+                    cleanup.StartPosition = FormStartPosition.Manual;
+                    cleanup.Location = new Point(-4000, -4000);
+                    cleanup.Show();
+                    // Sleep, not await: this thread owns the dialog and must be the one that keeps pumping its messages.
+                    for (var i = 0; i < 50; i++) { Application.DoEvents(); Thread.Sleep(100); }
+                    using var shot = new Bitmap(cleanup.Width, cleanup.Height);
+                    cleanup.DrawToBitmap(shot, new Rectangle(0, 0, cleanup.Width, cleanup.Height));
+                    shot.Save($"{stem}-esvaziar.png", ImageFormat.Png);
+                }
+            }
+            var spent = agents.Select(a => a.Id == "antigravity"
+                ? a with { Quota = a.Quota with { Windows = a.Quota.Windows.Select(w => w with { UsedPercent = 100, ResetsAt = DateTimeOffset.Now.AddHours(2).AddMinutes(14) }).ToList() } }
+                : a).ToList();
+            form.ShowData(spent);
+            using (var spentShot = form.Snapshot(0)) spentShot.Save($"{stem}-esgotado.png", ImageFormat.Png);
+            using (var flyout = new QuotaFlyout())
+            using (var card = flyout.Snapshot(spent.First(a => a.Id == "antigravity"))) card.Save($"{stem}-cartao-esgotado.png", ImageFormat.Png);
             var report = string.Join(Environment.NewLine, agents.Select(a =>
                 $"{a.Name}: state={a.State} est={a.StateEstimated} detail='{a.StateDetail}' source='{a.StateSource}' | quota source='{a.Quota.Source}' " +
                 $"updated={a.Quota.UpdatedAt:O} stale={a.Quota.Stale} error='{a.Quota.Error}' note='{a.Quota.Note}' | " +
@@ -590,6 +1472,69 @@ internal static class Preview
         {
             foreach (var s in sources) s.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Light check of the rooms: the row of rooms with simulated readings at fixed hours, large ("salas-…") and at the
+    /// size of the Central's footer ("rodape-…"). Nothing is read from the accounts or from the computer.
+    /// </summary>
+    public static void RenderRoomsLight(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        var now = DateTimeOffset.Now;
+        AgentStatus A(string id, string name, ActivityState state) => new(id, name, state, false, "Simulação", "Simulação",
+            new ProviderSnapshot(name, [new LimitWindow("Semanal", 30, now.AddDays(3), WindowKind.Weekly)], now));
+        var agents = new[]
+        {
+            A("codex", "Codex e Work", ActivityState.Working), A("claude", "Claude Code", ActivityState.Working),
+            A("antigravity", "Antigravity", ActivityState.Idle), A("creative", "Criativos", ActivityState.Idle)
+        };
+        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55052, Longitude = -46.63331 };
+        var defaults = new AppSettings();
+        using var form = new MonitorForm();
+        form.ShowData(agents);
+        form.ShowTodo(true, TodoView.Empty);
+        form.ShowPc(true, null, [], new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb));
+        try
+        {
+            VoxelOffice.ForcedIdlePose = "coffee";
+            AnimClock.Fixed = 1_000;
+            foreach (var (tag, hour) in new[] { ("23h00-noite", 23.0), ("03h45-madrugada", 3.75), ("19h20-anoitecer", 19.33), ("13h00-dia", 13.0), ("17h50-por-do-sol", 17.83) })
+            {
+                form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(hour), settings, null, Weather.Clear);
+                form.ResetSky();
+                form.ShowData(agents);
+                using (var large = form.SceneStrip(2f, false)) large?.Save(Path.Combine(folder, $"salas-{tag}.png"), ImageFormat.Png);
+                using (var small = form.SceneStrip(0.5f, false)) small?.Save(Path.Combine(folder, $"rodape-{tag}.png"), ImageFormat.Png);
+            }
+            // The cats' second frame is a patch over the plate: it must sit in the same light, with no visible box.
+            RoomCats.ForceMoving = true;
+            form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(23), settings, null, Weather.Clear);
+            form.ResetSky();
+            form.ShowData(agents);
+            using (var cats = form.SceneStrip(2f, false)) cats?.Save(Path.Combine(folder, "salas-23h00-gatos.png"), ImageFormat.Png);
+            // The server-room technician, every pose, by night and by day.
+            RoomCats.ForceMoving = false;
+            foreach (var (tag, hour) in new[] { ("noite", 23.0), ("dia", 13.0) })
+            {
+                form.SkyProvider = _ => SkyService.Compute(DateTime.Today.AddHours(hour), settings, null, Weather.Clear);
+                form.ResetSky();
+                foreach (var pose in new[] { "idle", "look", "blink", "tablet", "work-a", "work-b", "watch", "alert", "coffee", "sip", "stretch", "thumbs" })
+                {
+                    PcTech.ForcedPose = pose;
+                    form.ShowData(agents);
+                    using (form.SceneStrip(0.5f, false)) { }   // first frame of a new pose carries the dissolve
+                    AnimClock.Fixed += 10_000;
+                    form.ShowData(agents);
+                    using var strip = form.SceneStrip(2f, false);
+                    if (strip is null) continue;
+                    // Only the server room: the last sixth of the strip.
+                    using var room = strip.Clone(new Rectangle(strip.Width * 5 / 6, 0, strip.Width / 6, strip.Height), strip.PixelFormat);
+                    room.Save(Path.Combine(folder, $"tecnico-{tag}-{pose}.png"), ImageFormat.Png);
+                }
+            }
+        }
+        finally { VoxelOffice.ForcedIdlePose = null; AnimClock.Fixed = null; RoomCats.ForceMoving = false; PcTech.ForcedPose = null; }
     }
 
     /// <summary>Feeds scripted readings into RenewalWatcher and reports what it would notify.</summary>
@@ -628,17 +1573,62 @@ internal static class Preview
         Step("7 sem dados do Claude (leitura ausente) — sem aviso", t0.AddHours(4),
             Agent("codex", "Codex", Win(WindowKind.Weekly, 1, t0.AddDays(7), false)),
             Agent("claude", "Claude Code"));
+        // the real reading arrives hours after the exact renewal (T3 closed); the panel clears the old reset time.
+        watcher = new RenewalWatcher();
+        AgentStatus Read(double used, DateTimeOffset? reset, DateTimeOffset at) => new("claude", "Claude Code", ActivityState.Idle, false, "", "",
+            new ProviderSnapshot("Claude Code", [Win(WindowKind.Weekly, used, reset, false)], at));
+        var weekly = t0.AddHours(1);
+        Step("8 Claude semanal 84% antes da renovação", t0, Read(84, weekly, t0));
+        Step("9 horário exato passou, leitura antiga aguardando", weekly.AddSeconds(5), Read(84, null, t0));
+        Step("10 mesma leitura antiga, 2 h depois — sem aviso", weekly.AddHours(2), Read(84, null, t0));
+        Step("11 leitura nova (0%) 4 h depois — sem duplicar", weekly.AddHours(4), Read(0, weekly.AddDays(7), weekly.AddHours(4)));
+        Step("12 uso da janela nova em 50% — sem aviso", weekly.AddDays(6), Read(50, weekly.AddDays(7), weekly.AddDays(6)));
+        Step("13 renovação seguinte na hora exata", weekly.AddDays(7).AddSeconds(5), Read(50, null, weekly.AddDays(6)));
+        log.Add((log[^6..].Select(l => l.Contains("AVISO")).SequenceEqual([false, true, false, false, false, true]) ? "ok   " : "FAIL ") + "renovação exata avisada uma vez, mesmo com a leitura nova horas depois");
+        // the 5-hour window waits for a reading; the weekly renewal of the same set is still announced.
+        watcher = new RenewalWatcher();
+        var both = new AgentStatus("claude", "Claude Code", ActivityState.Idle, false, "", "", new ProviderSnapshot("Claude Code",
+            [Win(WindowKind.FiveHour, 90, t0.AddHours(1), false), Win(WindowKind.Weekly, 70, t0.AddHours(3), false)], t0));
+        AgentStatus At(DateTimeOffset now) => both with { Quota = both.Quota.WithRenewals(now) };
+        watcher.Check([At(t0)], t0);
+        var fiveOver = watcher.Check([At(t0.AddHours(2))], t0.AddHours(2));
+        var weekOver = watcher.Check([At(t0.AddHours(4))], t0.AddHours(4));
+        log.Add((fiveOver is [{ Kind: WindowKind.FiveHour }] && weekOver is [{ Kind: WindowKind.Weekly, AtExactTime: true }] && !At(t0.AddHours(2)).Quota.Stale && At(t0.AddHours(4)).Quota.Stale
+            ? "ok   " : "FAIL ") + "5 h vencida espera sozinha; a renovação da semanal continua avisada");
         var (title, text) = RenewalWatcher.Describe([new RenewalWatcher.Renewal("codex", "Codex", WindowKind.Weekly, true, codexReset)]);
         log.Add($"Texto do aviso: {title} — {text}");
         return string.Join(Environment.NewLine, log);
     }
 
     /// <summary>Shows one real Windows notification from a temporary tray icon, then exits.</summary>
+    /// <summary>One notice of the given kind with its own icon (checks the icon and the app's name in Windows).</summary>
+    public static void NotificationTest(NoticeKind kind)
+    {
+        using var icon = new NotifyIcon { Icon = TrayIconRenderer.CreateIcon(16, TrayIconRenderer.Logo), Text = "QuotaDesk (teste)", Visible = true };
+        // Inside the message loop, as in the app: our own notice needs it.
+        using var start = new System.Windows.Forms.Timer { Interval = 50 };
+        start.Tick += (_, _) =>
+        {
+            start.Stop();
+            var ok = ToolToast.Notice(icon, kind, $"QuotaDesk · teste do aviso {kind}", "Assim aparece este tipo de aviso, com o ícone dele.", ToolTipIcon.Info, 10_000);
+            try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "quotadesk-notify-test.txt"), ok ? "icone" : "padrao"); }
+            catch (IOException) { }
+        };
+        start.Start();
+        using var timer = new System.Windows.Forms.Timer { Interval = 12_000 };
+        timer.Tick += (_, _) => Application.ExitThread();
+        timer.Start();
+        Application.Run();
+        icon.Visible = false;
+    }
+
     public static void NotificationTest()
     {
-        using var icon = new NotifyIcon { Icon = TrayIconRenderer.CreateIcon(16, TrayIconRenderer.Logo), Text = L.T("QuotaDesk (teste)", "QuotaDesk (test)"), Visible = true };
+        using var icon = new NotifyIcon { Icon = TrayIconRenderer.CreateIcon(16, TrayIconRenderer.Logo), Text = "QuotaDesk (teste)", Visible = true };
         var (title, text) = RenewalWatcher.Describe([new RenewalWatcher.Renewal("codex", "Codex", WindowKind.Weekly, true, DateTimeOffset.Now)]);
-        icon.ShowBalloonTip(10_000, title + L.T(" (teste)", " (test)"), text, ToolTipIcon.Info);
+        var withLogo = ToolToast.Show(icon, "codex", title + " (teste)", text, ToolTipIcon.Info);
+        try { File.WriteAllText(Path.Combine(Path.GetTempPath(), "quotadesk-notify-test.txt"), withLogo ? "logo" : "padrao"); }
+        catch (IOException) { }
         using var timer = new System.Windows.Forms.Timer { Interval = 12_000 };
         timer.Tick += (_, _) => Application.ExitThread();
         timer.Start();

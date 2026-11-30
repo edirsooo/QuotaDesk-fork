@@ -1,0 +1,234 @@
+﻿using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+
+namespace AIUsageMonitor;
+
+/// <summary>
+/// The app's pop-up menus, all alike.
+/// Segoe UI at a readable size, 36 px rows, headings in normal case, a check or a round mark drawn on the left for
+/// what is on, a soft rounded highlight under the pointer, and the window's corners rounded by Windows 11 itself
+/// (anti-aliased). Two palettes: the Moderno's graphite glass and the Escritório's navy with its cyan.
+/// The state is also set in <see cref="ToolStripMenuItem.Checked"/>, so the Narrator says it, with the text clean.
+/// </summary>
+internal static class AppMenu
+{
+    internal sealed record Palette(Color Back, Color Border, Color Text, Color TextDim, Color Hover, Color Accent, Color OnAccent);
+
+    internal static readonly Palette Modern = new(Color.FromArgb(38, 41, 45), Color.FromArgb(77, 82, 90), Color.FromArgb(241, 240, 238),
+        Color.FromArgb(190, 194, 201), Color.FromArgb(60, 65, 72), Color.FromArgb(139, 198, 255), Color.FromArgb(20, 24, 30));
+    internal static readonly Palette Office = new(Color.FromArgb(32, 38, 54), Color.FromArgb(66, 80, 112), Color.FromArgb(236, 240, 255),
+        Color.FromArgb(178, 188, 214), Color.FromArgb(47, 58, 78), Color.FromArgb(104, 224, 235), Color.FromArgb(10, 24, 32));
+
+    internal static Palette Colors => Theme.Modern ? Modern : Office;
+
+    private enum Mark { Check, Radio }
+
+    /// <summary>A new menu in the current style, sized for a monitor's scale (DeviceDpi / 96 of the window that opens it).</summary>
+    public static ContextMenuStrip Create(float scale)
+    {
+        var p = Colors;
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = true, ShowCheckMargin = false, ShowItemToolTips = true,
+            BackColor = p.Back, ForeColor = p.Text, Renderer = new MenuRenderer(),
+            Font = new Font("Segoe UI", 11f), Padding = new Padding(0, Px(6, scale), 0, Px(6, scale)),
+            ImageScalingSize = new Size(Px(18, scale), Px(18, scale)),
+            MinimumSize = new Size(Px(260, scale), 0),
+            Tag = scale,
+        };
+        Round(menu);
+        return menu;
+    }
+
+    /// <summary>A submenu: same look as its parent.</summary>
+    public static ToolStripMenuItem Submenu(ToolStrip parent, string text)
+    {
+        var scale = ScaleOf(parent);
+        var item = Item(parent, text, null);
+        var drop = (ToolStripDropDownMenu)item.DropDown;
+        drop.ShowImageMargin = true;
+        drop.ShowCheckMargin = false;
+        drop.BackColor = Colors.Back;
+        drop.Renderer = new MenuRenderer();
+        drop.Font = parent.Font;
+        drop.Padding = new Padding(0, Px(6, scale), 0, Px(6, scale));
+        drop.ImageScalingSize = new Size(Px(18, scale), Px(18, scale));
+        drop.MinimumSize = new Size(Px(220, scale), 0);
+        drop.Tag = scale;
+        Round(drop);
+        return item;
+    }
+
+    /// <summary>A plain action. <paramref name="dim"/>: a secondary one, in the quieter colour.</summary>
+    public static ToolStripMenuItem Item(ToolStrip menu, string text, Action? act, string? tip = null, bool dim = false)
+    {
+        var scale = ScaleOf(menu);
+        var item = new ToolStripMenuItem(text.Replace("&", "&&", StringComparison.Ordinal))
+        {
+            ForeColor = dim ? Colors.TextDim : Colors.Text, ToolTipText = tip, AccessibleName = text,
+            Padding = new Padding(Px(2, scale), Px(7, scale), Px(10, scale), Px(7, scale)),
+        };
+        if (act is not null) item.Click += (_, _) => act();
+        return item;
+    }
+
+    /// <summary>An on/off switch: a drawn check box on the left.</summary>
+    public static ToolStripMenuItem Check(ToolStrip menu, string text, bool on, Action act, string? tip = null) => Marked(menu, text, on, act, tip, Mark.Check);
+
+    /// <summary>One choice of several: a round mark on the left.</summary>
+    public static ToolStripMenuItem Radio(ToolStrip menu, string text, bool on, Action act, string? tip = null) => Marked(menu, text, on, act, tip, Mark.Radio);
+
+    private static ToolStripMenuItem Marked(ToolStrip menu, string text, bool on, Action act, string? tip, Mark mark)
+    {
+        var item = Item(menu, text, act, tip);
+        item.Checked = on;
+        item.Tag = mark;   // drawn by the renderer, centred on the text's line
+        item.AccessibleRole = mark == Mark.Radio ? AccessibleRole.RadioButton : AccessibleRole.CheckButton;
+        return item;
+    }
+
+    /// <summary>A group title, in normal case and semibold, quieter than the items.</summary>
+    public static ToolStripLabel Heading(ToolStrip menu, string text)
+    {
+        var scale = ScaleOf(menu);
+        return new ToolStripLabel(text)
+        {
+            ForeColor = Colors.TextDim, Font = new Font("Segoe UI Semibold", 9.5f),
+            Padding = new Padding(Px(2, scale), Px(8, scale), 0, Px(2, scale)), AccessibleRole = AccessibleRole.StaticText,
+        };
+    }
+
+    public static ToolStripSeparator Separator() => new() { Margin = new Padding(0, 3, 0, 3) };
+
+    private static float ScaleOf(ToolStrip menu) => menu.Tag is float s ? s : menu.DeviceDpi / 96f;
+    private static int Px(float v, float scale) => (int)Math.Round(v * scale);
+
+    // ---------------------------------------------------------------- the marks
+
+    private static readonly Dictionary<(Mark, bool, int, bool), Bitmap> Glyphs = [];
+
+    private static Bitmap Glyph(Mark mark, bool on, int size)
+    {
+        var key = (mark, on, size, Theme.Modern);
+        if (Glyphs.TryGetValue(key, out var cached)) return cached;
+        var p = Colors;
+        var bmp = new Bitmap(size, size);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        var s = size / 18f;
+        var box = new RectangleF(2.5f * s, 2.5f * s, 13f * s, 13f * s);
+        if (mark == Mark.Check)
+        {
+            using var path = Theme.Rounded(box, 3.5f * s);
+            if (on)
+            {
+                using (var fill = new SolidBrush(p.Accent)) g.FillPath(fill, path);
+                using var tick = new Pen(p.OnAccent, 1.9f * s) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
+                g.DrawLines(tick, [new PointF(5.6f * s, 9.3f * s), new PointF(8f * s, 11.7f * s), new PointF(12.6f * s, 6.6f * s)]);
+            }
+            else
+                using (var edge = new Pen(p.TextDim, 1.4f * s)) g.DrawPath(edge, path);
+        }
+        else
+        {
+            using var ring = new Pen(on ? p.Accent : p.TextDim, (on ? 1.8f : 1.4f) * s);
+            g.DrawEllipse(ring, box);
+            if (on)
+                using (var dot = new SolidBrush(p.Accent)) g.FillEllipse(dot, 6.2f * s, 6.2f * s, 5.6f * s, 5.6f * s);
+        }
+        return Glyphs[key] = bmp;
+    }
+
+    // ---------------------------------------------------------------- rounded window
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    /// <summary>True once Windows rounded a menu (Windows 11): the renderer then leaves the edge to Windows.</summary>
+    private static bool _dwmCorners;
+
+    private static void Round(ToolStripDropDown drop)
+    {
+        void Apply()
+        {
+            var round = 2;   // DWMWCP_ROUND
+            var ok = DwmSetWindowAttribute(drop.Handle, 33, ref round, sizeof(int)) == 0;
+            var border = ColorTranslator.ToWin32(Colors.Border);
+            if (ok) DwmSetWindowAttribute(drop.Handle, 34, ref border, sizeof(int));
+            _dwmCorners = ok;
+        }
+        if (drop.IsHandleCreated) Apply(); else drop.HandleCreated += (_, _) => Apply();
+    }
+
+    /// <summary>Paints the menus with the palette of the style on screen.</summary>
+    internal sealed class MenuRenderer : ToolStripRenderer
+    {
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
+        {
+            using var fill = new SolidBrush(Colors.Back);
+            e.Graphics.FillRectangle(fill, e.AffectedBounds);
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            if (_dwmCorners) return;   // Windows draws the rounded edge in the border colour
+            using var edge = new Pen(Colors.Border);
+            e.Graphics.DrawRectangle(edge, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Selected || !e.Item.Enabled) return;
+            var s = e.ToolStrip?.Tag is float f ? f : 1f;
+            var g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var box = new RectangleF(5 * s, 1, e.Item.Width - 10 * s, e.Item.Height - 2);
+            using var path = Theme.Rounded(box, 7 * s);
+            using var fill = new SolidBrush(Colors.Hover);
+            g.FillPath(fill, path);
+        }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = !e.Item.Enabled ? Color.FromArgb(130, Colors.TextDim) : e.Item.Selected && e.Item is ToolStripMenuItem ? Colors.Text : e.Item.ForeColor;
+            base.OnRenderItemText(e);
+            // The check or round mark, in the margin, on the same line as the text (an image sat a few pixels lower).
+            if (e.Item is ToolStripMenuItem { Tag: Mark mark } item && e.ToolStrip is not null)
+            {
+                var size = e.ToolStrip.ImageScalingSize.Width;
+                var glyph = Glyph(mark, item.Checked, size);
+                var x = Math.Max(0, (e.TextRectangle.X - size) / 2 - 1);
+                var y = e.TextRectangle.Y + (e.TextRectangle.Height - size) / 2;
+                e.Graphics.DrawImage(glyph, x, y, size, size);
+            }
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            // The marks are the items' images; a check column only exists in menus that also show logos (Criativos).
+            if (e.ToolStrip is not ToolStripDropDownMenu { ShowCheckMargin: true }) return;
+            var size = Math.Min(e.ImageRectangle.Width, e.ImageRectangle.Height);
+            var glyph = Glyph(Mark.Check, true, Math.Max(12, size));
+            e.Graphics.DrawImage(glyph, e.ImageRectangle.X + (e.ImageRectangle.Width - glyph.Width) / 2, e.ImageRectangle.Y + (e.ImageRectangle.Height - glyph.Height) / 2);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            var s = e.ToolStrip?.Tag is float f ? f : 1f;
+            using var line = new Pen(Colors.Border);
+            var y = e.Item.Height / 2;
+            e.Graphics.DrawLine(line, 12 * s, y, e.Item.Width - 12 * s, y);
+        }
+
+        protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+        {
+            e.ArrowColor = e.Item?.Selected == true ? Colors.Text : Colors.TextDim;
+            base.OnRenderArrow(e);
+        }
+
+        protected override void OnRenderLabelBackground(ToolStripItemRenderEventArgs e) { }
+    }
+}

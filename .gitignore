@@ -1,74 +1,16 @@
-# Compilação e instalação local do .NET
-**/bin/
-**/obj/
-/src/QuotaDesk/app/
-/src/QuotaDesk/publish-staging/
-/src/QuotaDesk/previous/
-
-# Prévias, relatórios e capturas geradas na máquina
-/output/
-/snapshot*.png
-/snapshot*.txt
-/test.ico
-/test.*.png
+bin/
+obj/
+publicado/
+.vs/
+*.user
 *.log
 *.tmp
-*.bak
-
-# Pipelines de arte locais (fora do repositório)
-/tools/
-
-
-# Estado local dos editores e agentes
-/.superpowers/
-/.codex/
-/.vs/
-/.idea/
-*.user
-*.suo
-**/__pycache__/
-**/node_modules/
-
-# Configuração privada e credenciais: nunca versionar
-.env
-.env.*
-!.env.example
-!.env.template
-**/settings.local.json
+*-apikey.bin
 settings.json
-claude-settings.json
-*.dat
+central.json
+todo.json
+claude-renewal.json
 *.pfx
-*.p12
 *.pem
 *.key
-*.snk
-*.ppk
-*.kdbx
-*.jks
-*.keystore
-*.publishsettings
-*.pubxml.user
-id_rsa*
-id_dsa*
-id_ecdsa*
-id_ed25519*
-.npmrc
-.pypirc
-.netrc
-*token*.json
-*credentials*
-*secret*
-error.log
-
-# Despejos de memória e capturas de rede podem conter tokens em claro
-*.dmp
-*.mdmp
-*.har
-
-# Estado local do Claude Code e de outros agentes
-/.claude/
-/CLAUDE.local.md
-
-# Pacotes gerados por build.ps1 -Package
-/dist/
+.env*

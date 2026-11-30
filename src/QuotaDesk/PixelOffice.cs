@@ -23,8 +23,6 @@ internal sealed class PixelOffice : IDisposable
     private readonly int[] _px = new int[W * H];
     private readonly bool[] _skyMask = new bool[W * H];
     private string _bgKey = "";
-    /// <summary>Last known weekly return time per tool, to notice when it arrives.</summary>
-    private readonly Dictionary<string, DateTimeOffset> _returnDue = new();
 
     // ---------------------------------------------------------------- sprites (facing right, 24 wide)
     // Transcribed from the reference art. k outline, h/H/d hair, s/S skin, e eye, j/J/L shirt, p/P pants,
@@ -213,47 +211,12 @@ internal sealed class PixelOffice : IDisposable
         DrawSprite(Cat, 93, FloorY + 1, CatPalette);
         DrawZ(104, FloorY - 1, frame + 3, Color.FromArgb(232, 234, 246));
     }
-    /// <summary>When the weekly quota is spent: the date it comes back. Null while weekly quota remains or no reset time is known.</summary>
-    private static DateTimeOffset? WeeklyReturn(AgentStatus agent)
-    {
-        var now = DateTimeOffset.Now;
-        return agent.Quota.Windows.FirstOrDefault(w => w.Kind == WindowKind.Weekly && w.UsedRounded >= 100 && w.ResetsAt is { } r && r > now)?.ResetsAt;
-    }
-
-    /// <summary>Sign shown once the return time has passed: a wifi icon whose arcs light up one by one while a new reading is requested.</summary>
-    private void DrawConnectingSign(int x, int y, Color accent, int frame)
+    private void DrawAwaySign(int x, int y, Color accent)
     {
         Rect(x, y, 32, 17, Outline);
         Rect(x + 1, y + 1, 30, 15, Color.FromArgb(232, 236, 222));
         Rect(x + 2, y + 14, 28, 1, accent);
-        var step = frame / 3 % 5;   // 0 = dot only ... 3 = all arcs, 4 = blink
-        var on = Color.FromArgb(38, 48, 42);
-        var off = Color.FromArgb(196, 202, 190);
-        var cx = x + 16;
-        var by = y + 12;
-        Rect(cx - 1, by, 2, 2, step == 4 ? off : on);
-        for (var arc = 1; arc <= 3; arc++)
-        {
-            var r = arc * 3 + 1;
-            var color = step >= arc && step < 4 ? on : off;
-            for (var dy = -r; dy < 0; dy++)
-            for (var dx = -r; dx <= r; dx++)
-                if (-dy >= Math.Abs(dx) && (int)Math.Round(Math.Sqrt(dx * dx + dy * dy)) == r) Px(cx + dx, by + dy, color);
-        }
-    }
-
-    private void DrawAwaySign(int x, int y, Color accent, DateTimeOffset? returnsAt = null)
-    {
-        var extra = returnsAt is null ? 0 : 6;   // third line: the time
-        y -= extra;
-        Rect(x, y, 32, 17 + extra, Outline);
-        Rect(x + 1, y + 1, 30, 15 + extra, Color.FromArgb(232, 236, 222));
-        Rect(x + 2, y + 14 + extra, 28, 1, accent);
-        string[] words = returnsAt is { } back
-            // Invariant: in a custom format '/' and ':' become the culture's separators ('.' or '-'), which have no glyph.
-            ? [L.T("VOLTO", "BACK"), back.ToLocalTime().ToString(L.DayMonth, System.Globalization.CultureInfo.InvariantCulture),
-                back.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture)]
-            : [L.T("JA", "BACK"), L.T("VOLTO", "SOON")];
+        string[] words = ["JA", "VOLTO"];
         var letters = new Dictionary<char, string[]>
         {
             ['J'] = ["..###", "...#.", "...#.", "#..#.", ".##.."],
@@ -261,42 +224,18 @@ internal sealed class PixelOffice : IDisposable
             ['V'] = ["#...#", "#...#", "#...#", ".#.#.", "..#.."],
             ['O'] = [".###.", "#...#", "#...#", "#...#", ".###."],
             ['L'] = ["#....", "#....", "#....", "#....", "#####"],
-            ['T'] = ["#####", "..#..", "..#..", "..#..", "..#.."],
-            [':'] = [".....", "..#..", ".....", "..#..", "....."],
-            ['/'] = ["....#", "...#.", "..#..", ".#...", "#...."],
-            ['0'] = [".###.", "#..##", "#.#.#", "##..#", ".###."],
-            ['1'] = ["..#..", ".##..", "..#..", "..#..", ".###."],
-            ['2'] = [".###.", "#...#", "..##.", ".#...", "#####"],
-            ['3'] = ["####.", "....#", ".###.", "....#", "####."],
-            ['4'] = ["#..#.", "#..#.", "#####", "...#.", "...#."],
-            ['5'] = ["#####", "#....", "####.", "....#", "####."],
-            ['6'] = [".###.", "#....", "####.", "#...#", ".###."],
-            ['7'] = ["#####", "....#", "...#.", "..#..", "..#.."],
-            ['8'] = [".###.", "#...#", ".###.", "#...#", ".###."],
-            ['9'] = [".###.", "#...#", ".####", "....#", ".###."]
+            ['T'] = ["#####", "..#..", "..#..", "..#..", "..#.."]
         };
         for (var line = 0; line < words.Length; line++)
         {
             var start = x + (32 - (words[line].Length * 6 - 1)) / 2;
             for (var i = 0; i < words[line].Length; i++)
-                if (letters.TryGetValue(words[line][i], out var glyph))
-                    DrawSprite(glyph, start + i * 6, y + 2 + line * 6,
+                DrawSprite(letters[words[line][i]], start + i * 6, y + 2 + line * 6,
                     c => c == '#' ? Color.FromArgb(38, 48, 42) : (Color?)null);
         }
     }
     private void DrawStation(AgentStatus agent, int index, int ox, int frame)
     {
-        // Weekly quota spent: the desk is empty with a "VOLTO dd/MM" sign until the quota renews.
-        var returnsAt = WeeklyReturn(agent);
-        var connecting = false;
-        if (returnsAt is { } due) _returnDue[agent.Id] = due;
-        else if (_returnDue.TryGetValue(agent.Id, out var passed))
-        {
-            // The return time arrived: keep the chair empty and "request connection" until a new reading shows quota again.
-            if (agent.Quota.Find(WindowKind.Weekly) is { UsedRounded: < 100 }) _returnDue.Remove(agent.Id);
-            else connecting = DateTimeOffset.Now >= passed;
-        }
-        if (returnsAt is not null || connecting) agent = agent with { State = ActivityState.Unknown };
         var resting = agent.State is ActivityState.Idle or ActivityState.Waiting;
         var activity = resting ? ActivityFor(index) : IdleActivity.Sleep;
         if (!resting) _activities.Remove(index);
@@ -385,9 +324,8 @@ internal sealed class PixelOffice : IDisposable
         }
         if (state == ActivityState.Unknown)
         {
-            if (connecting) DrawConnectingSign(deskX + 1, deskY - 17, look.Accent, frame);
-            else if (returnsAt is not null || agent.Id == "antigravity") DrawAwaySign(deskX + 1, deskY - 17, look.Accent, returnsAt);
-            // Keep the provider present even when activity is unavailable.
+            if (agent.Id == "antigravity") DrawAwaySign(deskX + 1, deskY - 17, look.Accent);
+            return;
         }
 
         // Character
@@ -1039,3 +977,4 @@ internal sealed class PixelOffice : IDisposable
 
     public void Dispose() => _canvas.Dispose();
 }
+

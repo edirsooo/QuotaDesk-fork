@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Prévia Markdown</title>
+<link rel="stylesheet" href="path-links.css">
+<style>
+  :root { color-scheme: dark; --accent: #91b9ff; font: 15px/1.6 system-ui, sans-serif; color: #e3eafa; background: #070b18; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  header { position: sticky; top: 0; z-index: 2; padding: .85rem max(1rem, 4vw); border-bottom: 1px solid #303b52; background: #10172a; }
+  h1, p { margin: 0 0 .45rem; }
+  header h1 { font-size: 1rem; overflow-wrap: anywhere; }
+  #path, #status { color: #b3bdd2; font-size: .85rem; overflow-wrap: anywhere; }
+  #status.err { color: #ffc183; }
+  #status:empty { display: none; }
+  .actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+  button { border: 1px solid #38445c; border-radius: 6px; padding: .3rem .65rem; background: #18243b; color: inherit; font: inherit; cursor: pointer; }
+  button:hover { background: #243552; }
+  main { max-width: 65rem; margin: auto; padding: 1.5rem max(1rem, 4vw); overflow-wrap: anywhere; }
+  main p, pre, blockquote, table { margin: 0 0 1rem; }
+  a { color: var(--accent); }
+  pre, table, blockquote { background: #10172a; border: 1px solid #303b52; }
+  pre, blockquote { padding: .8rem; }
+  pre { overflow: auto; }
+  pre button { display: block; margin: 0 0 .5rem auto; }
+  table { border-collapse: collapse; }
+  td, th { padding: .4rem .65rem; border: 1px solid #303b52; }
+  .requested-line { background: #26395e; outline: 2px solid #6286bb; }
+</style>
+<script src="markdown.js" defer></script>
+<script src="path-links.js" defer></script>
+<script src="doc-preview.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="name">Prévia Markdown</h1>
+  <p id="path"></p>
+  <div class="actions">
+    <button id="editor" type="button">Abrir no editor</button>
+    <button id="reveal" type="button">Mostrar na pasta</button>
+  </div>
+  <p id="status" role="status"></p>
+</header>
+<main id="document"></main>
+</body>
+</html>

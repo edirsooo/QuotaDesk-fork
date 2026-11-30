@@ -1,0 +1,10 @@
+a.local-path { color: var(--accent, #91b9ff); cursor: pointer; text-decoration: underline; overflow-wrap: anywhere; }
+a.local-path::before { content: "\1f4c4"; display: inline-block; margin-inline-end: .25em; text-decoration: none; }
+a.local-path[data-folder]::before { content: "\1f4c1"; }
+a.local-path.no-icon::before { content: none; }
+.path-menu { position: fixed; z-index: 70; display: grid; min-width: 165px; max-width: calc(100vw - 8px); padding: 5px;
+  border: 1px solid #38445c; border-radius: 10px; background: #0a1020; box-shadow: 0 14px 40px #0009; }
+.path-menu[hidden] { display: none; }
+.path-menu button { text-align: left; border: 0; background: none; color: #e3eafa; padding: 7px 10px; border-radius: 6px;
+  font: inherit; font-size: 13px; cursor: pointer; }
+.path-menu button:hover, .path-menu button:focus-visible { background: #202d49; }

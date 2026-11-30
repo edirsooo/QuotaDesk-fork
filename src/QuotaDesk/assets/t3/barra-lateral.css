@@ -1,0 +1,22 @@
+/* Barra lateral do T3 Code. Mexeu aqui? Vale sozinho, em segundos, no T3 e na Central. */
+[data-testid="sidebar-working-shelf-toggle"] > span:first-child::before { content: "🤖  "; }
+[data-testid="sidebar-snoozed-shelf-toggle"] > span:first-child::before { content: "⏰  "; }
+[data-testid="sidebar-settled-shelf-toggle"] > span:first-child::before { content: "✅  "; }
+
+/* Conversa trabalhando: bolinha laranja piscando no lugar do icone tracejado */
+[data-sidebar-row] span.inline-flex.font-medium.text-info-foreground > svg:first-child { display: none !important; }
+[data-sidebar-row] span.inline-flex.font-medium.text-info-foreground::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  margin-inline-end: 3px;
+  border-radius: 50%;
+  background: #ff8a1f;
+  box-shadow: 0 0 7px 1px rgb(255 138 31 / 0.75);
+  animation: barra-t3-pisca 1.1s ease-in-out infinite !important;
+}
+@keyframes barra-t3-pisca {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.15; }
+}

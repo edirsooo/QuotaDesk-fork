@@ -19,33 +19,53 @@ internal sealed record SkyState(
 {
     public string Key => $"{Top.ToArgb()}|{Bottom.ToArgb()}|{Night:0.00}|{SunT:0.000}|{Weather}|{CloudCover / 10}|{MoonPhase:0.00}";
 
+    /// <summary>
+    /// The sky of a place whose clock is <paramref name="hours"/> away from this one (a room in another part of the
+    /// world, see RoomPeriod): same length of day and same moon, the hour moved, and fair weather, since the local
+    /// weather reading says nothing about it.
+    /// </summary>
+    public SkyState Shifted(double hours)
+    {
+        if (hours == 0) return this;
+        var rise = Sunrise.TimeOfDay.TotalMinutes;
+        var set = Sunset.TimeOfDay.TotalMinutes;
+        var span = Math.Max(1, set - rise);
+        var minute = ((rise + SunT * span + hours * 60) % 1440 + 1440) % 1440;
+        var sky = SkyService.ClearSky(minute, rise, set);
+        return this with
+        {
+            Top = sky.Top, Bottom = sky.Bottom, Night = sky.Night, SunT = (float)((minute - rise) / span),
+            Weather = Weather.Clear, CloudCover = 10, WeatherLive = false, Temperature = null
+        };
+    }
+
     public string Describe()
     {
         var weather = Weather switch
         {
-            Weather.Clear => Night > 0.5f ? L.T("Céu limpo", "Clear sky") : L.T("Ensolarado", "Sunny"),
-            Weather.PartlyCloudy => L.T("Parcialmente nublado", "Partly cloudy"),
-            Weather.Cloudy => L.T("Nublado", "Cloudy"),
-            Weather.Fog => L.T("Neblina", "Fog"),
-            Weather.Drizzle => L.T("Garoa", "Drizzle"),
-            Weather.Rain => L.T("Chuva", "Rain"),
-            Weather.Storm => L.T("Tempestade", "Storm"),
-            _ => L.T("Neve", "Snow")
+            Weather.Clear => Night > 0.5f ? "Céu limpo" : "Ensolarado",
+            Weather.PartlyCloudy => "Parcialmente nublado",
+            Weather.Cloudy => "Nublado",
+            Weather.Fog => "Neblina",
+            Weather.Drizzle => "Garoa",
+            Weather.Rain => "Chuva",
+            Weather.Storm => "Tempestade",
+            _ => "Neve"
         };
         var temp = Temperature is { } t ? $" · {t:0}°C" : "";
-        var source = WeatherLive ? $"{Place} · {weather}{temp}" : L.T($"{Place} · clima real desativado", $"{Place} · live weather off");
+        var source = WeatherLive ? $"{Place} · {weather}{temp}" : $"{Place} · clima real desativado";
         var moon = MoonPhase switch
         {
-            < 0.03 or > 0.97 => L.T("lua nova", "new moon"),
-            < 0.22 => L.T("lua crescente", "waxing crescent"),
-            < 0.28 => L.T("quarto crescente", "first quarter"),
-            < 0.47 => L.T("crescente gibosa", "waxing gibbous"),
-            < 0.53 => L.T("lua cheia", "full moon"),
-            < 0.72 => L.T("minguante gibosa", "waning gibbous"),
-            < 0.78 => L.T("quarto minguante", "last quarter"),
-            _ => L.T("lua minguante", "waning crescent")
+            < 0.03 or > 0.97 => "lua nova",
+            < 0.22 => "lua crescente",
+            < 0.28 => "quarto crescente",
+            < 0.47 => "crescente gibosa",
+            < 0.53 => "lua cheia",
+            < 0.72 => "minguante gibosa",
+            < 0.78 => "quarto minguante",
+            _ => "lua minguante"
         };
-        return L.T($"{source}\nNascer {Sunrise:HH:mm} · pôr {Sunset:HH:mm} · {moon}", $"{source}\nSunrise {Sunrise:HH:mm} · sunset {Sunset:HH:mm} · {moon}");
+        return $"{source}\nNascer {Sunrise:HH:mm} · pôr {Sunset:HH:mm} · {moon}";
     }
 }
 
@@ -67,14 +87,13 @@ internal sealed class SkyService : IDisposable
     public SkyService(AppSettings settings)
     {
         _settings = settings;
-        // Not an async lambda: an exception there would be an async void crash; a faulted task is only logged.
-        _timer = new System.Threading.Timer(_ => _ = RefreshAsync(), null, TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(30));
+        _timer = new System.Threading.Timer(async _ => await RefreshAsync(), null, TimeSpan.FromSeconds(3), TimeSpan.FromMinutes(30));
     }
 
     public void SettingsChanged()
     {
         _live = null;
-        try { _timer.Change(TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(30)); } catch (ObjectDisposedException) { return; }
+        _timer.Change(TimeSpan.FromSeconds(1), TimeSpan.FromMinutes(30));
         Changed?.Invoke();
     }
 
@@ -88,8 +107,8 @@ internal sealed class SkyService : IDisposable
             using var doc = JsonDocument.Parse(await Http.GetStringAsync(url));
             var current = doc.RootElement.GetProperty("current");
             var code = current.GetProperty("weather_code").GetInt32();
-            var cloud = current.TryGetProperty("cloud_cover", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var cc) ? cc : 0;
-            double? temp = current.TryGetProperty("temperature_2m", out var t) && t.ValueKind == JsonValueKind.Number && t.TryGetDouble(out var tv) ? tv : null;
+            var cloud = current.TryGetProperty("cloud_cover", out var c) && c.TryGetInt32(out var cc) ? cc : 0;
+            double? temp = current.TryGetProperty("temperature_2m", out var t) && t.TryGetDouble(out var tv) ? tv : null;
             DateTime? sunrise = null, sunset = null;
             if (doc.RootElement.TryGetProperty("daily", out var daily))
             {
@@ -104,7 +123,7 @@ internal sealed class SkyService : IDisposable
         {
             LastError = ex.GetType().Name + ": " + ex.Message;
             // Keep the last reading (or the offline sky); try again sooner.
-            try { _timer.Change(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(30)); } catch (ObjectDisposedException) { } // app exiting
+            _timer.Change(TimeSpan.FromMinutes(10), TimeSpan.FromMinutes(30));
         }
     }
 
@@ -168,7 +187,7 @@ internal sealed class SkyService : IDisposable
     {
         var state = Compute(now, _settings, _live is { } l && l.Day == now.Date ? l : null);
         return LastError is not null && !state.WeatherLive && _settings.WeatherEnabled
-            ? state with { Place = L.T($"{state.Place} (clima indisponível agora)", $"{state.Place} (weather unavailable now)") } : state;
+            ? state with { Place = $"{state.Place} (clima indisponível agora)" } : state;
     }
 
     /// <summary>Pure function so previews can render any hour and any weather.</summary>
@@ -184,21 +203,7 @@ internal sealed class SkyService : IDisposable
         var m = now.TimeOfDay.TotalMinutes;
         var rise = sunrise.TimeOfDay.TotalMinutes;
         var set = sunset.TimeOfDay.TotalMinutes;
-        (double At, (Color Top, Color Bottom, float Night) Sky)[] keys =
-        [
-            (rise - 55, NightSky), (rise - 15, DawnDeep), (rise + 20, Dawn), (rise + 80, Day),
-            (set - 90, Day), (set - 25, Golden), (set + 12, Dusk), (set + 50, NightSky)
-        ];
-        (Color Top, Color Bottom, float Night) sky;
-        if (m <= keys[0].At || m >= keys[^1].At) sky = NightSky;
-        else
-        {
-            var i = 0;
-            while (m > keys[i + 1].At) i++;
-            var t = (float)((m - keys[i].At) / (keys[i + 1].At - keys[i].At));
-            sky = (Theme.Mix(keys[i].Sky.Top, keys[i + 1].Sky.Top, t), Theme.Mix(keys[i].Sky.Bottom, keys[i + 1].Sky.Bottom, t),
-                keys[i].Sky.Night + (keys[i + 1].Sky.Night - keys[i].Sky.Night) * t);
-        }
+        var sky = ClearSky(m, rise, set);
 
         var weather = overrideWeather ?? (settings.WeatherEnabled && live is { } w ? w.Weather : Weather.Clear);
         var cloud = overrideWeather is not null ? DefaultCloud(weather) : settings.WeatherEnabled && live is { } w2 ? w2.Cloud : 10;
@@ -218,6 +223,22 @@ internal sealed class SkyService : IDisposable
         var place = settings.City ?? "Local";
         return new SkyState(sky.Top, sky.Bottom, sky.Night, sunT, MoonPhase(now), lat < 0, weather, cloud,
             settings.WeatherEnabled && live is not null, sunrise, sunset, live?.Temp, place);
+    }
+
+    /// <summary>Colours of a clear sky at minute <paramref name="m"/> of a day whose sun rises and sets at these minutes.</summary>
+    internal static (Color Top, Color Bottom, float Night) ClearSky(double m, double rise, double set)
+    {
+        (double At, (Color Top, Color Bottom, float Night) Sky)[] keys =
+        [
+            (rise - 55, NightSky), (rise - 15, DawnDeep), (rise + 20, Dawn), (rise + 80, Day),
+            (set - 90, Day), (set - 25, Golden), (set + 12, Dusk), (set + 50, NightSky)
+        ];
+        if (m <= keys[0].At || m >= keys[^1].At) return NightSky;
+        var i = 0;
+        while (m > keys[i + 1].At) i++;
+        var t = (float)((m - keys[i].At) / (keys[i + 1].At - keys[i].At));
+        return (Theme.Mix(keys[i].Sky.Top, keys[i + 1].Sky.Top, t), Theme.Mix(keys[i].Sky.Bottom, keys[i + 1].Sky.Bottom, t),
+            keys[i].Sky.Night + (keys[i + 1].Sky.Night - keys[i].Sky.Night) * t);
     }
 
     private static int DefaultCloud(Weather w) => w switch

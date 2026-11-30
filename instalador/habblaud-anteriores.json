@@ -1,0 +1,35 @@
+[
+ {
+  "patch": "DCFDFCF1100CEC0CD51297EADABA8626926268F84C7CD99DED70A52A610CDA43",
+  "commit": "faa1a012b5fbf632c66dc6801c5383e53a542406",
+  "arquivos": {
+   "client/src/app.ts": "5f954af179655ffedfedad9bbaa3f07e56c9cad9",
+   "client/src/quotadesk/antigravity.png": "c68ca220b3ef514e702320b8d420227f32cb1636",
+   "client/src/quotadesk/camera-ui.ts": "0587a9ebe6b9eba3651e54e5d70c8f8f3e9f26c5",
+   "client/src/quotadesk/camera.ts": "e8325a09ee3b189f42dd2522faea407c5f039757",
+   "client/src/quotadesk/claude.png": "c3104de4e47060ef9929bfd84b7766cd0a07f428",
+   "client/src/quotadesk/codex.png": "86ac6f3703d3c2a1d4f54e11ef219975a6dd8333",
+   "client/src/quotadesk/index.ts": "e707a452b28c40bd3718fb99e463b52efe951775",
+   "client/src/quotadesk/logos.ts": "12fd9475fc16610862035c3299cb17a61a1f55a4",
+   "client/src/quotadesk/quotadesk.css": "ccb214311740557c74245ce2d64210a5df7e61ae",
+   "client/src/quotadesk/sound-bridge.ts": "bd0e3933a9e8756b5de774d4a2aba11e135ed2c3",
+   "client/src/quotadesk/text-size.ts": "108329b1b2c7f3eabb70cb07443f45b8f78937a8",
+   "client/src/ui/daystats.ts": "a2ff8999e0140d67299e493ba5fdff4c5e37d20f",
+   "client/src/ui/index.ts": "5afbe04c27980b96c2677923d19172a67bd51ee1",
+   "client/src/ui/provider.ts": "51093f02dd049c5cb2a0b2017d1c319f6d407b46",
+   "client/src/ui/widgets.ts": "3657e15552b0cdaff3cb54c447a52c4c10cee521",
+   "client/src/world/api.ts": "f53f286ecbb5f41d57b2e132a60b6301b94eca7b",
+   "client/src/world/index.ts": "f029caeb3903fbb5a4393392faa3724f65f4719a",
+   "client/src/world/render/overlay.ts": "657a13e72e6bec4e1d4340adb6f434b065747490",
+   "scripts/codex-install.ts": "3f4e1f51a80ed6308473c8dbeb04ca71a590a26f",
+   "server/accounts/detect.ts": "ce044c191eba823cd44d805b9d76a708a03108b2",
+   "server/index.ts": "3c23d93451bc6ca44e777b37395b399505d47d4c",
+   "server/sources/antigravity.ts": "5ec3c509877eedf3a3bce5e8b8f380a1de25e384",
+   "server/sources/codex/source.ts": "67dea7ecb738f37a7b938f70621281ddaf9e6717",
+   "server/sources/quotadesk-pace.ts": "ecba6fd40c8d110d2c091966cab214999eb37b4a",
+   "server/sources/watcher.ts": "b891469502e95597edcbf38f7571c2d4c5f78213",
+   "shared/types.ts": "50651ac916d9f419d2223fd549b8d11017cc1be2",
+   "shared/world/office-from-world.ts": "82e738bc6ace18083277c52149912249b70ac737"
+  }
+ }
+]

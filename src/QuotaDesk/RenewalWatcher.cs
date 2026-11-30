@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace AIUsageMonitor;
 
@@ -16,6 +16,8 @@ internal sealed class RenewalWatcher
 
     private readonly Dictionary<(string, WindowKind), Seen> _seen = [];
     private readonly Dictionary<(string, WindowKind), DateTimeOffset> _lastNotified = [];
+    /// <summary>Exact renewals announced before any reading of the new window: older readings are not recorded again.</summary>
+    private readonly Dictionary<(string, WindowKind), DateTimeOffset> _awaiting = [];
 
     public IReadOnlyList<Renewal> Check(IEnumerable<AgentStatus> agents, DateTimeOffset now)
     {
@@ -28,6 +30,8 @@ internal sealed class RenewalWatcher
             var current = agent.Quota.Find(kind);
             _seen.TryGetValue(key, out var previous);
             Renewal? renewal = null;
+            // Read after that renewal, or already with the next exact renewal time.
+            bool After(DateTimeOffset renewed) => (current?.SampledAt ?? agent.Quota.UpdatedAt) > renewed || current is { ResetEstimated: false } && current.ResetsAt > now;
             if (previous is not null && previous.Used >= 1)
             {
                 if (!previous.Estimated && previous.ResetsAt is { } at && at <= now)
@@ -41,50 +45,171 @@ internal sealed class RenewalWatcher
                 if (!_lastNotified.TryGetValue(key, out var last) || now - last > TimeSpan.FromHours(1)) result.Add(renewal);
                 _lastNotified[key] = now;
                 // Start fresh: the old window is gone even if the next reading has not arrived yet.
-                _seen[key] = current is not null && (current.ResetsAt is null || current.ResetsAt > now)
-                    ? new Seen(current.UsedPercent, current.ResetsAt, current.ResetEstimated)
+                var fresh = current is not null && (current.ResetsAt is null || current.ResetsAt > now) &&
+                    (!renewal.AtExactTime || After(renewal.At!.Value));
+                _seen[key] = fresh
+                    ? new Seen(current!.UsedPercent, current.ResetsAt, current.ResetEstimated)
                     : new Seen(0, null, true);
+                if (!fresh && renewal.AtExactTime) _awaiting[key] = renewal.At!.Value;
+                else _awaiting.Remove(key);
                 continue;
             }
-            if (current is not null) _seen[key] = new Seen(current.UsedPercent, current.ResetsAt, current.ResetEstimated);
+            if (current is null || (_awaiting.TryGetValue(key, out var renewedAt) && !After(renewedAt))) continue;
+            _awaiting.Remove(key);
+            _seen[key] = new Seen(current.UsedPercent, current.ResetsAt, current.ResetEstimated);
         }
         return result;
     }
 
     public static (string Title, string Text) Describe(IReadOnlyList<Renewal> renewals)
     {
-        static string Window(WindowKind kind) => kind == WindowKind.Weekly ? L.T("semanal", "weekly") : L.T("de 5 horas", "5-hour");
+        static string Window(WindowKind kind) => kind == WindowKind.Weekly ? "semanal" : "de 5 horas";
         if (renewals.Count == 1)
         {
             var r = renewals[0];
             var name = r.AgentName.Replace(" Code", "");
-            var when = r.AtExactTime && r.At is { } at ? L.T($" às {at.LocalDateTime:HH:mm}", $" at {at.LocalDateTime:HH:mm}") : "";
-            return (L.T($"Cota renovada · {name}", $"Limit reset · {name}"),
-                L.T($"A janela {Window(r.Kind)} do {name} renovou{when}. Cota disponível de novo.", $"{name}'s {Window(r.Kind)} window reset{when}. Limit available again."));
+            var when = r.AtExactTime && r.At is { } at ? $" às {at.LocalDateTime:HH:mm}" : "";
+            return ($"Cota renovada · {name}", $"A janela {Window(r.Kind)} do {name} renovou{when}. Cota disponível de novo.");
         }
-        var lines = renewals.Select(r => L.T($"{r.AgentName.Replace(" Code", "")}: janela {Window(r.Kind)}", $"{r.AgentName.Replace(" Code", "")}: {Window(r.Kind)} window"));
-        return (L.T("Cotas renovadas", "Limits reset"), string.Join("\n", lines));
+        var lines = renewals.Select(r => $"{r.AgentName.Replace(" Code", "")}: janela {Window(r.Kind)}");
+        return ("Cotas renovadas", string.Join("\n", lines));
     }
 }
 
-internal enum ProviderDensity { IconOnly, IconAndState, Full }
-internal enum WidgetEdge { Left, Right, Top, Bottom }
-
-/// <summary>Small persisted preferences in settings.json in the data folder (see <see cref="AppPaths"/>).</summary>
+/// <summary>Small persisted preferences in %LOCALAPPDATA%\AIUsageMonitor\settings.json.</summary>
 internal sealed class AppSettings
 {
     public bool NotifyRenewals { get; set; } = true;
 
+    /// <summary>First run on this computer: nothing was saved yet. Shows the welcome window once.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool IsNew { get; set; }
+
+    /// <summary>The second cast of characters is showing (legacy boolean; see CastId and Cast).</summary>
+    public bool AltCast { get; set; }
+
+    /// <summary>Selected character cast ("personal", "female" or "male").</summary>
+    public string? CastId { get; set; }
+
+    /// <summary>Only the quota cards, without the rooms and the characters (panel and the Central's footer).</summary>
+    public bool CardsOnly { get; set; }
+    /// <summary>order of the cards (CardCatalog ids); null = the default order.</summary>
+    public List<string>? CardOrder { get; set; }
+    /// <summary>Cards kept off the screen; null = none. The routine and the computer are still switched by their own settings.</summary>
+    public List<string>? HiddenCards { get; set; }
+    /// <summary>"modern" = painel Moderno (minimalista, sem personagens); anything else = Escritório voxel 3D.</summary>
+    public string? PanelStyle { get; set; }
+
+    /// <summary>Balloon when a plan seems to change: 5-hour window comes or goes, new plan or allowance, cycle restart.</summary>
+    public bool NotifyPlanChanges { get; set; } = true;
+
+    /// <summary>Balloon when an agent of Habblaud waits for the user. Follows the switch in Habblaud's own settings.</summary>
+    public bool NotifyHabblaud { get; set; }
+
+    /// <summary>The computer itself (CPU, GPU, memory, drives, heavy tasks) as a fifth card, a dock ring and alerts.</summary>
+    public bool PcMonitor { get; set; } = true;
+
+    /// <summary>Balloon for sustained heat, memory or disk-space trouble (never for a momentary spike).</summary>
+    public bool NotifyPcAlerts { get; set; } = true;
+
+    /// <summary>Balloon when a detected render/export ends.</summary>
+    public bool NotifyRenderDone { get; set; } = true;
+
+    /// <summary>Drive letters shown, the working drive first.</summary>
+    public string? PcDisks { get; set; } = "C";
+
+    /// <summary>The routine: tasks of the day, reminders, goals (its card, its character and its dock gauge).</summary>
+    public bool TodoEnabled { get; set; } = true;
+    /// <summary>Chime when a reminder's time comes.</summary>
+    public bool TodoSound { get; set; } = true;
+    /// <summary>Hour (0–6) the routine's day turns: before it, a check mark still counts for the day before.</summary>
+    public int TodoDayTurnHour { get; set; } = 4;
+    /// <summary>Optional address that receives each reminder as JSON.</summary>
+    public string? TodoWebhook { get; set; }
+
+    /// <summary>The panel as the user sized or snapped it (off = the compact panel beside the tray).</summary>
+    public bool PanelFree { get; set; }
+    public int PanelX { get; set; }
+    public int PanelY { get; set; }
+    public int PanelWidth { get; set; }
+    public int PanelHeight { get; set; }
+
+    /// <summary>Name on the PC card; empty = the model read from the firmware ("Meu PC").</summary>
+    public string? PcName { get; set; }
+
+    /// <summary>Review folder the cleanup buttons work with: the sweep moves things there, "empty" deletes its contents.</summary>
+    public string? CleanupFolder { get; set; } = DiskCleanup.DefaultFolder;
+
+    public int PcGpuTempLimit { get; set; } = 85;
+    /// <summary>Some CPUs run hot under load by design; only the edge of its limit is worth an alert.</summary>
+    public int PcCpuTempLimit { get; set; } = 97;
+    public int PcRamLimit { get; set; } = 90;
+    public int PcDiskFreeGb { get; set; } = 50;
+
+    /// <summary>Clicking anywhere outside the panel hides it (full screen and "always on top" never hide).</summary>
+    public bool CloseOnClickOutside { get; set; } = true;
+
+    /// <summary>Regular text in the bundled JetBrains Mono; off = the Windows fonts (Cascadia Mono / Segoe UI).</summary>
+    public bool BundledFont { get; set; } = true;
+
+    /// <summary>Music and small effects while the panel is open (the speaker button on its title bar).</summary>
+    public bool PanelSound { get; set; } = true;
+    /// <summary>5–100; 50 is the level the sounds were balanced for.</summary>
+    public int PanelVolume { get; set; } = 50;
+    /// <summary>the characters' effects, apart from the music (only where there are characters).</summary>
+    public bool PanelEffects { get; set; } = true;
+    /// <summary>which music plays: "all" (default), "lofi" or "game" (the game tracks).</summary>
+    public string? MusicSet { get; set; }
+    /// <summary>the music apart from the effects, the effects' own level (null: the same as the music's) and the repeat.</summary>
+    public bool PanelMusic { get; set; } = true;
+    public int? EffectsVolume { get; set; }
+    public bool MusicRepeat { get; set; }
+
     /// <summary>Thin dock on the right edge of the screen that expands on hover.</summary>
     public bool SideDock { get; set; } = true;
 
-    /// <summary>Full-screen skin on a small secondary display (e.g. 320x480). Off until turned on in the tray menu.</summary>
-    public bool MiniScreen { get; set; }
-    /// <summary>Windows device name of the chosen display (e.g. \\.\DISPLAY2); null = detect a 320x480 / 480x320 secondary one.</summary>
-    public string? MiniScreenDevice { get; set; }
-
     /// <summary>Antigravity model shown on its card, the dock and the tray (by name).</summary>
     public string? AntigravityModel { get; set; }
+    public string? CreativeProvider { get; set; }
+    /// <summary>Services on the Criativos card; null keeps the defaults (CreditChoice.Catalog).</summary>
+    public List<string>? CreativeServices { get; set; }
+    /// <summary>Services at the top of the Central; null keeps the defaults, an empty list shows none.</summary>
+    public List<string>? CentralServices { get; set; }
+
+    /// <summary>Card line and one notice when subscription credits will expire unused.</summary>
+    public bool NotifyCreditAlerts { get; set; } = true;
+    /// <summary>A sound of its own for each kind of notice, so they can be told apart without looking.</summary>
+    public bool NoticeSounds { get; set; } = true;
+    public int NoticeVolume { get; set; } = 60;
+    /// <summary>How close to the renewal the expiring-credits notice comes (days).</summary>
+    public int CreditExpiryDays { get; set; } = 3;
+    /// <summary>Monthly price of each subscription in R$ (ids: claude, codex, antigravity and the creative services).</summary>
+    public Dictionary<string, double> Prices { get; set; } = [];
+
+    /// <summary>Page for the phone on the local network (http://this-pc:port/?k=key) and the update feed for other PCs.</summary>
+    public bool PhoneEnabled { get; set; }
+    public int PhonePort { get; set; } = 8790;
+    public string? PhoneKey { get; set; }
+    /// <summary>Telegram bot: alerts, reminders and a daily summary on the phone; the token is kept apart, protected by Windows.</summary>
+    public bool TelegramEnabled { get; set; }
+    public long? TelegramChat { get; set; }
+    public bool TelegramAlerts { get; set; } = true;
+    public bool TelegramReminders { get; set; } = true;
+    /// <summary>Hour of the daily summary (0–23); negative = no daily summary.</summary>
+    public int TelegramSummaryHour { get; set; } = 8;
+    public string? TelegramSummaryDay { get; set; }
+    /// <summary>Address of the PC that publishes updates (http://name:port/update/); empty = no automatic update.</summary>
+    public string? UpdateSource { get; set; }
+    public bool AutoUpdate { get; set; } = true;
+
+    /// <summary>QG 3D terminals and "send message" (the read-only view always works).</summary>
+    public bool Qg3dInteractive { get; set; } = true;
+
+    /// <summary>QG 3D visual & audio preferences: desk nameplates (off by default), tower sign (up to 16 chars; empty = off), agent nicknames, audio mute and volume (0..100).</summary>
+    public bool Qg3dShowDeskNames { get; set; }
+    public string Qg3dTowerSign { get; set; } = "";
+    public Dictionary<string, string> Qg3dAgentNames { get; set; } = [];
+    public bool Qg3dAudioMuted { get; set; }
+    public int Qg3dAudioVolume { get; set; } = 70;
 
     /// <summary>Real weather from Open-Meteo (off unless the user chose a city).</summary>
     public bool WeatherEnabled { get; set; }
@@ -92,123 +217,57 @@ internal sealed class AppSettings
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
 
-    // Panel preferences (header controls and the settings menu).
-    /// <summary>Compact: cards only, no office scene and fewer secondary lines.</summary>
-    public bool Compact { get; set; }
-    /// <summary>Scale of the panel; 0.8 is the original size.</summary>
-    public float Scale { get; set; } = 0.80f;
-    /// <summary>Panel cannot be dragged.</summary>
-    public bool PositionLocked { get; set; }
-    public bool AlwaysOnTop { get; set; }
-    /// <summary>Sound when a session starts waiting for the user.</summary>
-    public bool Sound { get; set; }
-    public bool NotifyPending { get; set; } = true;
-    /// <summary>Interface language: "auto" (follows Windows), "pt" or "en". See <see cref="L"/>.</summary>
-    public string Language { get; set; } = "auto";
-    /// <summary>Text font: one of <see cref="Theme.TextFonts"/>.</summary>
-    public string TextFont { get; set; } = "jetbrains";
-    /// <summary>Title and number font: one of <see cref="Theme.TitleFonts"/>.</summary>
-    public string TitleFont { get; set; } = "exo2";
-    /// <summary>Characters also say what their agent is really doing (task title and last action), between the stock lines.</summary>
-    public bool AgentSpeech { get; set; } = true;
-    /// <summary>Automatic refresh every N minutes; 0 = manual only (sources still follow their own events).</summary>
-    public int RefreshMinutes { get; set; }
-    /// <summary>Border glow: 0 none, 1 soft, 2 normal.</summary>
-    public int Glow { get; set; } = 2;
-    public int? WindowX { get; set; }
-    public int? WindowY { get; set; }
-    /// <summary>Providers hidden from the panel (by id).</summary>
-    public List<string> HiddenProviders { get; set; } = [];
-    /// <summary>The 3.5" USB screen stands on its side (landscape): draw the 480x320 layout and turn it 90 degrees for the panel.</summary>
-    public bool SerialLandscape { get; set; }
-    /// <summary>Quota windows hidden per provider id: "FiveHour", "Weekly" or "Other" (credits and per-model rows). Display only; alerts still see them.</summary>
-    public Dictionary<string, List<string>> HiddenWindows { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Shared order used by all provider views. Unknown and missing IDs are ignored.</summary>
-    public List<string> ProviderOrder { get; set; } = [];
-    /// <summary>Per-provider detail level. Missing entries retain the full-detail appearance.</summary>
-    public Dictionary<string, ProviderDensity> ProviderDensityById { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>Display device for the compact widget. Null means the primary display.</summary>
-    public string? WidgetDevice { get; set; }
-    /// <summary>Widget edge. Older settings retain the current vertical-right placement.</summary>
-    public WidgetEdge WidgetEdge { get; set; } = WidgetEdge.Right;
-    /// <summary>Keep the sidebar expanded even when the pointer leaves it.</summary>
-    public bool WidgetPinned { get; set; }
-    /// <summary>Edge widget look: "notch" (minimal rail with a hover popover and forecast) or "classic" (strip with rings that widens).</summary>
-    public string DockStyle { get; set; } = "notch";
-    /// <summary>Legacy preference retained for settings compatibility. The widget always uses the minimal view.</summary>
-    public bool WidgetMinimal { get; set; } = true;
-    /// <summary>Legacy preference. The panel now uses a permanent click menu instead of hover.</summary>
-    public bool AutoHidePanelHeader { get; set; }
-    /// <summary>Keep the panel's top action bar visible; toggled explicitly, never by hover.</summary>
-    public bool ShowPanelHeader { get; set; } = true;
-    /// <summary>Panel resolution: "desktop" (default) or "mini" (the 480x320 layout of the 3.5" USB screen).</summary>
-    public string PanelLayout { get; set; } = "desktop";
-    /// <summary>Quota template: "loft" (voxel Loft, stacked quota rows) or "classic" (original office, one big quota per card).</summary>
-    public string QuotaTemplate { get; set; } = "loft";
-    /// <summary>Usage (%) where a bar turns amber / pink.</summary>
-    public int AttentionAt { get; set; } = 70;
-    public int CriticalAt { get; set; } = 90;
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? CustomPath { get; set; }
 
-    private static string PathOnDisk => Path.Combine(AppPaths.DataDirectory, "settings.json");
+    private string FilePath => CustomPath ?? PathOnDisk;
+    private static string PathOnDisk => Path.Combine(ClaudeIntegration.DataDirectory, "settings.json");
 
-    private static readonly object SettingsLock = new();
-
-    public static AppSettings Load() => LoadFrom(PathOnDisk);
-
-    internal static AppSettings LoadFrom(string path)
+    public static AppSettings Load(string? customPath = null)
     {
-        lock (SettingsLock) return TryRead(path) ?? TryRead(path + ".bak") ?? new AppSettings();
-    }
-
-    private static AppSettings? TryRead(string path)
-    {
-        try
+        var path = customPath ?? PathOnDisk;
+        // A settings file broken halfway (power cut while saving, an edit by hand): the copy of the last good save is
+        // used, and the broken one is kept aside instead of being overwritten by the defaults.
+        foreach (var candidate in new[] { path, path + ".bak" })
         {
-            var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path));
-            if (settings is null) return null;
-            settings.HiddenProviders ??= [];
-            settings.HiddenWindows = new Dictionary<string, List<string>>(settings.HiddenWindows ?? [], StringComparer.OrdinalIgnoreCase);
-            settings.ProviderOrder ??= [];
-            settings.ProviderDensityById ??= new Dictionary<string, ProviderDensity>(StringComparer.OrdinalIgnoreCase);
-            return settings;
-        }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return null; }
-    }
-
-    public void Save() => SaveTo(PathOnDisk);
-
-    internal bool SaveTo(string path)
-    {
-        lock (SettingsLock)
-        {
-            string? temporary = null;
             try
             {
-                path = Path.GetFullPath(path);
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                    4096, FileOptions.WriteThrough))
-                {
-                    JsonSerializer.Serialize(stream, this, new JsonSerializerOptions { WriteIndented = true });
-                    stream.Flush(flushToDisk: true);
-                }
-                // Only a valid primary may replace the last known valid backup.
-                if (File.Exists(path) && TryRead(path) is not null)
-                    File.Replace(temporary, path, path + ".bak");
-                else
-                    File.Move(temporary, path, overwrite: true);
+                if (!File.Exists(candidate)) continue;
+                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(candidate)) ?? new AppSettings();
+                loaded.CustomPath = customPath;
+                return loaded;
+            }
+            catch (JsonException)
+            {
+                try { if (candidate == path) File.Copy(path, path + ".ilegivel-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), overwrite: false); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        // No file at all = a new installation; a file that could not be read is not one.
+        return new AppSettings { CustomPath = customPath, IsNew = !File.Exists(path) && !File.Exists(path + ".bak") };
+    }
+
+    private static readonly object SaveSync = new();
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    internal static Func<AppSettings, bool>? SaveOverrideForTests { get; set; }
+
+    /// <summary>False when the file could not be written: a control can then show the saved value again.</summary>
+    public bool Save()
+    {
+        if (SaveOverrideForTests is { } hook && !hook(this)) return false;
+        lock (SaveSync)
+            try
+            {
+                var path = FilePath;
+                if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+                // Side copy first, then a swap that keeps the previous file as .bak: never half a file on disk.
+                var temp = path + "." + Environment.ProcessId + ".tmp";
+                File.WriteAllText(temp, JsonSerializer.Serialize(this, Indented));
+                if (File.Exists(path)) File.Replace(temp, path, path + ".bak", ignoreMetadataErrors: true);
+                else File.Move(temp, path);
                 return true;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
-            finally
-            {
-                if (temporary is not null)
-                {
-                    try { File.Delete(temporary); }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-                }
-            }
-        }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException) { return false; }
     }
 }

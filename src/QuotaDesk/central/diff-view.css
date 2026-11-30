@@ -1,0 +1,25 @@
+:root { color-scheme: dark; font: 14px/1.5 system-ui, sans-serif; color: #e3eafa; background: #070b18; }
+body { margin: 0; }
+header { position: sticky; top: 0; padding: .8rem 4vw; border-bottom: 1px solid #303b52; background: #10172a; }
+h1, h2 { margin: 0 0 .35rem; font-size: 1.1rem; overflow-wrap: anywhere; }
+select { background: #18243b; color: inherit; border: 1px solid #45546f; border-radius: 6px; padding: .35rem; max-width: 80vw; }
+main { padding: 0 4vw 2rem; }
+section { margin-top: 1.5rem; }
+p { margin: .35rem 0; color: #b3bdd2; }
+.notice { color: #ffc183; }
+pre { margin: .5rem 0 1rem; padding: .35rem 0; overflow: auto; border: 1px solid #303b52; border-radius: 6px; background: #10172a; tab-size: 4; }
+pre span { display: block; min-height: 1.5em; min-width: max-content; padding: 0 .6rem; }
+.plus { color: #c5f6d4; background: #153725; }
+.minus { color: #ffd8db; background: #49262f; }
+
+/* Several files: one line each (name + count), opened on demand. */
+details { border: 1px solid #222c42; border-radius: 9px; margin: 0 0 8px; background: #0f1626; }
+details > summary { cursor: pointer; padding: 8px 12px; list-style: none; display: flex; gap: 8px; align-items: baseline; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::before { content: "›"; color: #8d99b2; transition: transform .15s; display: inline-block; width: 10px; }
+details[open] > summary::before { transform: rotate(90deg); }
+details > summary b { font-weight: 600; overflow-wrap: anywhere; }
+details > summary span { color: #8d99b2; white-space: nowrap; }
+details > *:not(summary) { margin-left: 12px; margin-right: 12px; }
+details:focus-within > summary, details > summary:focus-visible { outline: 2px solid #93b7ff; outline-offset: -2px; border-radius: 9px; }
+main > details:first-child { margin-top: 1rem; }

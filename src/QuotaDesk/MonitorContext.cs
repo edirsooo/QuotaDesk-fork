@@ -1,41 +1,49 @@
-using System.Drawing;
+﻿using System.Drawing;
 using System.Net.Http;
 using System.Windows.Forms;
 
 namespace AIUsageMonitor;
 
-internal sealed class MonitorContext : ApplicationContext
+internal sealed partial class MonitorContext : ApplicationContext
 {
     private readonly NotifyIcon _icon;
     private readonly MonitorForm _form;
     private readonly DockForm _dock = new();
-    private readonly NotchForm _notch = new();
-    private readonly MiniScreenForm _mini = new();
-    private readonly SerialMiniScreen _serial = new();
     private readonly List<IAgentSource> _sources;
+    private readonly ClaudeIntegration _claude;
+    private readonly CreativeCreditsAgent _credits;
     private readonly System.Windows.Forms.Timer _clockTimer;
-    private readonly System.Windows.Forms.Timer _autoRefresh = new();
     private readonly ToolStripMenuItem _pinItem;
     private readonly ToolStripMenuItem _notifyItem;
     private readonly RenewalWatcher _renewals = new();
+    private readonly PlanWatcher _plans = new();
     private readonly AppSettings _settings = AppSettings.Load();
     private readonly SkyService _sky;
     private readonly ToolStripMenuItem _weatherItem;
     private readonly ToolStripMenuItem _cityItem;
     private Icon? _trayIcon;
     private string _trayKey = "";
-    private int _updatePending;
     private bool _exiting;
-    private readonly RegisteredWaitHandle? _showWait;
-    private readonly RegisteredWaitHandle? _launcherWait;
+    private readonly RegisteredWaitHandle? _showWait, _centralWait;
     public const string ShowSignalName = @"Local\AIUsageMonitor.ShowPanel";
-    public const string ShowLauncherSignalName = @"Local\AIUsageMonitor.ShowLauncher";
-    public bool RestartRequested { get; private set; }
+    public const string CentralSignalName = @"Local\AIUsageMonitor.ShowCentral";
 
-    public MonitorContext(EventWaitHandle? showSignal = null, EventWaitHandle? launcherSignal = null, bool openNow = false, bool launcherNow = false, bool voxel = false)
+    // The thread and context that own the windows, for work arriving before the panel has a handle.
+    private readonly int _uiThread = Environment.CurrentManagedThreadId;
+    private readonly SynchronizationContext? _uiContext;
+
+    public MonitorContext(EventWaitHandle? showSignal = null, bool openNow = false, EventWaitHandle? centralSignal = null, bool centralNow = false)
     {
-        if (voxel) { _settings.Compact = false; _settings.Save(); }
+        // The user's order and hidden cards, before the panel draws anything.
+        CardCatalog.Load(_settings.CardOrder, _settings.HiddenCards);
+        CardCatalog.Persist = () => PersistCards(_settings);
+        // Posted: the warning never opens inside the click or the drag that caused it.
+        CardCatalog.Warn = text => _uiContext?.Post(_ => MessageBox.Show(Form.ActiveForm, text, "QuotaDesk"), null);
+        // Changed on the panel, in the Central or here: an open settings window follows.
+        CardCatalog.Changed += () => _settingsForm?.RefreshAppearanceCards();
         _form = new MonitorForm();
+        // Creating the first control installs the WinForms context on this thread.
+        _uiContext = SynchronizationContext.Current;
         _form.FormClosing += (_, e) =>
         {
             // Closing the panel only hides it; but when Windows asks the app to end (logoff, restart, updates)
@@ -45,80 +53,66 @@ internal sealed class MonitorContext : ApplicationContext
             else _exiting = true; // let it close; cleanup runs in FormClosed
         };
         _form.FormClosed += (_, _) => Cleanup();
-        _form.VisibleChanged += (_, _) =>
+        _form.VisibleChanged += (_, _) => ApplyForeground();
+        _form.RefreshRequested += () => _ = RefreshFromPanelAsync();
+        _form.SettingsRequested += OpenSettings;
+        _form.HistoryRequested += () => OpenHistory();
+        Theme.UseBundledFont = _settings.BundledFont;
+        _form.CloseOnClickOutside = _settings.CloseOnClickOutside;
+        _form.CardsOnly = _settings.CardsOnly;
+        _form.Modern = _settings.PanelStyle == "modern";
+        PanelSound.Configure(_settings.PanelSound, _settings.PanelVolume, _settings.PanelEffects, _settings.MusicSet, _settings.PanelMusic, _settings.EffectsVolume, _settings.MusicRepeat);
+        PanelSound.Rooms = !_settings.CardsOnly && _settings.PanelStyle != "modern";
+        Cast.Changed += () => { _settings.CastId = Cast.Current; _settings.AltCast = Cast.Chosen; _settings.Save(); };
+#if PRO || SALE
+        License.Revoked += OnLicenseRevoked;
+#endif
+        // Only real preferences are saved: the Central's wait and the track changes no longer write settings.json.
+        PanelSound.Persist += () =>
         {
-            UpdateForeground();
-        };
-        _form.RefreshRequested += () => _ = RefreshAllAsync(true);
-        _form.RefreshProviderRequested += id => _ = RefreshProviderAsync(id);
-        _form.ConnectProviderRequested += id =>
-        {
-            if (id == "magnific" && _sources.OfType<MagnificAgent>().SingleOrDefault() is { } magnific) _ = magnific.ConnectAsync();
-            if (id == "openrouter" && _sources.OfType<OpenRouterAgent>().SingleOrDefault() is { } openRouter) _ = openRouter.ConnectAsync();
-        };
-        _form.SwitchAccountRequested += id =>
-        {
-            if (id == "magnific" && _sources.OfType<MagnificAgent>().SingleOrDefault() is { } magnific) _ = magnific.SwitchAccountAsync();
-            if (id == "openrouter" && _sources.OfType<OpenRouterAgent>().SingleOrDefault() is { } openRouter) _ = openRouter.SwitchAccountAsync();
-        };
-        _form.ShutdownRequested += Exit;
-        _form.LanguageChangeRequested += ChangeLanguage;
-        _form.Settings = _settings;
-        _form.TopMost = _settings.AlwaysOnTop;
-        Theme.AttentionAt = Math.Clamp(_settings.AttentionAt, 1, 99);
-        Theme.CriticalAt = Math.Clamp(_settings.CriticalAt, Theme.AttentionAt + 1, 100);
-        _form.SettingsChanged += () =>
-        {
+            (_settings.PanelSound, _settings.PanelVolume, _settings.PanelEffects) = (PanelSound.Enabled, PanelSound.Volume, PanelSound.Effects);
+            _settings.MusicSet = PanelSound.Set == "all" ? null : PanelSound.Set;
+            (_settings.PanelMusic, _settings.EffectsVolume, _settings.MusicRepeat) = (PanelSound.Music, PanelSound.EffectsVolume, PanelSound.Repeat);
             _settings.Save();
-            ApplyRefreshTimer();
-            // The settings window changes the edge widget's skin independently of the panel's.
-            var dock = (_settings.SideDock, UseNotch);
-            if (dock != _appliedDock) ApplyDockStyle();
-            // The second screen can be switched on from the settings window as well as from the tray menu.
-            if (_settings.MiniScreen != _appliedMini) { _appliedMini = _settings.MiniScreen; ApplyMini(); }
         };
-        _appliedMini = _settings.MiniScreen;
-        _form.SecondScreenRescan += () => ApplyMini();
-        _form.SecondScreenStatus = () => _serial.Status;
-        _form.NewPending += OnNewPending;
-        _autoRefresh.Tick += (_, _) => _ = RefreshAllAsync(true);
         _sky = new SkyService(_settings);
         _sky.Changed += () => ScheduleUpdate();
         _form.SkyProvider = _sky.Current;
-        SharedOfficeScene.SkySource = _sky.Current;
         _ = _form.Handle; // create the handle so background events can marshal to the UI thread
 
-        // The visual catalog also owns the optional source factories. Art-only modules remain disconnected
-        // until a real adapter returns their own AgentStatus data.
-        _sources = ProviderModuleCatalog.CreateSources();
-        if (_sources.OfType<ClaudeIntegration>().SingleOrDefault() is { } claude)
-            claude.ProviderDiagnostics = () => _sources.Select(s => s.GetStatus(DateTimeOffset.Now)).Select(a => new
-            {
-                a.Id, state = a.State.ToString(), a.Quota.UpdatedAt, a.Quota.Stale, a.Quota.Error,
-                windowCount = a.Quota.Windows.Count,
-                windows = a.Quota.Windows.Select(w => new { w.Label, w.UsedPercent, w.ResetsAt })
-            }).ToArray();
+        // Register tools here. Each one supplies an AgentStatus; the UI and the office scene adapt to the count.
+        _claude = new ClaudeIntegration();
+        _credits = new CreativeCreditsAgent();
+        _sources = [new CodexAgent(), _claude, new AntigravityAgent(), _credits];
+        _form.CreditsSettingsRequested += OpenCredits;
+        _claude.ProviderDiagnostics = () => _sources.Select(s => s.GetStatus(DateTimeOffset.Now)).Select(a => new
+        {
+            a.Id, state = a.State.ToString(), a.Quota.UpdatedAt, a.Quota.Stale, a.Quota.Error,
+            windowCount = a.Quota.Windows.Count,
+            windows = a.Quota.Windows.Select(w => new { w.Label, w.UsedPercent, w.ResetsAt })
+        }).ToArray();
+        _claude.BridgePayload = BuildBridgePayload;
+        _claude.BridgeAction = HandleBridgeAction;
         foreach (var source in _sources) source.Changed += ScheduleUpdate;
 
-        var menu = new ContextMenuStrip { Renderer = new NeonMenuRenderer(), ShowImageMargin = true, ShowCheckMargin = true };
-        // Which copy is this? Installed, dev and homolog builds look alike, so the menu says it with the build stamp.
-        menu.Items.Add(new ToolStripMenuItem($"QuotaDesk {AppPaths.VersionText}" + (AppPaths.Label is { } label ? $" · {label}" : "")) { Enabled = false });
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add(L.T("Abrir central de controle", "Open control center"), null, (_, _) => ShowLauncher());
-        menu.Items.Add(L.T("Reiniciar com configuração", "Restart with settings"), null, (_, _) => Restart());
-        menu.Items.Add(L.T("Abrir painel", "Open panel"), null, (_, _) => Open());
-        menu.Items.Add(L.T("Atualizar agora", "Refresh now"), null, (_, _) => _ = RefreshAllAsync(true));
-        if (_sources.OfType<OpenRouterAgent>().SingleOrDefault() is { } openRouter)
-            menu.Items.Add(L.T("Conectar OpenRouter", "Connect OpenRouter"), null, async (_, _) => await openRouter.ConnectAsync());
-        if (_sources.OfType<MagnificAgent>().SingleOrDefault() is { } magnific)
-            menu.Items.Add(L.T("Conectar Magnific", "Connect Magnific"), null, async (_, _) => await magnific.ConnectAsync());
-        _pinItem = new ToolStripMenuItem(L.T("Sempre no topo", "Always on top"), null, (_, _) =>
+        // The app's menu style, with the check column for the switches; colours follow the style on opening.
+        var menu = AppMenu.Create(_form.DeviceDpi / 96f);
+        menu.ShowImageMargin = false;
+        menu.ShowCheckMargin = true;
+        menu.Opening += (_, _) => { menu.BackColor = AppMenu.Colors.Back; menu.ForeColor = AppMenu.Colors.Text; };
+        menu.Items.Add("Abrir painel", null, (_, _) => Open());
+        menu.Items.Add("Central · Claude, Codex e sites", null, (_, _) => OpenCentral());
+        menu.Items.Add("Rotina · tarefas e lembretes", null, (_, _) => OpenTodo());
+        menu.Items.Add("Configurações…", null, (_, _) => OpenSettings());
+        menu.Items.Add("Créditos criativos · conectar e configurar", null, (_, _) => OpenCredits());
+        _pinItem = new ToolStripMenuItem("Sempre visível", null, (_, _) =>
         {
-            _form.AlwaysOnTop = !_form.AlwaysOnTop;
+            _form.TopMost = !_form.TopMost;
             _pinItem!.Checked = _form.TopMost;
+            _form.Invalidate();
         });
         menu.Items.Add(_pinItem);
-        _notifyItem = new ToolStripMenuItem(L.T("Avisar quando a cota renovar", "Notify when the limit resets"), null, (_, _) =>
+        _notifyItem = new ToolStripMenuItem("Avisar quando a cota renovar", null, (_, _) =>
         {
             _settings.NotifyRenewals = !_settings.NotifyRenewals;
             _settings.Save();
@@ -126,35 +120,15 @@ internal sealed class MonitorContext : ApplicationContext
         }) { Checked = _settings.NotifyRenewals };
         menu.Items.Add(_notifyItem);
         ToolStripMenuItem? dockItem = null;
-        dockItem = new ToolStripMenuItem(L.T("Barra lateral na borda da tela", "Edge bar"), null, (_, _) =>
+        dockItem = new ToolStripMenuItem("Barra lateral na borda da tela", null, (_, _) =>
         {
             _settings.SideDock = !_settings.SideDock;
             _settings.Save();
             dockItem!.Checked = _settings.SideDock;
-            ApplyDockStyle();
+            if (_settings.SideDock) { _dock.Show(); UpdateDisplay(); } else _dock.Hide();
         }) { Checked = _settings.SideDock };
         menu.Items.Add(dockItem);
-        ToolStripMenuItem? notchItem = null;
-        notchItem = new ToolStripMenuItem(L.T("Barra minimalista", "Minimal bar"), null, (_, _) => SwitchDockStyle())
-        { Checked = UseNotch };
-        menu.Items.Add(notchItem);
-        ToolStripMenuItem? pinBarItem = null;
-        pinBarItem = new ToolStripMenuItem(L.T("Fixar a barra (mantê-la aberta)", "Pin the bar (keep it open)"), null, (_, _) =>
-        {
-            _settings.WidgetPinned = !_settings.WidgetPinned;
-            _settings.Save();
-            pinBarItem!.Checked = _settings.WidgetPinned;
-            ApplyDockPlacement(); // re-evaluates both bars with the new setting
-        }) { Checked = _settings.WidgetPinned };
-        menu.Opening += (_, _) => pinBarItem!.Checked = _settings.WidgetPinned;
-        menu.Items.Add(pinBarItem);
-        var miniItem = new ToolStripMenuItem(L.T("Mini monitor (tela secundária)", "Mini monitor (second screen)"));
-        miniItem.DropDown.Renderer = menu.Renderer;
-        if (miniItem.DropDown is ToolStripDropDownMenu miniDrop) { miniDrop.ShowImageMargin = false; miniDrop.ShowCheckMargin = true; }
-        miniItem.DropDownOpening += (_, _) => BuildMiniMenu(miniItem);
-        miniItem.DropDownItems.Add("…");
-        menu.Items.Add(miniItem);
-        _weatherItem = new ToolStripMenuItem(L.T("Clima real na janela (Open-Meteo)", "Real weather in the window (Open-Meteo)"), null, (_, _) =>
+        _weatherItem = new ToolStripMenuItem("Clima real na janela (Open-Meteo)", null, (_, _) =>
         {
             if (_settings.Latitude is null) { _ = ChooseCityAsync(); return; }
             _settings.WeatherEnabled = !_settings.WeatherEnabled;
@@ -165,357 +139,1214 @@ internal sealed class MonitorContext : ApplicationContext
         menu.Items.Add(_weatherItem);
         menu.Items.Add(_cityItem);
         menu.Items.Add(new ToolStripSeparator());
-        var startupItem = new ToolStripMenuItem(L.T("Iniciar com o Windows", "Start with Windows"), null, (sender, _) =>
+        var startupItem = new ToolStripMenuItem("Iniciar com o Windows", null, (sender, _) =>
         {
             var item = (ToolStripMenuItem)sender!;
             Startup.Set(!Startup.IsEnabled);
             item.Checked = Startup.IsEnabled;
         });
         menu.Items.Add(startupItem);
-        // Language switcher: the label is bilingual so it can be found in either language.
-        var languageItem = new ToolStripMenuItem("Idioma / Language");
-        for (var i = 0; i < L.Choices.Length; i++)
-        {
-            var choice = L.Choices[i];
-            languageItem.DropDownItems.Add(new ToolStripMenuItem(L.ChoiceLabels[i], null, (_, _) => ChangeLanguage(choice))
-            {
-                Checked = string.Equals(_settings.Language, choice, StringComparison.OrdinalIgnoreCase)
-            });
-        }
-        menu.Items.Add(languageItem);
-        menu.Items.Add(L.T("Ajuda e documentação", "Help and documentation"), null, (_, _) => L.OpenDocs());
+        menu.Items.Add("Histórico e custos", null, (_, _) => OpenHistory());
         menu.Items.Add(new ToolStripSeparator());
-        var powerImage = LucideIcons.Create("power", 20, Color.FromArgb(255, 172, 188));
-        var power = new ToolStripMenuItem("", powerImage, (_, _) => Exit())
-        {
-            AccessibleName = L.T("Desligar o QuotaDesk", "Quit QuotaDesk"), ToolTipText = L.T("Desligar o QuotaDesk", "Quit QuotaDesk")
-        };
-        power.Disposed += (_, _) => powerImage.Dispose();
-        menu.ShowItemToolTips = true;
-        menu.Items.Add(power);
+        menu.Items.Add("Sair", null, (_, _) => Exit());
         menu.Opening += (_, _) => startupItem.Checked = Startup.IsEnabled;
         menu.Opening += (_, _) =>
         {
             _pinItem.Checked = _form.TopMost;
-            notchItem.Checked = UseNotch;
             _notifyItem.Checked = _settings.NotifyRenewals;
+            dockItem.Checked = _settings.SideDock;
             _weatherItem.Checked = _settings.WeatherEnabled;
-            _cityItem.Text = L.T($"Cidade do clima: {_settings.City ?? "definir…"}", $"Weather city: {_settings.City ?? "set…"}");
+            _cityItem.Text = $"Cidade do clima: {_settings.City ?? "definir…"}";
+            // The weather is the rooms' window: without rooms (Moderno, only the cards) it has nothing to show.
+            _weatherItem.Visible = _cityItem.Visible = PanelSound.Rooms;
         };
 
-        _icon = new NotifyIcon { Text = AppPaths.Title, ContextMenuStrip = menu, Visible = true };
-        _icon.DoubleClick += (_, _) => Open();
-        _icon.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left && _form.Visible) _form.Activate(); };
-        _icon.BalloonTipClicked += (_, _) =>
+        foreach (var trayItem in menu.Items.OfType<ToolStripMenuItem>()) trayItem.Padding = new Padding(2, 6, 10, 6);
+        _icon = new NotifyIcon { Text = "QuotaDesk", ContextMenuStrip = menu, Visible = true };
+        // while the Central exists (on screen, minimized, behind other windows or in the tray), the icon brings
+        // the Central forward; the panel never opens on top of it. Without the Central, the icon opens the panel.
+        _icon.DoubleClick += (_, _) => ShowMain();
+        _icon.MouseClick += (_, e) =>
         {
-            Open();
-            // A "waiting for you" balloon opens straight onto the list of pending items.
-            if (_balloonIsPending) _form.BeginInvoke(_form.ShowPendingList);
+            if (e.Button != MouseButtons.Left) return;
+            if (CentralOpen) OpenCentral();
+            else if (_form.Visible) _form.Activate();
         };
-        _icon.BalloonTipClosed += (_, _) => _balloonIsPending = false;
-        // The panel and the edge widget can both be topmost; the widget stays above the panel it summarizes.
-        _form.Activated += (_, _) => RaiseEdgeWidgets();
+        _icon.BalloonTipClicked += (_, _) => OpenNotice(ToolToast.Shown);
+        NoticePopup.Clicked = OpenNotice;
+#if WITH_CENTRAL
+        ApplyHabblaudNotices();
+        _t3WaitsTimer = new System.Threading.Timer(_ => T3Waits.Tick(), null, 4000, 2000);
+#endif
 
-        // Countdown texts and state timeouts only need a slow tick.
+        // Countdown texts and state timeouts go through the single generation-scoped collector off the UI thread.
         _clockTimer = new System.Windows.Forms.Timer { Interval = 5_000 };
-        _clockTimer.Tick += (_, _) => UpdateDisplay();
+        _clockTimer.Tick += (_, _) => RequestCollect(delayMs: 0, watchdog: true);
         _clockTimer.Start();
-        _dock.OpenRequested += Open;
-        _dock.SettingsChanged += () => { _settings.Save(); _launcher?.RefreshDisplays(); };
-        _dock.PlacementChanged += (device, edge) =>
-        {
-            _settings.WidgetDevice = device;
-            _settings.WidgetEdge = edge;
-            _settings.Save();
-        };
-        _notch.OpenRequested += Open;
-        _notch.StyleSwitchRequested += SwitchDockStyle;
-        _notch.SettingsChanged += () => { _settings.Save(); _launcher?.RefreshDisplays(); };
-        _notch.PlacementChanged += (device, edge) =>
-        {
-            _settings.WidgetDevice = device;
-            _settings.WidgetEdge = edge;
-            _settings.Save();
-        };
+        _dock.OpenRequested += () => { if (CentralOpen) { OpenCentral(); return; } UpdateDisplay(); UpdatePc(); _form.ShowCentered(); RefreshStaleSources(TimeSpan.FromSeconds(45)); };
         ModelChoice.Selected = _settings.AntigravityModel;
+        CreditChoice.LoadShown(_settings.CreativeServices);
+        CreditChoice.LoadCentral(_settings.CentralServices);
+        CreditChoice.Selected = CreditChoice.Options.Contains(_settings.CreativeProvider) ? _settings.CreativeProvider! : CreditChoice.Options[0];
+        CreditChoice.Persist = PersistCreditChoice;
+        CreditChoice.Changed += CreditSelectionChanged;
+        CreditChoice.ShownChanged += CreditServicesChanged;
         ModelChoice.Changed += () =>
         {
-            _settings.AntigravityModel = ModelChoice.Selected;
-            _settings.Save();
-            UpdateDisplay();
+            // The Antigravity reader picks the active group on a worker thread (and inside its lock): the panel and
+            // the tray are only touched on the window's thread.
+            void Apply()
+            {
+                if (_exiting || _form.IsDisposed) return;
+                _settings.AntigravityModel = ModelChoice.Selected;
+                _settings.Save();
+                UpdateDisplay();
+            }
+            if (_form.IsHandleCreated)
+            {
+                if (!_form.InvokeRequired) { Apply(); return; }
+                try { _form.BeginInvoke(Apply); }
+                catch (InvalidOperationException) { }
+                return;
+            }
+            // No window handle yet: the UI thread's own context, never Apply on the worker thread.
+            if (Environment.CurrentManagedThreadId == _uiThread) Apply();
+            else if (_uiContext is { } ui) ui.Post(_ => Apply(), null);
+            else
+            {
+                // No UI context either: deferred until the window has its handle, then run on its thread.
+                // Apply reads the choice at that moment, so a later pick is not overwritten by this one.
+                EventHandler? once = null;
+                once = (_, _) => { _form.HandleCreated -= once; try { _form.BeginInvoke(Apply); } catch (InvalidOperationException) { } };
+                _form.HandleCreated += once;
+                if (_form.IsHandleCreated) once(_form, EventArgs.Empty);
+            }
         };
-        ApplyDockPlacement();
-        ApplyDockStyle();
-        _mini.Attach(_settings);
-        _serial.Attach(_settings);
-        // A USB display that connects or sleeps changes the screen list: follow it.
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaysChanged;
-        ApplyMini();
-        ApplyRefreshTimer();
+        if (_settings.SideDock) _dock.Show();
+        _form.PcDetailsRequested += OpenPcDetails;
+        _form.SweepRequested += OpenCleanupTool;
+        _form.TodoToggleRequested += ToggleTodo;
+        _form.TodoOpenRequested += OpenTodo;
+        _form.CentralRequested += () => OpenCentral();
+        FocusTimer.Finished += FocusFinished;
+        FocusTimer.Changed += () => { if (!_exiting && !_form.IsDisposed && _form.Visible) _form.InvalidateTodoCard(); };
+        _dock.TodoOpenRequested += OpenTodo;
+        ApplyTodo();
+        if (_settings.PanelFree && _settings is { PanelWidth: > 200, PanelHeight: > 200 })
+        {
+            var saved = new Rectangle(_settings.PanelX, _settings.PanelY, _settings.PanelWidth, _settings.PanelHeight);
+            if (Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(Rectangle.Inflate(saved, -40, -40)))) _form.RestoreFreeBounds(saved);
+        }
+        _form.FreeBoundsChanged += SavePanelBounds;
+        _form.EmptyTrashRequested += OpenCleanup;
+        ApplyPcName();
+        _dock.PcDetailsRequested += OpenPcDetails;
+        _dock.WatchingChanged += () => { ApplyPcForeground(); ApplyForeground(); };
+        _form.VisibleChanged += (_, _) => ApplyPcForeground();
+        ApplyPcMonitor();
+        StartExtras();
         UpdateDisplay();
         _ = RefreshAllAsync(true);
         if (showSignal is not null)
             _showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) =>
             {
-                try { if (!_exiting) _form.BeginInvoke(Open); } catch (InvalidOperationException) { }
+                try { if (!_exiting) _form.BeginInvoke(ShowMain); } catch (InvalidOperationException) { }
             }, null, Timeout.Infinite, false);
-        if (launcherSignal is not null)
-            _launcherWait = ThreadPool.RegisterWaitForSingleObject(launcherSignal, (_, _) =>
+        if (openNow) _form.BeginInvoke(ShowMain);
+        if (_settings.IsNew) _form.BeginInvoke(OpenWelcome);
+        if (centralSignal is not null)
+            _centralWait = ThreadPool.RegisterWaitForSingleObject(centralSignal, (_, _) =>
             {
-                try { if (!_exiting) _form.BeginInvoke(ShowLauncher); } catch (InvalidOperationException) { }
+                try { if (!_exiting) _form.BeginInvoke(() => OpenCentral()); } catch (InvalidOperationException) { }
             }, null, Timeout.Infinite, false);
-        if (openNow) Open();
-        if (launcherNow) ShowLauncher();
+        if (centralNow) _form.BeginInvoke(() => OpenCentral());
     }
 
-    private void UpdateForeground()
+    private bool AnyQuotaUiVisible =>
+        _form.Visible || _dock.Watching
+#if WITH_CENTRAL
+        || _central is { IsDisposed: false, Visible: true, WindowState: not FormWindowState.Minimized }
+#endif
+        ;
+
+    private DateTimeOffset _lastWatchdog = DateTimeOffset.MinValue;
+    private ActivityState[]? _lastStates;
+
+    private void ApplyForeground()
     {
-        foreach (var source in _sources)
-            try { source.SetForeground(_form.Visible || _mini.Visible || _serial.Connected); } catch { /* A disconnected provider cannot block the others. */ }
+        var visible = AnyQuotaUiVisible;
+        foreach (var source in _sources) source.SetForeground(visible);
+        if (visible) RefreshStaleSources(TimeSpan.FromSeconds(45));
     }
 
-    private void OnDisplaysChanged(object? sender, EventArgs e)
+    /// <summary>
+    /// Lightweight background check: refreshes any tool that is stale, had an error, crossed a reset window or just
+    /// finished working, without spawning processes when everything is fresh and idle.
+    /// </summary>
+    private void WatchdogRefresh(IReadOnlyList<AgentStatus>? read = null)
+    {
+        if (_exiting) return;
+        var now = DateTimeOffset.Now;
+        var statuses = (read is { } r && r.Count == _sources.Count ? _sources.Zip(r) : _sources.Select(s => (s, s.GetStatus(now))))
+            .Select(x => (Source: x.Item1, Status: x.Item2)).ToArray();
+        var curStates = statuses.Select(x => x.Status.State).ToArray();
+        var prevStates = _lastStates;
+        _lastStates = curStates;
+
+        // Immediate refresh when any tool transitions out of Working (a task just completed).
+        if (prevStates is not null && prevStates.Length == curStates.Length)
+        {
+            for (var i = 0; i < statuses.Length; i++)
+            {
+                if (prevStates[i] == ActivityState.Working && curStates[i] != ActivityState.Working)
+                {
+                    var finished = statuses[i].Source;
+                    _ = Task.Run(() => finished.RefreshQuotaAsync(false));   // its first steps read disk or start a process: not on the window's thread
+                }
+            }
+        }
+
+        if (now - _lastWatchdog < TimeSpan.FromSeconds(30)) return;
+        _lastWatchdog = now;
+        var maxAge = AnyQuotaUiVisible ? TimeSpan.FromSeconds(60) : TimeSpan.FromMinutes(3);
+        foreach (var (source, status) in statuses)
+        {
+            var q = status.Quota;
+            var expiredWindow = q.Windows.Any(w => w.Waiting || w.ResetsAt is { } r && r <= now);
+            var needsRefresh = expiredWindow
+                || status.State == ActivityState.Working
+                || q.Stale
+                || q.Error is not null
+                || q.UpdatedAt is null
+                || now - q.UpdatedAt.Value >= maxAge;
+            if (needsRefresh) _ = Task.Run(() => source.RefreshQuotaAsync(false));
+        }
+    }
+
+    private int _staleCheck;
+    private bool _lastCentralQuotaVisible;
+
+    /// <summary>
+    /// Off the window's thread, one at a time: awaits all triggered refreshes before releasing the gate,
+    /// and uses the collector's cached snapshot first to avoid redundant directory walks on UI visibility changes.
+    /// </summary>
+    private void RefreshStaleSources(TimeSpan maxAge)
+    {
+        if (_exiting || Interlocked.Exchange(ref _staleCheck, 1) == 1) return;
+        var sources = _sources.ToArray();
+        var cachedRaw = _lastValidRaw;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var now = DateTimeOffset.Now;
+                var cached = cachedRaw.Count == sources.Length ? cachedRaw : null;
+                var refreshes = new List<Task>();
+                for (var i = 0; i < sources.Length; i++)
+                {
+                    if (_exiting) return;
+                    var source = sources[i];
+                    var q = cached is not null ? cached[i].Quota : source.GetStatus(now).Quota;
+                    if (q.Stale || q.Error is not null || q.UpdatedAt is null || now - q.UpdatedAt.Value >= maxAge || q.Windows.Any(w => w.Waiting || w.ResetsAt is { } r && r <= now))
+                        refreshes.Add(source.RefreshQuotaAsync(false));
+                }
+                if (refreshes.Count > 0) await Task.WhenAll(refreshes).ConfigureAwait(false);
+            }
+            catch (Exception ex) { ErrorLog.Write("refresh", ex); }
+            finally { Volatile.Write(ref _staleCheck, 0); }
+        });
+    }
+
+    // ---------------------------------------------------------------- the computer (CPU, GPU, memory, drives, renders)
+
+    private PcMonitor? _pc;
+    private PcDetailsForm? _pcDetails;
+    private PcLimits PcLimitsNow => new(_settings.PcGpuTempLimit, _settings.PcCpuTempLimit, _settings.PcRamLimit, _settings.PcDiskFreeGb);
+
+    /// <summary>Starts or stops the reading according to Settings → PC; off means no counters, no timer, no card.</summary>
+    private void ApplyPcMonitor()
+    {
+        if (_settings.PcMonitor && _pc is null)
+        {
+            _pc = new PcMonitor(_settings);
+            _pc.Changed += () =>
+            {
+                if (_exiting) return;
+                try { _form.BeginInvoke(UpdatePc); } catch (InvalidOperationException) { }
+            };
+            _pc.Notice += (title, text, warning) =>
+            {
+                if (_exiting) return;
+                try { _form.BeginInvoke(() => { var kind = title.Contains("falhou") ? NoticeKind.RenderFailed : title.Contains("concluída") ? NoticeKind.RenderDone : NoticeKind.PcAlert;
+                    NoticeSound.Play(kind == NoticeKind.RenderFailed ? NoticeSound.Kind.RenderFailed : kind == NoticeKind.RenderDone ? NoticeSound.Kind.RenderDone : NoticeSound.Kind.PcAlert);
+                    ToolToast.Notice(_icon, kind, "QuotaDesk · " + title, text, warning ? ToolTipIcon.Warning : ToolTipIcon.Info); ToPhone(title, text); }); }
+                catch (InvalidOperationException) { }
+            };
+            ApplyPcForeground();
+        }
+        else if (!_settings.PcMonitor && _pc is not null)
+        {
+            _pc.Dispose();
+            _pc = null;
+            if (_pcDetails is { IsDisposed: false }) _pcDetails.Close();
+        }
+        UpdatePc();
+    }
+
+    /// <summary>2-second readings only while some QuotaDesk window is showing them.</summary>
+    private void ApplyPcForeground()
+    {
+        if (_pc is null) return;
+        _pc.Foreground = _form.Visible || _dock.Watching || _pcDetails is { IsDisposed: false, Visible: true, WindowState: not FormWindowState.Minimized };
+    }
+
+    private void UpdatePc()
     {
         if (_exiting || _form.IsDisposed) return;
-        try { _form.BeginInvoke(() => { ApplyMini(); ApplyDockPlacement(); _launcher?.RefreshDisplays(); }); } catch (InvalidOperationException) { }
+        var enabled = _pc is not null;
+        var current = _pc?.Current;
+        // The history is only drawn in open windows; in the tray nothing copies it.
+        var watched = _form.Visible || _dock.Watching || _pcDetails is { IsDisposed: false, Visible: true };
+        IReadOnlyList<PcSample> history = watched ? _pc?.History() ?? [] : [];
+        var limits = PcLimitsNow;
+        _form.ShowPc(enabled, current, history, limits);
+        QuotaBoard.PublishPc(current);
+        _dock.ShowPc(enabled, current, history, limits);
+        if (_pcDetails is { IsDisposed: false, Visible: true }) _pcDetails.ShowData(current, history, limits);
     }
 
-    private (bool, bool) _appliedDock;
-
-    private bool UseNotch => !string.Equals(_settings.DockStyle, "classic", StringComparison.OrdinalIgnoreCase);
-
-    private void SwitchDockStyle()
+    /// <summary>Remembers where the user left the panel (normal state only; a maximized panel keeps its last free size).</summary>
+    private void SavePanelBounds()
     {
-        _settings.DockStyle = UseNotch ? "classic" : "notch";
+        if (_exiting) return;
+        if (!_form.FreeSize) { if (_settings.PanelFree) { _settings.PanelFree = false; _settings.Save(); } return; }
+        if (_form.WindowState != FormWindowState.Normal) return;
+        var b = _form.Bounds;
+        if (_settings.PanelFree && (_settings.PanelX, _settings.PanelY, _settings.PanelWidth, _settings.PanelHeight) == (b.X, b.Y, b.Width, b.Height)) return;
+        (_settings.PanelFree, _settings.PanelX, _settings.PanelY, _settings.PanelWidth, _settings.PanelHeight) = (true, b.X, b.Y, b.Width, b.Height);
         _settings.Save();
-        ApplyDockStyle();
     }
 
-    /// <summary>Shows the edge widget in the chosen look (notch or classic strip) and hides the other one.</summary>
-    private void ApplyDockStyle()
-    {
-        if (_exiting) return;
-        _appliedDock = (_settings.SideDock, UseNotch);
-        if (!_settings.SideDock) { _dock.Hide(); _notch.Hide(); return; }
-        ApplyDockPlacement();
-        if (UseNotch) { _dock.Hide(); _notch.Show(); }
-        else { _notch.Hide(); _dock.Show(); }
-        UpdateDisplay();
-    }
+    // ---------------------------------------------------------------- the routine (tasks, reminders, goals)
 
-    private void ApplyDockPlacement()
-    {
-        _dock.Attach(_settings);
-        _notch.Attach(_settings);
-        var screens = Screen.AllScreens;
-        var screen = screens.FirstOrDefault(s => s.DeviceName == _settings.WidgetDevice) ??
-            Screen.PrimaryScreen ?? Screen.FromControl(_form);
-        var edge = Enum.IsDefined(_settings.WidgetEdge) ? _settings.WidgetEdge : WidgetEdge.Right;
-        _dock.Place(screen, edge);
-        _notch.Place(screen, edge);
-    }
+    private TodoStore? _todo;
+    private TodoForm? _todoForm;
+    private long _lastCheck;
 
-    /// <summary>Shows the mini-monitor skin on its display when enabled and connected; hides it otherwise.</summary>
-    private bool _appliedMini;
-
-    private void ApplyMini()
+    /// <summary>Starts or stops the routine according to Settings → Geral.</summary>
+    private void ApplyTodo()
     {
-        _appliedMini = _settings.MiniScreen;
-        if (_exiting) return;
-        var screen = _settings.MiniScreen ? MiniScreenForm.FindScreen(_settings) : null;
-        if (screen is null)
+        TodoDay.TurnHour = _settings.TodoDayTurnHour;
+        if (_settings.TodoEnabled && _todo is null)
         {
-            if (_mini.Visible) _mini.Hide();
-        }
-        else
-        {
-            _mini.Place(screen);
-            if (!_mini.Visible) _mini.Show();
-            _mini.ShowData(Collect(_sources));
-        }
-        // Without a display of that size (and none chosen by name), look for a 3.5" USB serial screen instead.
-        if (_settings.MiniScreen && screen is null && _settings.MiniScreenDevice is null)
-        {
-            _serial.ShowData(Collect(_sources));
-            _serial.Start();
-        }
-        else _serial.Stop();
-        UpdateForeground();
-    }
-
-    private void BuildMiniMenu(ToolStripMenuItem root)
-    {
-        root.DropDownItems.Clear();
-        root.DropDownItems.Add(new ToolStripMenuItem(L.T("Ligado", "On"), null, (_, _) =>
-        {
-            _settings.MiniScreen = !_settings.MiniScreen;
-            _settings.Save();
-            ApplyMini();
-            if (_settings.MiniScreen && !_mini.Visible && !_serial.Connected)
-                MessageBox.Show(L.T("Não encontrei o mini monitor. Conecte o cabo e escolha a tela na lista (Mini monitor › Tela). Telas USB-C de 3,5\" que só aparecem como porta serial são detectadas sozinhas.",
-                    "Mini monitor not found. Connect the cable and pick the screen in the list (Mini monitor › Screen). 3.5\" USB-C screens that only show up as a serial port are detected automatically."), "QuotaDesk");
-        }) { Checked = _settings.MiniScreen });
-        root.DropDownItems.Add(new ToolStripSeparator());
-        root.DropDownItems.Add(new ToolStripMenuItem(L.T("Tela: detectar sozinho (320×480 ou 480×320)", "Screen: detect automatically (320×480 or 480×320)"), null, (_, _) =>
-        {
-            _settings.MiniScreenDevice = null;
-            _settings.Save();
-            ApplyMini();
-        }) { Checked = _settings.MiniScreenDevice is null });
-        foreach (var screen in Screen.AllScreens)
-        {
-            var device = screen.DeviceName;
-            var item = new ToolStripMenuItem(L.T("Tela: ", "Screen: ") + MiniScreenForm.Describe(screen), null, (_, _) =>
+            _todo = new TodoStore();
+            _todo.Changed += () =>
             {
-                _settings.MiniScreenDevice = device;
-                _settings.Save();
-                ApplyMini();
-            }) { Checked = _settings.MiniScreenDevice == device };
-            // Never cover the screen where the work happens by accident.
-            if (screen.Primary) item.ToolTipText = L.T("É a sua tela principal: o mini painel a cobriria por inteiro.", "This is your main screen: the mini panel would cover all of it.");
-            root.DropDownItems.Add(item);
+                if (_exiting) return;
+                try { _form.BeginInvoke(UpdateTodo); } catch (InvalidOperationException) { }
+            };
         }
-        root.DropDownItems.Add(new ToolStripSeparator());
-        root.DropDownItems.Add(new ToolStripMenuItem(L.T("Tela USB serial 3,5\": ", "3.5\" USB serial screen: ") + _serial.Status) { Enabled = false });
+        else if (!_settings.TodoEnabled && _todo is not null)
+        {
+            if (_todoForm is { IsDisposed: false }) _todoForm.Close();
+            _todo.Dispose();
+            _todo = null;
+        }
+        UpdateTodo();
     }
+
+    private DateOnly _todoDay;
+
+    private void UpdateTodo()
+    {
+        if (_exiting || _form.IsDisposed) return;
+        // Once per routine day the history older than 120 days is trimmed (the app may stay open for weeks).
+        if (_todo is not null && TodoDay.Today != _todoDay) { _todoDay = TodoDay.Today; _todo.Prune(_todoDay); }
+        var view = _todo is null ? TodoView.Empty : TodoView.From(_todo, DateTime.Now, _lastCheck);
+        _form.ShowTodo(_todo is not null, view);
+        PublishTodo(_todo);
+        _dock.ShowTodo(_todo is not null, view);
+    }
+
+    /// <summary>A task row on the card: check it there and then.</summary>
+    private void ToggleTodo(string id)
+    {
+        if (_todo is null) return;
+        var today = TodoDay.Today;
+        var item = _todo.All.FirstOrDefault(i => i.Id == id);
+        if (item is null) return;
+        var wasDone = item.IsDone(today);
+        _todo.Toggle(id, today, !wasDone);
+        if (!wasDone) { _lastCheck = Environment.TickCount64; TodoEvents.Emit("done", item, _settings.TodoWebhook); }
+        UpdateTodo();
+    }
+
+    /// <summary>Every tick of the clock: reminders whose time has come ring once — balloon, chime and the outside event.</summary>
+    private void RingReminders()
+    {
+        if (_todo is null || _exiting) return;
+        var due = _todo.TakeDueReminders(DateTime.Now);
+        if (due.Count == 0) return;
+        OrgVoxelOffice.NoteReminder();
+        if (_settings.TodoSound) Chime.Play();
+        foreach (var item in due) TodoEvents.Emit("reminder", item, _settings.TodoWebhook);
+        var title = due.Count == 1 ? $"Lembrete · {due[0].Time}" : $"{due.Count} lembretes";
+        ToolToast.Notice(_icon, NoticeKind.Reminder, "QuotaDesk · " + title, string.Join("\n", due.Select(i => i.Text)), ToolTipIcon.Info, 15_000);
+        ToPhone(title, string.Join("\n", due.Select(i => i.Text)), reminder: true);
+    }
+
+    /// <summary>The focus timer ran out: the chime, a balloon, the character's alarm clock; focus minutes go to the day's total.</summary>
+    private void FocusFinished(FocusTimer.Phase phase, int minutes)
+    {
+        if (_exiting) return;
+        if (phase == FocusTimer.Phase.Focus) _todo?.AddFocus(TodoDay.Today, minutes);
+        OrgVoxelOffice.NoteReminder();
+        if (_settings.TodoSound) Chime.Play();
+        var (title, text) = phase == FocusTimer.Phase.Focus
+            ? ("Foco concluído", FocusTimer.Current == FocusTimer.Phase.Break ? $"{minutes} min de foco. Agora {FocusTimer.BreakMinutes} min de descanso." : $"{minutes} min de foco. Hora de uma pausa.")
+            : ("Descanso terminou", "Pronto para a próxima sessão de foco? Abra a Rotina, aba Foco.");
+        ToolToast.Notice(_icon, NoticeKind.Reminder, "QuotaDesk · " + title, text, ToolTipIcon.Info);
+    }
+
+    /// <summary>
+    /// Every window of the app that exists once is opened and reopened through here: shown, restored when
+    /// minimized and really put in front. None of them is forced above other windows; the one clicked comes forward.
+    /// </summary>
+    internal static void BringWindowToFront(Form form)
+    {
+        if (form.IsDisposed) return;
+        if (!form.Visible) form.Show();
+        if (form.IsDisposed) return;
+        // SW_RESTORE brings a minimized window back to what it was (full screen stays full screen).
+        if (form.WindowState == FormWindowState.Minimized) ShowWindow(form.Handle, 9);
+        form.BringToFront();
+        form.Activate();
+        MonitorForm.BringToForeground(form);
+    }
+
+    private void OpenTodo()
+    {
+        if (_todo is null) return;
+        if (_todoForm is not { IsDisposed: false })
+        {
+            _todoForm = new TodoForm(_todo);
+            _todoForm.Checked += () => { _lastCheck = Environment.TickCount64; UpdateTodo(); };
+            _todoForm.FormClosed += (_, _) => _todoForm = null;
+        }
+        BringWindowToFront(_todoForm);
+    }
+
+#if WITH_CENTRAL
+    private CentralForm? _central;
+    private bool CentralInTray => _central is { IsDisposed: false, Visible: false };
+    private bool CentralOpen => _central is { IsDisposed: false };
+
+    private CentralSettings? _centralSettings;
+    private CentralSettings CentralPreferences => _centralSettings ??= CentralSettings.Load();
+
+#if PRO || SALE
+    private void OnLicenseRevoked(string message)
+    {
+        if (_exiting || _form.IsDisposed) return;
+        try
+        {
+            _form.BeginInvoke(() =>
+            {
+                AllowHabblaud(false);
+                if (_central is { IsDisposed: false }) _central.Close();
+                MessageBox.Show(_form.Visible ? _form : null, message, "QuotaDesk · Assinatura", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            });
+        }
+        catch (InvalidOperationException) { }
+    }
+#endif
+
+#if PRO || SALE
+    private bool _openingCentral;
+#endif
+
+    /// <summary>The Central: one window, kept while open and released (browser and agents) when closed.</summary>
+    private void OpenCentral(string? tab = null) => _ = OpenCentralAsync(tab);
+
+    private async Task OpenCentralAsync(string? tab = null)
+    {
+        if (_exiting || _form.IsDisposed) return;
+#if PRO || SALE
+        if (_openingCentral) return;
+        if (_central is not { IsDisposed: false })
+        {
+            _openingCentral = true;
+            try { if (!await License.EnsureProAsync(_form.Visible ? _form : null)) return; }
+            finally { _openingCentral = false; }
+            if (_exiting || _form.IsDisposed) return;
+            AllowHabblaud(true);
+        }
+#endif
+        if (_central is not { IsDisposed: false })
+        {
+            _central = new CentralForm(CentralPreferences, scene: new PanelScene(_form.SceneStripSizeOf, card => _form.FooterCard = card, (zoom, tick) => _form.SceneStrip(zoom, tick), () => _form.SceneInterval,
+                _form.FooterClick, _form.FooterWheel, _form.FooterHot) { Info = _form.FooterInfo, Revision = () => _form.SceneRevision, IsAnimated = () => _form.IsSceneAnimated, Items = () => _form.CardCount, Rooms = () => _form.FooterHasRooms, CardAt = _form.FooterCardAt, CardBounds = _form.FooterCardBounds });
+            _central.FormClosed += (_, e) =>
+            {
+                _central = null;
+                _lastCentralQuotaVisible = false;
+                _settingsForm?.RefreshCentralTabs();
+                // The X of the Central goes back to the panel: closing it must not leave nothing on screen.
+                // Not when Windows is shutting down or signing out.
+                if (!_exiting && e.CloseReason == CloseReason.UserClosing && !_form.IsDisposed) try { _form.BeginInvoke(Open); } catch (InvalidOperationException) { }
+                try { ReleaseAfterCentral(); } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) { }
+            };
+            // "To the tray": the Central and the panel leave the screen; the tray icon brings the Central back.
+            _central.TrayRequested += () => { _central?.Hide(); if (_form.Visible) _form.Hide(); };
+            void CentralVisibilityChanged()
+            {
+                var shown = _central is { IsDisposed: false, Visible: true, WindowState: not FormWindowState.Minimized };
+                if (shown == _lastCentralQuotaVisible) return;
+                _lastCentralQuotaVisible = shown;
+                ApplyForeground();
+            }
+            _central.VisibleChanged += (_, _) => CentralVisibilityChanged();
+            _central.SizeChanged += (_, _) => CentralVisibilityChanged();   // minimized or restored only, never on drag pixels
+            // The Central's gear: the characters on or off (same setting as Settings → Aparência) and the way to the rest.
+            _central.CardsOnlyGet = () => _settings.CardsOnly || _settings.PanelStyle == "modern";
+            _central.PcCardName = () => PcText.MachineName(_settings.PcName);
+            _central.CardsPositionChanged = () => _settingsForm?.RefreshAppearanceCards();
+            _central.CardsOnlySet = on => { _settings.CardsOnly = on; _settings.Save(); _form.CardsOnly = on; StyleChanged(); };
+            _central.OpenAppSettings = OpenSettings;
+            _central.OpenPanel = Open;
+            _central.HabblaudNoticesSwitch = HabblaudSwitched;
+            // What the panel does, also from the Central, without closing it.
+            _central.RefreshQuotas = () => _ = RefreshFromPanelAsync();
+            _central.QuotasRefreshing = () => _panelRefreshing;
+            _central.QuotasTip = () => _form.RefreshTip.Replace(" (F5)", "").Replace("clique ou F5", "clique");   // F5 reloads the page there
+            _central.OpenRoutine = OpenTodo;
+            _central.OpenCreditsWindow = OpenCredits;
+            _central.OpenHistoryWindow = () => OpenHistory();
+            _central.OpenCleanupWindow = OpenCleanupTool;
+            _central.OpenTrashWindow = OpenCleanup;
+            // While the Central shows the rooms in its footer, the hidden panel keeps their art.
+            _form.SceneBorrowed = () => _central is { IsDisposed: false, Visible: true, SceneShown: true } c && c.WindowState != FormWindowState.Minimized;
+            _central.Show();
+            _central?.QuotasChanged();   // a reading may be running already
+        }
+        if (!_central.Visible) _central.Show();
+        // Restored before the tab is chosen, so the page is sized for the real window.
+        if (_central.WindowState == FormWindowState.Minimized) ShowWindow(_central.Handle, 9);
+        if (tab == CentralForm.HabblaudId) _central.OpenHabblaud();
+        else if (tab is not null) _central.Select(tab);
+        BringWindowToFront(_central);
+        ApplyForeground();
+        // The Central takes the panel's place (its rooms and cards are along the Central's bottom): one window at a time.
+        // Closing the Central leaves QuotaDesk in the tray; the icon opens the panel again.
+        if (_form.Visible) _form.Hide();
+    }
+#else
+    private static bool CentralInTray => false;
+    private static bool CentralOpen => false;
+
+    /// <summary>Community open-source build: explains the Supporter plan (R$ 9,99/mês) that unlocks Central, Mesa and Arsenal.</summary>
+    private void OpenCentral(string? tab = null)
+    {
+        if (_exiting) return;
+        // Only information: one window, not modal, that can be minimized.
+        if (_supporterInfo is not { IsDisposed: false })
+        {
+            _supporterInfo = new SupporterDialog(withActivation: false);
+            _supporterInfo.FormClosed += (_, _) => _supporterInfo = null;
+        }
+        BringWindowToFront(_supporterInfo);
+    }
+
+    private SupporterDialog? _supporterInfo;
+#endif
+
+    private void ReleaseAfterCentral()
+    {
+        if (_exiting || _form.IsDisposed) return;
+        _form.ReleaseSceneIfHidden();
+        _ = Task.Run(() => GC.Collect(2, GCCollectionMode.Optimized, blocking: false));
+    }
+
+    private void ApplyPcName()
+    {
+        var name = PcText.MachineName(_settings.PcName);
+        _form.PcName = name;
+        _dock.PcName = name;
+        _form.Invalidate();
+    }
+
+    private string CleanupFolderNow => string.IsNullOrWhiteSpace(_settings.CleanupFolder) ? DiskCleanup.DefaultFolder : _settings.CleanupFolder!;
+
+    /// <summary>Broom button: Claude Code does the judging, in a terminal the user watches; QuotaDesk only opens it.</summary>
+    private void StartSweep()
+    {
+        var folder = CleanupFolderNow;
+        IWin32Window owner = _cleanupTool is { IsDisposed: false, Visible: true } ? _cleanupTool : _form;   // the panel is hidden while the Central is open
+        if (DiskCleanup.FolderProblem(folder) is { } problem)
+        {
+            MessageBox.Show(owner, problem + "\n\nDefina a pasta de revisão em settings.json (CleanupFolder).", "QuotaDesk · varredura", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (!DiskCleanup.HasClaudeCli)
+        {
+            // No "claude" command on this computer (the desktop app alone does not install it): hand the request
+            // over through the clipboard instead of failing.
+            var prompt = DiskCleanup.SweepPrompt(folder);
+            if (prompt is not null) try { Clipboard.SetText(prompt); } catch (System.Runtime.InteropServices.ExternalException) { prompt = null; }
+            MessageBox.Show(owner, prompt is null
+                    ? "O comando \"claude\" não está instalado e não consegui copiar o pedido da varredura."
+                    : "O comando \"claude\" (Claude Code no terminal) não está instalado neste computador.\n\n" +
+                      $"Copiei o pedido da varredura. Abra uma conversa do Claude Code na pasta {Path.GetPathRoot(folder)} e cole (Ctrl+V).\n\n" +
+                      "Para o botão abrir sozinho, instale o Claude Code no terminal: npm install -g @anthropic-ai/claude-code",
+                "QuotaDesk · varredura", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        // The request also goes to the clipboard: if Claude opens without starting (first run, a login screen in the
+        // way), pasting it gets the sweep going.
+        var request = DiskCleanup.SweepPrompt(folder);
+        if (request is not null) try { Clipboard.SetText(request); } catch (System.Runtime.InteropServices.ExternalException) { request = null; }
+        var drive = Path.GetPathRoot(folder);
+        var answer = MessageBox.Show(owner,
+            $"A varredura procura no disco {drive} o que não é mais usado (renders antigos, caches, cópias) para você liberar espaço.\n\n" +
+            "Como funciona:\n" +
+            "1. Abre uma janela de terminal com o Claude Code, que já começa sozinho. Pode levar alguns minutos e usa a cota do Claude.\n" +
+            "2. Ele mostra uma lista do que achou, com tamanho e motivo, e pergunta se pode mover.\n" +
+            "3. Você responde ali mesmo, escrevendo. Exemplos: \"pode mover tudo\" ou \"não mova o item 3\".\n" +
+            $"4. O que você aprovar vai para {folder}. Nada é apagado: para apagar de vez, use depois a lixeira do QuotaDesk.\n\n" +
+            (request is null ? "" : "Se o Claude abrir parado, sem começar: clique na janela dele, cole com Ctrl+V e aperte Enter (o pedido já está copiado).\n\n") +
+            "Abrir agora?",
+            "QuotaDesk · varredura", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
+        if (answer != DialogResult.OK) return;
+        if (DiskCleanup.StartSweep(folder) is { } error)
+            MessageBox.Show(owner, error, "QuotaDesk · varredura", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+    }
+
+    /// <summary>Broom button: the cleanup window; asking Claude Code (the old sweep) is a small action inside it.</summary>
+    private CleanupForm? _cleanupTool;
+    private void OpenCleanupTool()
+    {
+        if (_cleanupTool is not { IsDisposed: false })
+        {
+            _cleanupTool = new CleanupForm(StartSweep, () => CleanupFolderNow);
+            _cleanupTool.FormClosed += (_, _) => { _cleanupTool = null; UpdatePc(); };
+        }
+        BringWindowToFront(_cleanupTool);
+    }
+
+    /// <summary>Bin button: the dialog measures, lists and asks; it deletes nothing by itself.</summary>
+    private void OpenCleanup()
+    {
+        using var dialog = new CleanupDialog(CleanupFolderNow);
+#if WITH_CENTRAL
+        Form? owner = _form.Visible ? _form : _central is { IsDisposed: false, Visible: true } ? _central : null;
+#else
+        Form? owner = _form.Visible ? _form : null;
+#endif
+        // Above other windows only when its owner already is (the pinned panel); never on its own.
+        dialog.TopMost = owner?.TopMost == true;
+        dialog.Shown += (_, _) => MonitorForm.BringToForeground(dialog);
+        dialog.ShowDialog(owner);
+        UpdatePc();
+    }
+
+    private void OpenPcDetails()
+    {
+        if (_pc is null) return;
+        if (_pcDetails is { IsDisposed: false }) { BringWindowToFront(_pcDetails); ApplyPcForeground(); return; }
+        _pcDetails = new PcDetailsForm { PcName = PcText.MachineName(_settings.PcName) };
+        _pcDetails.FormClosed += (_, _) => { _pcDetails = null; ApplyPcForeground(); };
+        // Minimized or restored: the faster readings follow what is on screen.
+        _pcDetails.SizeChanged += (_, _) => ApplyPcForeground();
+        BringWindowToFront(_pcDetails);
+        ApplyPcForeground();
+        UpdatePc();
+    }
+
+    private object BuildBridgePayload(DateTimeOffset now)
+    {
+        var agents = Collect(_sources);
+        var sky = _sky.Current(now.LocalDateTime);
+        static string Hex(Color c) => $"#{c.R:x2}{c.G:x2}{c.B:x2}";
+        static object MapWindow(LimitWindow w) => new
+        {
+            label = w.Label,
+            group = w.Group,
+            kind = w.Kind switch
+            {
+                WindowKind.FiveHour => "five_hour",
+                WindowKind.Weekly => "weekly",
+                WindowKind.Monthly => "monthly",
+                _ => "other"
+            },
+            usedPercent = w.UsedPercent,
+            resetsAtMs = w.ResetsAt?.ToUnixTimeMilliseconds(),
+            resetEstimated = w.ResetEstimated,
+            resetHint = w.ResetHint,
+            startsAtMs = w.StartsAt?.ToUnixTimeMilliseconds()
+        };
+
+        var providers = agents.Select(a =>
+        {
+            var look = Theme.Look(a.Id);
+            var isAg = a.Id == "antigravity";
+            var isCr = a.Id == "creative";
+            var selectedGroup = isAg ? ModelChoice.Current(a)?.Group ?? ModelChoice.Selected : null;
+            var allWins = a.Quota.Windows.Select(MapWindow).ToArray();
+            var visibleWins = isAg && selectedGroup is { Length: > 0 }
+                ? a.Quota.Windows.Where(w => (w.Group ?? w.Label) == selectedGroup).Select(MapWindow).ToArray()
+                : allWins;
+            var credits = a.Quota.Credits is { } c
+                ? new
+                {
+                    available = c.Available,
+                    allowance = c.Allowance,
+                    used = c.Used,
+                    usedEstimated = c.UsedEstimated,
+                    availableLine = c.AvailableLine,
+                    usedLine = c.UsedLine
+                }
+                : null;
+            return (object)new
+            {
+                id = a.Id,
+                name = a.Name,
+                accent = Hex(look.Accent),
+                state = a.State switch
+                {
+                    ActivityState.Working => "working",
+                    ActivityState.Waiting => "waiting",
+                    ActivityState.Idle => "idle",
+                    _ => "unknown"
+                },
+                stateLabel = StateText.Label(a.State),
+                stateEstimated = a.StateEstimated,
+                stateDetail = a.StateDetail,
+                stateSource = a.StateSource,
+                phase = a.Phase,
+                tool = a.Tool,
+                activityAtMs = a.ActivityAt?.ToUnixTimeMilliseconds(),
+                quota = new
+                {
+                    name = a.Quota.Name,
+                    updatedAtMs = a.Quota.UpdatedAt?.ToUnixTimeMilliseconds(),
+                    stale = a.Quota.Stale,
+                    error = a.Quota.Error,
+                    source = a.Quota.Source,
+                    note = a.Quota.Note,
+                    windows = visibleWins,
+                    credits
+                },
+                allWindows = allWins,
+                groups = isAg ? ModelChoice.Options.ToArray() : null,
+                selectedGroup,
+                selectedService = isCr ? CreditChoice.Selected : null
+            };
+        }).ToArray();
+
+        return new
+        {
+            updatedAtMs = now.ToUnixTimeMilliseconds(),
+            providers,
+            claudeHooks = _claude.GetLiveHookSessions(now).Select(s => new
+            {
+                sessionId = s.Id,
+                state = s.State,
+                atMs = s.UpdatedAt,
+                detail = s.Detail,
+                phase = s.Phase,
+                tool = s.Tool
+            }).ToArray(),
+            sky = new
+            {
+                city = sky.Place,
+                weather = sky.Weather.ToString(),
+                weatherLive = sky.WeatherLive,
+                temperature = sky.Temperature,
+                cloudCover = sky.CloudCover,
+                night = sky.Night,
+                sunT = sky.SunT,
+                moonPhase = sky.MoonPhase
+            }
+        };
+    }
+
+    private bool HandleBridgeAction(System.Text.Json.JsonElement root)
+    {
+        var action = root.TryGetProperty("action", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.String ? a.GetString() : null;
+        if (string.IsNullOrEmpty(action)) return false;
+        switch (action)
+        {
+            case "stepAntigravityGroup":
+            {
+                var step = root.TryGetProperty("step", out var s) && s.ValueKind == System.Text.Json.JsonValueKind.Number ? s.GetInt32() : 1;
+                try { _form.BeginInvoke(() => ModelChoice.Step(step)); } catch (InvalidOperationException) { }
+                return true;
+            }
+            case "selectCreativeProvider":
+            {
+                var prov = root.TryGetProperty("provider", out var p) && p.ValueKind == System.Text.Json.JsonValueKind.String ? p.GetString() : null;
+                if (prov is not null && CreditChoice.Options.Contains(prov))
+                {
+                    try
+                    {
+                        _form.BeginInvoke(() =>
+                        {
+                            CreditChoice.Selected = prov;
+                            CreditSelectionChanged();
+                        });
+                    }
+                    catch (InvalidOperationException) { }
+                    return true;
+                }
+                return false;
+            }
+            case "openCreditsDialog":
+            {
+                try { _form.BeginInvoke(OpenCredits); } catch (InvalidOperationException) { }
+                return true;
+            }
+            case "refreshQuota":
+            {
+                _ = RefreshAllAsync(true);
+                return true;
+            }
+            default:
+                return false;
+        }
+    }
+
+    private SettingsForm? _settingsForm;
+
+    /// <summary>The cards' order and hidden ones, kept only if they can be written.</summary>
+    internal static bool PersistCards(AppSettings settings)
+    {
+        var before = (settings.CardOrder, settings.HiddenCards);
+        (settings.CardOrder, settings.HiddenCards) = (CardCatalog.OrderSetting, CardCatalog.HiddenSetting);
+        if (settings.Save()) return true;
+        (settings.CardOrder, settings.HiddenCards) = before;
+        return false;
+    }
+
+    /// <summary>
+    /// The style or "only the cards" changed: the characters' effects follow the rooms, and the open
+    /// settings window shows the options of the new style at once.
+    /// </summary>
+    private void StyleChanged()
+    {
+        PanelSound.Rooms = !_settings.CardsOnly && _settings.PanelStyle != "modern";
+        _settingsForm?.PanelStyleChanged();
+    }
+
+    /// <summary>Gear button / tray item: one settings window at a time.</summary>
+    private void OpenSettings()
+    {
+        if (_settingsForm is { IsDisposed: false }) { BringWindowToFront(_settingsForm); return; }
+        _settingsForm = new SettingsForm(new SettingsHost
+        {
+            Settings = _settings,
+#if WITH_CENTRAL
+            Central = CentralPreferences,
+#endif
+#if PRO || SALE
+            OpenSupporter = () => License.ShowManageDialog(_settingsForm),
+#else
+            OpenSupporter = () => OpenCentral(),
+#endif
+            GetTopMost = () => _form.TopMost,
+            SetTopMost = on => { _form.TopMost = on; _form.Invalidate(); },
+            SetCloseOnClickOutside = on => _form.CloseOnClickOutside = on,
+            SetModern = ApplyModern,
+#if WITH_CENTRAL
+            SetCardsPosition = position =>
+            {
+                if (_central is { IsDisposed: false }) _central.SetCardsPosition(position);
+                else if (!CentralPreferences.TrySetCardsPosition(position)) CardCatalog.Warn?.Invoke(CardCatalog.PositionSaveFailedText);
+            },
+#endif
+            OpenWelcome = OpenWelcome,
+            SetCardsOnly = on =>
+            {
+                _form.CardsOnly = on;
+                StyleChanged();
+#if WITH_CENTRAL
+                _central?.SceneShapeChanged();
+#endif
+            },
+            SetSideDock = on => { if (on) { _dock.Show(); UpdateDisplay(); } else _dock.Hide(); },
+            SetWeather = on =>
+            {
+                if (on && _settings.Latitude is null) { _ = ChooseCityAsync(); return; }
+                if (!on) _cityLookup++;   // a city still being looked up no longer turns it back on
+                var was = _settings.WeatherEnabled;
+                _settings.WeatherEnabled = on;
+                if (!_settings.Save()) { _settings.WeatherEnabled = was; return; }   // the switch shows the saved value again
+                _sky.SettingsChanged();
+            },
+            ChooseCity = ChooseCityAsync,
+            Refresh = () => _ = RefreshFromPanelAsync(),
+            OpenCredits = OpenCredits,
+            TestNotification = () => ToolToast.Show(_icon, "codex", "QuotaDesk · aviso de teste",
+                "Assim aparece o aviso quando uma cota renova, com o ícone da ferramenta.", ToolTipIcon.Info, 6_000),
+            AppearanceChanged = () => { _form.Invalidate(); UpdateDisplay(); },
+            PcChanged = ApplyPcMonitor,
+            ResetPanelSize = () => _form.ResetSize(),
+            TodoChanged = ApplyTodo,
+            TestChime = Chime.Play,
+            OpenTodo = OpenTodo,
+            TestPcNotification = () => ToolToast.Notice(_icon, NoticeKind.RenderDone, "QuotaDesk · Renderização concluída",
+                "Assim aparece o aviso quando um render termina (exemplo).", ToolTipIcon.Info, 6_000),
+            HidePanel = () => _form.Hide(),
+            Extras = Extras,
+            Exit = Exit
+        });
+        _settingsForm.FormClosed += (_, _) => _settingsForm = null;
+        BringWindowToFront(_settingsForm);
+    }
+
+    /// <summary>
+    /// The shown services and the selection, written together before the change is announced. A failed
+    /// write puts the settings back; CreditChoice then restores its own state and the dialog says so.
+    /// </summary>
+    private bool PersistCreditChoice() => PersistCreditChoice(_settings);
+
+    internal static bool PersistCreditChoice(AppSettings settings)
+    {
+        var before = (settings.CreativeServices, settings.CreativeProvider, settings.CentralServices);
+        settings.CreativeServices = CreditChoice.ShownSetting;
+        settings.CentralServices = CreditChoice.CentralSetting;
+        settings.CreativeProvider = CreditChoice.Selected;
+        if (settings.Save()) return true;
+        (settings.CreativeServices, settings.CreativeProvider, settings.CentralServices) = before;
+        return false;
+    }
+
+    // Already written by PersistCreditChoice: only the screen follows.
+    private void CreditServicesChanged() => UpdateDisplay();
+
+    private void CreditSelectionChanged() => ApplyCreditSelectionChanged(_settings, UpdateDisplay);
+
+    internal static bool ApplyCreditSelectionChanged(AppSettings settings, Action redraw)
+    {
+        // PersistCreditChoice (from CreditsDialog.ToggleShown) and SettingsForm may have saved this choice already: skip a
+        // second Save and double redraw while keeping wheel/dock selection changes saving immediately.
+        if (string.Equals(settings.CreativeProvider, CreditChoice.Selected, StringComparison.Ordinal)) return false;
+        settings.CreativeProvider = CreditChoice.Selected;
+        settings.Save();
+        redraw();
+        return true;
+    }
+
+    private CreditsDialog? _creditsDialog;
+
+    /// <summary>
+    /// "Conexões e assinaturas": one window, not modal. Modal and always on top, it covered the Central
+    /// and blocked it and Configurações until closed.
+    /// </summary>
+    private void OpenCredits()
+    {
+        if (_exiting) return;
+        if (_creditsDialog is not { IsDisposed: false })
+        {
+            _creditsDialog = new CreditsDialog(_credits, id => OpenCentral(id)) { StartPosition = FormStartPosition.CenterScreen };
+            _creditsDialog.FormClosed += (_, _) => { _creditsDialog = null; if (!_exiting) UpdateDisplay(); };
+        }
+        BringWindowToFront(_creditsDialog);
+    }
+
+    private void ApplyModern(bool on)
+    {
+        _form.Modern = on;
+        StyleChanged();
+        UpdateDisplay();
+#if WITH_CENTRAL
+        if (_central is { IsDisposed: false } open) open.SkinChanged();
+        _central?.SceneShapeChanged();
+#endif
+    }
+
+    private WelcomeForm? _welcome;
+
+    /// <summary>The first window of a new installation; Configurações → Geral opens it again.</summary>
+    private void OpenWelcome()
+    {
+        if (_welcome is { IsDisposed: false }) { BringWindowToFront(_welcome); return; }
+        _settings.IsNew = false;
+        _settings.Save();   // once only, even if the window is closed halfway
+        _welcome = new WelcomeForm(new WelcomeHost
+        {
+            Modern = _settings.PanelStyle == "modern", City = _settings.City,
+            SetModern = on => { _settings.PanelStyle = on ? "modern" : null; _settings.Save(); ApplyModern(on); },
+            SetCast = id => { Cast.Set(id); _settings.CastId = Cast.Current; _settings.AltCast = Cast.Chosen; _settings.Save(); _form.Invalidate(); UpdateDisplay(); },
+            SetCity = ApplyCityAsync,
+            ConnectAccounts = _ => OpenCredits(),
+        });
+        _welcome.FormClosed += (_, _) => { _welcome = null; UpdateDisplay(); };
+        BringWindowToFront(_welcome);
+    }
+
+    private int _cityLookup;   // the current city lookup; older answers are ignored
 
     private async Task ChooseCityAsync()
     {
         using var dialog = new CityDialog(_settings.City ?? "");
-        if (dialog.ShowDialog() != DialogResult.OK || dialog.City.Length == 0) return;
+        var owner = Form.ActiveForm ?? (_settingsForm is { IsDisposed: false, Visible: true } ? _settingsForm : null);
+        dialog.TopMost = owner?.TopMost == true;
+        dialog.Shown += (_, _) => MonitorForm.BringToForeground(dialog);
+        if (dialog.ShowDialog(owner) != DialogResult.OK || dialog.City.Length == 0) return;
+        if (await ApplyCityAsync(dialog.City) is { Ok: false, Text.Length: > 0 } failed) MessageBox.Show(failed.Text, "QuotaDesk");
+    }
+
+    /// <summary>Looks the city up and keeps it. Ok false with no text: another lookup took its place.</summary>
+    private async Task<(bool Ok, string Text)> ApplyCityAsync(string city)
+    {
+        // Each lookup has a number: turning the weather off, or asking for another city, while this one is
+        // still answering makes its result stale, so it no longer switches the weather back on.
+        var lookup = ++_cityLookup;
         try
         {
-            var found = await SkyService.GeocodeAsync(dialog.City);
-            if (found is null)
-            {
-                MessageBox.Show(L.T($"Não encontrei \"{dialog.City}\". Tente \"Cidade, UF\".", $"Could not find \"{dialog.City}\". Try \"City, State\"."), "QuotaDesk");
-                return;
-            }
+            var found = await SkyService.GeocodeAsync(city);
+            if (lookup != _cityLookup) return (false, "");
+            if (found is null) return (false, $"Não encontrei \"{city}\". Tente \"Cidade, UF\".");
+            var before = (_settings.City, _settings.Latitude, _settings.Longitude, _settings.WeatherEnabled);
             (_settings.City, _settings.Latitude, _settings.Longitude) = found.Value;
             _settings.WeatherEnabled = true;
-            _settings.Save();
+            if (!_settings.Save())
+            {
+                // Not written: the saved values come back, so the screen does not show a city that is not kept.
+                (_settings.City, _settings.Latitude, _settings.Longitude, _settings.WeatherEnabled) = before;
+                return (false, "Não foi possível salvar a cidade nas configurações. Confira a permissão da pasta do QuotaDesk.");
+            }
             _sky.SettingsChanged();
+            return (true, _settings.City ?? city);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
         {
-            MessageBox.Show(L.T("Não foi possível consultar a cidade agora (sem internet?).", "Could not look up the city right now (no internet?)."), "QuotaDesk");
+            return (false, "Não foi possível consultar a cidade agora (sem internet?).");
         }
     }
-
-    private int _refreshingAll;
 
     private async Task RefreshAllAsync(bool force)
     {
-        // Timer, tray menu, F5 and renewals can all ask at once: one full refresh at a time.
-        if (_exiting || Interlocked.Exchange(ref _refreshingAll, 1) == 1) return;
+        await Task.WhenAll(_sources.Select(s => s.RefreshQuotaAsync(force)));
+        ScheduleUpdate();
+    }
+
+    private bool _panelRefreshing;
+
+    /// <summary>
+    /// The panel's refresh button: asks every tool for a new reading, then reports in the button's tooltip what each
+    /// one returned. Claude's quota comes only from files the Claude app/statusLine write, so QuotaDesk can reread
+    /// them but cannot make the Claude app take a new sample; the report says so when its data is old.
+    /// </summary>
+    private async Task RefreshFromPanelAsync()
+    {
+        if (_panelRefreshing || _exiting) return;
+        _panelRefreshing = true;
+        _form.SetRefreshing(true);
+#if WITH_CENTRAL
+        _central?.QuotasChanged();
+#endif
+        try { await Task.WhenAll(RefreshAllAsync(true), Task.Delay(700)); }
+        catch (Exception) { /* each source already reports its own errors in its status */ }
+        finally { _panelRefreshing = false; }
+        if (_exiting || _form.IsDisposed) return;
+        IReadOnlyList<AgentStatus>? fresh = null;
+        IReadOnlyDictionary<string, ReadHealth.State>? health = null;
         try
         {
-            _form.SetRefreshing(true);
-            try { await Task.WhenAll(_sources.Select(s => RefreshSafelyAsync(s, force))); }
-            finally { if (!_exiting) _form.SetRefreshing(false, DateTimeOffset.Now); }
-            ScheduleUpdate();
+            (fresh, health) = await Task.Run(() => (Collect(_sources), ReadHealthSnapshot()));
         }
-        finally { Interlocked.Exchange(ref _refreshingAll, 0); }
-    }
-
-    private async Task RefreshProviderAsync(string id)
-    {
-        var source = _sources.FirstOrDefault(s => s.Id == id);
-        if (source is null) return;
-        try { await RefreshSafelyAsync(source, true); }
-        finally { ScheduleUpdate(); }
-    }
-
-    private static async Task RefreshSafelyAsync(IAgentSource source, bool force)
-    {
-        try { await source.RefreshQuotaAsync(force); }
-        catch { /* Collection will keep other providers live and represent this source as unavailable if it fails. */ }
-    }
-
-    private void ApplyRefreshTimer()
-    {
-        _autoRefresh.Stop();
-        if (_settings.RefreshMinutes <= 0) return;
-        // A hand-edited settings.json could overflow the int interval (an exception at startup): one day at most.
-        _autoRefresh.Interval = Math.Min(_settings.RefreshMinutes, 24 * 60) * 60_000;
-        _autoRefresh.Start();
-    }
-
-    /// <summary>A session started waiting for the user: sound and a balloon, once per pending item.</summary>
-    private void OnNewPending(IReadOnlyList<PendingItem> items)
-    {
-        if (!_settings.NotifyPending || _exiting) return;
-        if (_settings.Sound) System.Media.SystemSounds.Exclamation.Play();
-        var first = items[0];
-        var text = items.Count == 1 ? $"{first.Provider}: {first.Project} — {first.Kind.ToLowerInvariant()}"
-            : L.T($"{items.Count} sessões aguardando você", $"{items.Count} sessions waiting for you");
-        _balloonIsPending = true;
-        _icon.ShowBalloonTip(8_000, L.T("Aguardando você", "Waiting for you"), text + L.T("\nClique para ver a lista.", "\nClick to see the list."), ToolTipIcon.Warning);
-    }
-
-    private bool _balloonIsPending;
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr insertAfter, int x, int y, int cx, int cy, uint flags);
-
-    private void RaiseEdgeWidgets()
-    {
-        const uint noSize = 0x0001, noMove = 0x0002, noActivate = 0x0010;
-        foreach (Form widget in new Form[] { _dock, _notch })
-            if (widget.Visible && widget.IsHandleCreated)
-                SetWindowPos(widget.Handle, new IntPtr(-1) /* HWND_TOPMOST */, 0, 0, 0, 0, noSize | noMove | noActivate);
-    }
-
-    /// <summary>Coalesces bursts of hook/file events into at most ~4 UI updates per second.</summary>
-    private void ScheduleUpdate()
-    {
-        if (_exiting || Interlocked.Exchange(ref _updatePending, 1) == 1) return;
-        _ = Task.Delay(250).ContinueWith(_ =>
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException) { }
+        if (_exiting || _form.IsDisposed) return;
+        if (fresh is not null && health is not null)
         {
-            Interlocked.Exchange(ref _updatePending, 0);
-            if (_exiting || _form.IsDisposed) return;
-            try { _form.BeginInvoke(UpdateDisplay); }
-            catch (InvalidOperationException) { }
-        }, TaskScheduler.Default);
+            _lastValidRaw = fresh;
+            _lastHealth = health;
+            ApplySnapshot(_lastValidRaw, _lastHealth, DateTimeOffset.Now);
+        }
+        else UpdateDisplay();
+        var now = DateTimeOffset.Now;
+        var lines = new List<string> { $"Atualizado às {now.LocalDateTime:HH:mm:ss} (clique ou F5 para repetir)" };
+        foreach (var a in _lastValidRaw)
+        {
+            var name = a.Id == "creative" ? a.Quota.Name : a.Name;
+            var at = a.Quota.UpdatedAt is { } u ? ReadingLine.Full(u, now).ToLower() + (a.Id == "creative" && ReadingLine.FromPage(a.Quota) ? " · só muda abrindo o site na Central" : "") : "sem leitura";
+            var line = a.Quota.Error is { Length: > 0 } err && a.Quota.Windows.Count == 0 ? $"{name}: {err}" : $"{name}: {at}";
+            if (a.Id == "claude" && (a.Quota.Stale || a.Quota.UpdatedAt is null || now - a.Quota.UpdatedAt > TimeSpan.FromMinutes(20)))
+                line += " · para atualizar sozinho, deixe o T3 Code aberto; sem ele, clique com o botão direito no ícone do Claude na bandeja";
+            lines.Add(line);
+        }
+        _form.SetRefreshing(false, string.Join("\n", lines));
+#if WITH_CENTRAL
+        _central?.QuotasChanged();
+#endif
+    }
+
+    private readonly object _collectSync = new();
+    private long _collectGen;
+    private long _appliedGen;
+    private bool _collectRunning;
+    private bool _collectQueued;
+    private bool _collectWatchdog;
+    private int _collectDelayMs = 250;
+    private IReadOnlyList<AgentStatus> _lastValidRaw = [];
+    private IReadOnlyDictionary<string, ReadHealth.State> _lastHealth = new Dictionary<string, ReadHealth.State>();
+
+    private static IReadOnlyDictionary<string, ReadHealth.State> ReadHealthSnapshot()
+    {
+        var map = new Dictionary<string, ReadHealth.State>(StringComparer.Ordinal);
+        foreach (var id in CreditChoice.All) map[id] = ReadHealth.Load(id);
+        return map;
+    }
+
+    /// <summary>Coalesces clock ticks and file/hook events into a single generation-ordered off-UI collector.</summary>
+    private void ScheduleUpdate() => RequestCollect(delayMs: 250, watchdog: false);
+
+    private void RequestCollect(int delayMs, bool watchdog = false)
+    {
+        lock (_collectSync)
+        {
+            if (_exiting) return;
+            _collectGen++;
+            _collectWatchdog |= watchdog;
+            if (_collectRunning)
+            {
+                _collectQueued = true;
+                _collectDelayMs = Math.Min(_collectDelayMs, delayMs);
+                return;
+            }
+            _collectRunning = true;
+            _collectDelayMs = delayMs;
+            _ = Task.Run(RunCollectLoopAsync);
+        }
+    }
+
+    private async Task RunCollectLoopAsync()
+    {
+        while (true)
+        {
+            int delay;
+            lock (_collectSync)
+            {
+                if (_exiting || _form.IsDisposed) { _collectRunning = false; return; }
+                delay = _collectDelayMs;
+                _collectDelayMs = 250;
+                _collectQueued = false;
+            }
+            if (delay > 0) await Task.Delay(delay).ConfigureAwait(false);
+
+            long gen;
+            bool watchdog;
+            lock (_collectSync)
+            {
+                if (_exiting || _form.IsDisposed) { _collectRunning = false; return; }
+                gen = _collectGen;
+                watchdog = _collectWatchdog;
+                _collectWatchdog = false;
+            }
+
+            IReadOnlyList<AgentStatus>? raw = null;
+            IReadOnlyDictionary<string, ReadHealth.State>? health = null;
+            var now = DateTimeOffset.Now;
+            try
+            {
+                raw = _sources.Select(s => s.GetStatus(now)).ToList();
+                health = ReadHealthSnapshot();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Text.Json.JsonException)
+            {
+                raw = null;
+                health = null;
+            }
+
+            if (_exiting || _form.IsDisposed)
+            {
+                lock (_collectSync) _collectRunning = false;
+                return;
+            }
+
+            try
+            {
+                _form.BeginInvoke(() =>
+                {
+                    if (_exiting || _form.IsDisposed || gen < _appliedGen) return;
+                    _appliedGen = gen;
+                    if (raw is not null && health is not null)
+                    {
+                        _lastValidRaw = raw;
+                        _lastHealth = health;
+                    }
+                    if (_lastValidRaw.Count > 0)
+                    {
+                        ApplySnapshot(_lastValidRaw, _lastHealth, DateTimeOffset.Now);
+                        if (watchdog && raw is not null)
+                        {
+                            RingReminders();
+                            UpdateTodo();
+                            WatchdogRefresh(raw);
+                        }
+                    }
+                });
+            }
+            catch (InvalidOperationException) { lock (_collectSync) _collectRunning = false; return; }
+
+            lock (_collectSync)
+            {
+                if (!_collectQueued || _exiting || _form.IsDisposed) { _collectRunning = false; return; }
+            }
+        }
     }
 
     public static IReadOnlyList<AgentStatus> Collect(IEnumerable<IAgentSource> sources)
     {
         var now = DateTimeOffset.Now;
-        var byId = new Dictionary<string, AgentStatus>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in sources)
-        {
-            if (ProviderModuleCatalog.Find(source.Id) is not { } module || byId.ContainsKey(module.Id)) continue;
-            try
-            {
-                var status = source.GetStatus(now);
-                if (!string.Equals(status.Id, module.Id, StringComparison.OrdinalIgnoreCase)) continue;
-                // A valid local activity reading remains useful even when its quota is unavailable or stale.
-                byId[module.Id] = status with { Id = module.Id, Quota = status.Quota.WithRenewals(now) };
-            }
-            catch
-            {
-                byId[module.Id] = new UnavailableAgentSource(module.Id, module.DisplayName, L.T("Falha ao ler o estado da ferramenta.", "Could not read the tool's state.")).GetStatus(now);
-            }
-        }
-
-        return ProviderModuleCatalog.All.Select(module => byId.TryGetValue(module.Id, out var status)
-            ? status
-            : new UnavailableAgentSource(module.Id, module.DisplayName).GetStatus(now)).ToList();
+        return sources.Select(s => s.GetStatus(now)).Select(a => a with { Quota = a.Quota.WithRenewals(now) }).ToList();
     }
 
+    /// <summary>Redraws from the last valid snapshot without hitting sources/disk on UI; triggers off-UI read if none yet.</summary>
     private void UpdateDisplay()
     {
         if (_exiting) return;
-        var agents = Collect(_sources);
-        var visible = ProviderPresentation.VisibleInOrder(agents, _settings);
+        if (_lastValidRaw.Count > 0) ApplySnapshot(_lastValidRaw, _lastHealth, DateTimeOffset.Now);
+        else RequestCollect(delayMs: 0);
+    }
+
+    private void ApplySnapshot(IReadOnlyList<AgentStatus> rawSource, IReadOnlyDictionary<string, ReadHealth.State> health, DateTimeOffset at)
+    {
+        if (_exiting) return;
+        var raw = rawSource.Select(a =>
+        {
+            if (a.Id == "antigravity" && a.AllWindows is { } all)
+                a = a with { Quota = a.Quota with { Windows = ModelChoice.Narrow(all) } };
+            else if (a.Id == "creative" && a.AllServices is { } allServices)
+            {
+                var shown = CreditChoice.Options.Select(id => allServices.FirstOrDefault(s => s.Id == id)).Where(s => s.Id is not null).ToList();
+                var selected = allServices.FirstOrDefault(s => s.Id == CreditChoice.Selected);
+                a = a with { Quota = selected.Id is null ? a.Quota : selected.Snapshot, Services = shown };
+            }
+            return a with { Quota = a.Quota.WithRenewals(at) };
+        }).ToList();
+        NotifyPlanChanges(raw);
+        var now = DateTimeOffset.Now;
+        var agents = raw.Select(a => AnnotateCredits(_plans.Annotate(a, now), now, health)).ToList();
         _form.ShowData(agents);
-        if (_dock.Visible) _dock.ShowData(visible);
-        if (_notch.Visible) _notch.ShowData(visible);
-        if (_mini.Visible) _mini.ShowData(visible);
-        if (_serial.Running) _serial.ShowData(visible);
-        UpdateTray(visible);
-        NotifyRenewals(visible);
+        if (_dock.Visible) _dock.ShowData(agents);
+        UpdateTray(agents);
+        NotifyRenewals(agents);
+        AfterDisplay(agents, now, health);
+    }
+
+    private void NotifyPlanChanges(IReadOnlyList<AgentStatus> agents)
+    {
+        var changes = _plans.Check(agents, DateTimeOffset.Now);
+        if (changes.Count == 0) return;
+        // The new plan may come with new windows: read everything again right away.
+        _ = RefreshAllAsync(true);
+        if (!_settings.NotifyPlanChanges) return;
+        var (title, text) = PlanWatcher.Summarize(changes);
+        NoticeSound.Play(NoticeSound.Kind.PlanChange);
+        ToolToast.Notice(_icon, NoticeKind.PlanChange, title, text, ToolTipIcon.Warning, 15_000);
+        ToPhone(title.Replace("QuotaDesk · ", ""), text);
     }
 
     private void NotifyRenewals(IReadOnlyList<AgentStatus> agents)
@@ -526,24 +1357,21 @@ internal sealed class MonitorContext : ApplicationContext
         if (renewals.Any(r => r.AtExactTime)) _ = RefreshAllAsync(true);
         if (!_settings.NotifyRenewals) return;
         var (title, text) = RenewalWatcher.Describe(renewals);
-        _balloonIsPending = false;
-        _icon.ShowBalloonTip(10_000, title, text, ToolTipIcon.Info);
+        // One tool renewed: the notification carries its logo.
+        NoticeSound.Play(NoticeSound.Kind.Renewal);
+        ToolToast.Notice(_icon, NoticeKind.Renewal, title, text, ToolTipIcon.Info, 10_000, ToolToast.Single(renewals.Select(r => r.AgentId)));
+        ToPhone(title, text);
     }
 
-    private static double? Tightest(AgentStatus agent) => agent.Id == "antigravity" ? ModelChoice.Current(agent)?.RemainingPercent :
+    internal static double? Tightest(AgentStatus agent) => agent.Id == "antigravity" ? ModelChoice.Current(agent)?.RemainingPercent :
         agent.Quota.Windows.Where(w => (agent.Id == "antigravity" || w.Kind != WindowKind.Other) && (w.ResetsAt is null || w.ResetsAt > DateTimeOffset.Now || w.ResetEstimated))
-            .Select(w => (double?)w.RemainingPercent).Min();
+            .OrderBy(w => w.Waiting).ThenBy(w => w.RemainingPercent).Select(w => (double?)w.RemainingPercent).FirstOrDefault();
 
     private void UpdateTray(IReadOnlyList<AgentStatus> agents)
     {
-        var gauges = agents.Select(a =>
-        {
-            var density = ProviderPresentation.DensityFor(_settings, a.Id);
-            return new TrayIconRenderer.Gauge(Theme.Look(a.Id).Accent, density == ProviderDensity.Full ? Tightest(a) : null,
-                a.State == ActivityState.Working, a.State, density);
-        }).ToList();
+        var gauges = agents.Select(a => new TrayIconRenderer.Gauge(Theme.Look(a.Id).Accent, Tightest(a), a.State == ActivityState.Working)).ToList();
         var size = SystemInformation.SmallIconSize.Width;
-        var key = size + "|" + string.Join(";", gauges.Select(g => $"{g.Accent.ToArgb()}:{g.Remaining:0}:{g.State}:{g.Density}"));
+        var key = size + "|" + string.Join(";", gauges.Select(g => $"{g.Remaining:0}"));
         if (key != _trayKey)
         {
             _trayKey = key;
@@ -553,82 +1381,104 @@ internal sealed class MonitorContext : ApplicationContext
             old?.Dispose();
         }
 
-        string Short(AgentStatus a)
+        static string Short(AgentStatus a)
         {
-            var density = ProviderPresentation.DensityFor(_settings, a.Id);
-            var name = a.Name.Replace(" Code", "").Replace("ChatGPT ", "");
-            if (density == ProviderDensity.IconOnly) return "";
-            if (density == ProviderDensity.IconAndState)
-                return $"{name}: {StateText.Label(a).ToLowerInvariant()}";
             var parts = new List<string>();
             if (a.Quota.Find(WindowKind.FiveHour) is { } f) parts.Add($"5h {f.RemainingPercent}%");
-            if (a.Quota.Find(WindowKind.Weekly) is { } w) parts.Add(L.T($"sem {w.RemainingPercent}%", $"wk {w.RemainingPercent}%"));
+            if (a.Quota.Find(WindowKind.Weekly) is { } w) parts.Add($"sem {w.RemainingPercent}%");
+            if (a.Id == "creative")
+                parts.Add(a.Quota.Find(WindowKind.Monthly) is { } month ? $"{a.Quota.Name} {month.RemainingPercent}%" : $"{a.Quota.Name} sem cota");
             if (a.Id == "antigravity" && ModelChoice.Current(a) is { } model)
             {
                 if (model.Group is { } group) parts.Insert(0, group);
                 else parts.Add($"{model.Label} {model.RemainingPercent}%");
             }
-            var staleShown = a.Quota.Stale && a.Quota.Windows.Any(w => !w.Renewed);
-            var quota = parts.Count > 0 ? string.Join(" · ", parts) + (staleShown ? L.T(" (antigo)", " (old)") : "") : L.T("sem dados", "no data");
-            return $"{name}: {quota} · {StateText.Label(a).ToLowerInvariant()}";
+            var staleShown = (a.Quota.Stale || a.Quota.Windows.Any(w => w.Waiting)) && a.Quota.Windows.Any(w => !w.Renewed);
+            var quota = parts.Count > 0 ? string.Join(" · ", parts) + (staleShown ? " (antigo)" : "") : ModelChoice.Off(a) ? "indisponível" : "sem dados";
+            return $"{a.Name.Replace(" Code", "").Replace(" e Work", "")}: {quota} · {StateText.Label(a.State).ToLowerInvariant()}";
         }
-        var lines = agents.Select(Short).Where(line => line.Length > 0).ToList();
-        var tooltip = lines.Count == 0 ? AppPaths.Title : AppPaths.Title + L.T(" (% restante)\n", " (% left)\n") + string.Join("\n", lines);
+        var tooltip = "QuotaDesk (% restante)\n" + string.Join("\n", agents.Select(Short));
         _icon.Text = tooltip.Length <= 127 ? tooltip : tooltip[..127];
     }
+
+    /// <summary>Tray icon, balloon, a second launch, the dock: the Central when it exists, otherwise the panel.</summary>
+    /// <summary>A click on a notice, Windows' or ours: Habblaud's opens its tab, the others open the app.</summary>
+    private void OpenNotice(NoticeKind? kind)
+    {
+        if (_exiting) return;
+#if WITH_CENTRAL
+        if (kind == NoticeKind.Habblaud) { OpenCentral(CentralForm.HabblaudId); return; }
+#endif
+        ShowMain();
+    }
+
+    private void ShowMain()
+    {
+        if (CentralOpen) OpenCentral();
+        else Open();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
 
     private void Open()
     {
         UpdateDisplay();
+        UpdatePc();
+        UpdateTodo();
         _form.ShowNearTray();
-        RaiseEdgeWidgets();
+        RefreshStaleSources(TimeSpan.FromSeconds(45));
     }
 
-    private LauncherForm? _launcher;
+    private bool _exitWait;
 
-    private void ShowLauncher()
+    private bool CleanupWorking => CleanupSender.Busy || _cleanupTool is { IsDisposed: false, Sending: true };
+
+    /// <summary>
+    /// A cleanup sending files is asked to stop and waited for: on "stop" it puts back what was in the staging
+    /// folder, which quitting in the middle would leave there. No time limit: the window stays alive, in front and saying
+    /// what it waits for, and the app only closes when the work has really ended.
+    /// </summary>
+    private async void Exit()
     {
-        if (_exiting) return;
-        if (_launcher is null || _launcher.IsDisposed)
+        if (!CleanupWorking && !_exitWait && _todo is not { Unsaved: true }) { FinishExit(); return; }
+        if (_cleanupTool is { IsDisposed: false } tool)
         {
-            _launcher = new LauncherForm(_settings, Collect(_sources));
-            _launcher.OpenPanelRequested += () => { _launcher.Hide(); Open(); };
-            if (_sources.OfType<OpenRouterAgent>().SingleOrDefault() is { } openRouter)
-                _launcher.ConnectOpenRouterRequested += () => _ = openRouter.ConnectAsync();
-            if (_sources.OfType<MagnificAgent>().SingleOrDefault() is { } magnific)
-                _launcher.ConnectMagnificRequested += () => _ = magnific.ConnectAsync();
-            _launcher.RestartRequested += Restart;
-            _launcher.ExitRequested += Exit;
-            _launcher.SettingsChanged += () =>
-            {
-                _settings.Save();
-                ApplyDockStyle();
-                ApplyMini();
-            };
+            tool.StopSending();
+            BringWindowToFront(tool);
         }
-        else { _launcher.RefreshDisplays(); _launcher.RefreshProviders(); }
-        if (!_launcher.Visible) _launcher.Show();
-        if (_launcher.WindowState == FormWindowState.Minimized) _launcher.WindowState = FormWindowState.Normal;
-        _launcher.BringToFront();
-        _launcher.Activate();
+        if (_exitWait) return;   // already waiting: the click only shows why
+        _exitWait = true;
+        try
+        {
+            await CleanupSender.EndedAsync(() => _cleanupTool is { IsDisposed: false, Sending: true });
+            // The routine shows a change that could not be saved (disk full, file held): closing would lose it in silence.
+            if (_todo is { } todo && !await todo.MayLeaveAsync(AskUnsaved)) return;
+        }
+        finally { _exitWait = false; }
+        FinishExit();
     }
 
-    private void Restart()
+    /// <summary>True = try again; false = stay open; null = close anyway.</summary>
+    private bool? AskUnsaved()
     {
-        RestartRequested = true;
-        Exit();
+        var retry = new TaskDialogButton("Tentar de novo");
+        var stay = new TaskDialogButton("Continuar aberto");
+        var leave = new TaskDialogButton("Sair e perder");
+        var page = new TaskDialogPage
+        {
+            Caption = "QuotaDesk · Rotina",
+            Heading = "Ainda falta gravar mudanças da Rotina",
+            Text = "O arquivo de tarefas não pôde ser gravado: outro programa pode estar usando ele, ou o disco está cheio. Saindo agora, as últimas mudanças se perdem.",
+            Icon = TaskDialogIcon.Warning,
+            AllowCancel = true,
+            Buttons = { retry, stay, leave },
+            DefaultButton = retry,
+        };
+        var answer = _form is { IsDisposed: false, Visible: true } ? TaskDialog.ShowDialog(_form, page) : TaskDialog.ShowDialog(page);
+        return answer == retry ? true : answer == leave ? null : false;
     }
 
-    /// <summary>Saves the language and restarts: menus and windows are built once, in the language chosen at startup.</summary>
-    private void ChangeLanguage(string choice)
-    {
-        if (string.Equals(_settings.Language, choice, StringComparison.OrdinalIgnoreCase)) return;
-        _settings.Language = choice;
-        _settings.Save();
-        Restart();
-    }
-
-    private void Exit()
+    private void FinishExit()
     {
         _exiting = true;
         if (!_form.IsDisposed) _form.Close();
@@ -642,20 +1492,39 @@ internal sealed class MonitorContext : ApplicationContext
         if (_cleanedUp) return;
         _cleanedUp = true;
         _exiting = true;
+        // First, while Windows still gives time: what was clicked in the routine and is not on disk yet.
+        _todo?.Dispose();
+        // Windows is shutting down: a short chance to put the staged files back. What does not fit is
+        // offered back by the cleanup window the next time it opens.
+        if (_cleanupTool is { IsDisposed: false } sending) sending.StopSending();
+        CleanupSender.WaitCurrent(3000);
+        NoticePopup.Clicked = null;
+        NoticePopup.CloseAll();
+        PanelSound.Close();
         _clockTimer.Stop();
-        _autoRefresh.Dispose();
+        CreditChoice.Changed -= CreditSelectionChanged;
+        CreditChoice.ShownChanged -= CreditServicesChanged;
+        CreditChoice.Persist = null;
+#if PRO || SALE
+        License.Revoked -= OnLicenseRevoked;
+#endif
         _showWait?.Unregister(null);
-        _launcherWait?.Unregister(null);
+        _centralWait?.Unregister(null);
+#if WITH_CENTRAL
+        _habblaudTimer?.Dispose();
+        _t3WaitsTimer?.Dispose();
+        if (_central is { IsDisposed: false }) _central.Close();
+#endif
         _icon.Visible = false;
-        var menu = _icon.ContextMenuStrip;
-        _icon.ContextMenuStrip = null;
-        menu?.Dispose(); // NotifyIcon does not own its menu
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaysChanged;
+        _pc?.Dispose();
+        StopExtras();
+        if (_pcDetails is { IsDisposed: false }) _pcDetails.Dispose();
+        if (_todoForm is { IsDisposed: false }) _todoForm.Dispose();
+        if (_creditsDialog is { IsDisposed: false }) _creditsDialog.Dispose();
+#if !WITH_CENTRAL
+        if (_supporterInfo is { IsDisposed: false }) _supporterInfo.Dispose();
+#endif
         _dock.Dispose();
-        _notch.Dispose();
-        _mini.Dispose();
-        _serial.Dispose();
-        _launcher?.Dispose();
         foreach (var source in _sources) source.Dispose();
         _sky.Dispose();
         _icon.Dispose();
@@ -682,10 +1551,8 @@ internal static class Startup
 
     public static void Set(bool enabled)
     {
-        // A dev or staging build must not replace (or remove) the installed app's startup entry.
-        if (AppPaths.Isolated) return;
         using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Key);
-        if (enabled) key.SetValue(Name, $"\"{Environment.ProcessPath}\" --open");
+        if (enabled) key.SetValue(Name, $"\"{Environment.ProcessPath}\"");
         else key.DeleteValue(Name, false);
     }
 }
@@ -694,35 +1561,32 @@ internal static class Startup
 internal sealed class CityDialog : Form
 {
     private readonly TextBox _box;
-    private readonly Font _font = new("Segoe UI", 10); // a Form does not dispose the Font assigned to it
     public string City => _box.Text.Trim();
-
-    protected override void Dispose(bool disposing)
-    {
-        base.Dispose(disposing);
-        if (disposing) _font.Dispose();
-    }
 
     public CityDialog(string current)
     {
-        Text = L.T("QuotaDesk · cidade do clima", "QuotaDesk · weather city");
+        // Laid out in 96 DPI and scaled by Windows to the screen.
+        SuspendLayout();
+        AutoScaleDimensions = new SizeF(96, 96);
+        AutoScaleMode = AutoScaleMode.Dpi;
+        Text = "QuotaDesk · cidade do clima";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterScreen;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;
-        TopMost = true;
         BackColor = Theme.Card;
         ForeColor = Theme.Text;
-        Font = _font;
+        Font = new Font("Segoe UI", 10);
         ClientSize = new Size(380, 150);
-        var label = new Label { Text = L.T("Cidade (ex.: Campinas, SP). Envia só a localização aproximada ao Open-Meteo.",
-            "City (e.g. Austin, TX). Only the approximate location is sent to Open-Meteo."), Location = new Point(16, 14), Size = new Size(350, 40) };
+        var label = new Label { Text = "Cidade (ex.: São Paulo, SP). Envia só a localização aproximada ao Open-Meteo.", Location = new Point(16, 14), Size = new Size(350, 40) };
         _box = new TextBox { Text = current, Location = new Point(16, 58), Width = 348, BackColor = Color.FromArgb(20, 24, 38), ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
-        var ok = new Button { Text = L.T("Salvar", "Save"), DialogResult = DialogResult.OK, Location = new Point(196, 102), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat, BackColor = Theme.Blue, ForeColor = Color.White };
-        var cancel = new Button { Text = L.T("Cancelar", "Cancel"), DialogResult = DialogResult.Cancel, Location = new Point(284, 102), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text };
+        var ok = new Button { Text = "Salvar", DialogResult = DialogResult.OK, Location = new Point(196, 102), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat, BackColor = Theme.Blue, ForeColor = Color.White };
+        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(284, 102), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text };
         Controls.AddRange([label, _box, ok, cancel]);
         AcceptButton = ok;
         CancelButton = cancel;
+        ResumeLayout(false);
+        PerformLayout();
     }
 }
 

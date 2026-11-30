@@ -6,8 +6,6 @@ namespace AIUsageMonitor;
 /// <summary>Reads Codex rate limits through the local `codex app-server` (account/rateLimits/read). No prompts are sent.</summary>
 internal static class CodexClient
 {
-    private static DateTime _lastLogged = DateTime.MinValue;
-
     public static string? ResolveExecutable()
     {
         var configured = Environment.GetEnvironmentVariable("AI_MONITOR_CODEX_EXE");
@@ -37,28 +35,41 @@ internal static class CodexClient
     {
         const string source = "codex app-server · account/rateLimits/read";
         var exe = ResolveExecutable();
-        if (exe is null) return ProviderSnapshot.Unavailable("Codex", L.T("Codex CLI não encontrado.", "Codex CLI not found."), source);
+        if (exe is null) return ProviderSnapshot.Unavailable("Codex", "Codex CLI não encontrado.", source);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(25));
-            using var process = new Process
+            // 25 s ran out while a render held the CPU at 100% (card stuck on "DESATUALIZADO").
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            var info = new ProcessStartInfo
             {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = exe,
-                    Arguments = "app-server --stdio",
-                    UseShellExecute = false,
-                    RedirectStandardInput = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                    StandardOutputEncoding = System.Text.Encoding.UTF8,
-                    StandardInputEncoding = new System.Text.UTF8Encoding(false)
-                }
+                UseShellExecute = false,
+                RedirectStandardInput = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardInputEncoding = new System.Text.UTF8Encoding(false)
             };
+            // The real program (an npm wrapper's Node and script, or the .exe) with ArgumentList; a configured .cmd/.bat
+            // whose path cmd would alter (a literal %, for one) is refused with the reason.
+#if PRO
+            try { ChatBackend.Target(info, exe, ["app-server", "--stdio"]); }
+            catch (InvalidOperationException ex) { return ProviderSnapshot.Unavailable("Codex", "Não foi possível iniciar o Codex CLI: " + ex.Message, source); }
+#else
+            if (exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+            {
+                info.FileName = "cmd.exe";
+                info.ArgumentList.Add("/c");
+                info.ArgumentList.Add(exe);
+            }
+            else info.FileName = exe;
+            info.ArgumentList.Add("app-server");
+            info.ArgumentList.Add("--stdio");
+#endif
+            using var process = new Process { StartInfo = info };
             process.Start();
-            try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception) { }
+            // Normal priority: it lives ~2 s, and below normal it starved behind renders.
             process.ErrorDataReceived += (_, _) => { }; // Drain stderr; never persist possible secrets.
             process.BeginErrorReadLine();
             try
@@ -76,8 +87,11 @@ internal static class CodexClient
             }
             finally
             {
-                if (!process.HasExited) process.Kill(entireProcessTree: true);
-                await process.WaitForExitAsync(CancellationToken.None);
+                // A child that cannot be ended (access denied) must not turn a quota reading into a crash.
+                try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+                catch (Exception ex) when (ex is AggregateException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                using var waitCap = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                try { await process.WaitForExitAsync(waitCap.Token); } catch (OperationCanceledException) { }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -87,13 +101,11 @@ internal static class CodexClient
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or
             JsonException or InvalidOperationException or OperationCanceledException)
         {
-            // At most one entry every 10 minutes: a broken Codex would otherwise fill the log with identical lines.
-            if (DateTime.UtcNow - _lastLogged > TimeSpan.FromMinutes(10)) { _lastLogged = DateTime.UtcNow; ErrorLog.Write("codex-client", ex); }
             return ProviderSnapshot.Unavailable("Codex", ex switch
             {
-                System.ComponentModel.Win32Exception => L.T("Não foi possível iniciar o Codex CLI.", "Could not start the Codex CLI."),
-                OperationCanceledException => L.T("Tempo de consulta esgotado.", "The check timed out."),
-                _ => L.T("Não foi possível ler os limites do Codex.", "Could not read the Codex limits.")
+                System.ComponentModel.Win32Exception => "Não foi possível iniciar o Codex CLI.",
+                OperationCanceledException => "Tempo de consulta esgotado.",
+                _ => "Não foi possível ler os limites do Codex."
             }, source);
         }
     }
@@ -122,7 +134,7 @@ internal static class CodexClient
     internal static ProviderSnapshot Parse(JsonElement response, string source)
     {
         if (!response.TryGetProperty("result", out var result))
-            return ProviderSnapshot.Unavailable("Codex", L.T("Resposta sem limites.", "Response without limits."), source);
+            return ProviderSnapshot.Unavailable("Codex", "Resposta sem limites.", source);
         var windows = new List<LimitWindow>();
         if (result.TryGetProperty("rateLimitsByLimitId", out var buckets) && buckets.ValueKind == JsonValueKind.Object)
         {
@@ -135,10 +147,22 @@ internal static class CodexClient
             AddBucket(single, "codex", windows);
         }
         return windows.Count == 0
-            ? ProviderSnapshot.Unavailable("Codex", L.T("Nenhuma janela de cota disponível.", "No limit window available."), source)
+            ? ProviderSnapshot.Unavailable("Codex", "Nenhuma janela de cota disponível.", source)
             : new ProviderSnapshot("Codex", windows, DateTimeOffset.Now, null, source,
-                Note: windows.Any(w => w.Kind == WindowKind.FiveHour) ? null : L.T("O Codex não informa janela de 5 horas para esta conta.", "Codex reports no 5-hour window for this account."))
-            { Resets = ParseResets(result) };
+                Note: windows.Any(w => w.Kind == WindowKind.FiveHour) ? null : "O Codex não informa janela de 5 horas para esta conta.")
+            { Resets = ParseResets(result), Plan = ParsePlan(result) };
+    }
+
+    /// <summary>"planType" (plus, pro, ...) when the app server includes it, at the top or inside a limits bucket.</summary>
+    internal static string? ParsePlan(JsonElement result)
+    {
+        static string? Of(JsonElement e) => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("planType", out var p) &&
+            p.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(p.GetString()) ? p.GetString() : null;
+        if (Of(result) is { } top) return top;
+        if (result.TryGetProperty("rateLimits", out var single) && Of(single) is { } s) return s;
+        if (result.TryGetProperty("rateLimitsByLimitId", out var buckets) && buckets.ValueKind == JsonValueKind.Object &&
+            buckets.TryGetProperty("codex", out var codex) && Of(codex) is { } c) return c;
+        return null;
     }
 
     /// <summary>
@@ -162,9 +186,33 @@ internal static class CodexClient
                     if (LimitParsing.Epoch(property.Value) is { } when && when.Year > 2020) { expirations.Add(when); break; }
                 }
             }
-        var available = resets.TryGetProperty("availableCount", out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var n) ? n : listed;
+        var available = resets.TryGetProperty("availableCount", out var count) && count.TryGetInt32(out var n) ? n : listed;
         return new ResetCredits(Math.Max(0, available), expirations.OrderBy(x => x).ToList());
     }
+
+    /// <summary>
+    /// The "rate_limits" object Codex writes into its own session log on every token count (snake_case:
+    /// used_percent, window_minutes, resets_at). Only the general "codex" bucket counts.
+    /// </summary>
+    internal static List<LimitWindow> ParseLogLimits(JsonElement limits)
+    {
+        var windows = new List<LimitWindow>();
+        if (limits.ValueKind != JsonValueKind.Object) return windows;
+        if (limits.TryGetProperty("limit_id", out var id) && id.ValueKind == JsonValueKind.String && id.GetString() is { } name && name != "codex") return windows;
+        foreach (var key in new[] { "primary", "secondary" })
+        {
+            if (!limits.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.Object) continue;
+            var minutes = value.TryGetProperty("window_minutes", out var duration) && duration.TryGetInt32(out var n) ? n : 0;
+            var window = LimitParsing.ParseWindow(value, LimitParsing.LabelForMinutes(minutes), "used_percent", LimitParsing.KindForMinutes(minutes));
+            if (window is not null && (window.ResetsAt is null || window.ResetsAt > DateTimeOffset.Now)) windows.Add(window);
+        }
+        return windows;
+    }
+
+    /// <summary>"plan_type" of the same object (the app server calls it "planType").</summary>
+    internal static string? ParseLogPlan(JsonElement limits) =>
+        limits.ValueKind == JsonValueKind.Object && limits.TryGetProperty("plan_type", out var plan) && plan.ValueKind == JsonValueKind.String &&
+        !string.IsNullOrWhiteSpace(plan.GetString()) ? plan.GetString() : null;
 
     private static void AddBucket(JsonElement bucket, string id, List<LimitWindow> windows)
     {

@@ -1,0 +1,39 @@
+# Como as três ferramentas continuam funcionando juntas
+
+| Ferramenta | Quem instala | Quem atualiza | Onde ficam as suas opções |
+|---|---|---|---|
+| QuotaDesk | INSTALAR.bat | ATUALIZAR.bat | `%LOCALAPPDATA%\AIUsageMonitor` |
+| T3 Code | EXTRAS.bat (winget, do autor) | o próprio T3 | `%USERPROFILE%\.t3` |
+| Habblaud | EXTRAS.bat (código oficial + `habblaud-quotadesk.patch`) | ATUALIZAR.bat | `habblaud-docker\.env` e o volume `habblaud_habblaud-data` |
+
+## Ligações
+- **Central → T3:** a Central mostra a página do T3 aberto neste PC (127.0.0.1). As conversas são as mesmas nos dois. Cada pessoa pareia uma vez na aba T3 Code.
+- **T3 → Habblaud:** o QuotaDesk lê, só leitura, quem espera aprovação no T3 e grava `~/.habblaud/usage/quotadesk/t3-waits.json` (ferramenta, identificador da conversa, tipo e horário; nunca o conteúdo). Aprovar continua no T3.
+- **Contas e chaves:** cada pessoa entra com as próprias, dentro de cada programa. O pacote não traz nenhuma. A chave de API digitada no QuotaDesk é protegida pelo Windows.
+
+## T3 Code
+- O visual da barra (emojis e bolinha) vem no QuotaDesk e vale na Central. Para mudar, crie `%USERPROFILE%\.t3\personalizacao\barra-lateral.css`: a Central aplica em poucos segundos, sem recarregar. Folha que tente carregar arquivo de fora é recusada, e vale a de fábrica.
+- O pacote não altera o programa do T3. Se uma versão nova trocar os nomes internos que a folha usa, o enfeite some e o resto funciona; a correção é só nessa folha.
+- O aviso de espera depende do formato interno do banco do T3. Se ele mudar, o aviso para; nada é gravado no T3.
+
+## Habblaud
+O ATUALIZAR.bat classifica o que está instalado:
+1. **Adaptações mais novas:** nada a fazer.
+2. **Oficial intacto ou adaptações de uma versão anterior, sem mudança sua:** monta a nova com a antiga no ar, troca, confere se respondeu e se a porta ficou só neste PC. Se falhar, volta a anterior e confere se ela respondeu.
+3. **Com mudança sua, versão desconhecida ou aberto para outros aparelhos:** não mexe e diz por quê.
+
+A pasta de antes fica em `habblaud-docker.anterior-<data>` e a imagem em `habblaud:anterior-<data>`. As opções do `.env` são mantidas; a porta fica em 127.0.0.1 e o World vem desligado quando não há escolha sua. O volume de dados não é trocado nem copiado: a volta automática cobre programa e configuração, não uma conversão de dados feita por uma versão oficial futura.
+
+### Habblaud com mudanças suas
+1. Guarde as suas mudanças: `git -C habblaud-docker diff > minhas.patch` (arquivos novos seus: copie à parte).
+2. Renomeie a pasta para `habblaud-docker.minha`. Os dados ficam no volume do Docker.
+3. Feche o container antigo no Docker Desktop, renomeie-o ou remova-o, e rode o EXTRAS.bat.
+4. Copie o seu `.env` de volta e aplique com `git -C habblaud-docker apply --3way minhas.patch`. Havendo conflito, resolva os arquivos indicados e rode `npm run docker:up`.
+
+## Para quem mantém as adaptações
+1. Traga a versão oficial para a cópia personalizada e junte as mudanças (o conflito é resolvido à mão); rode os testes do Habblaud.
+2. Gere o patch de novo. O anterior entra em `habblaud-anteriores.json`, e assim quem o tem instalado é reconhecido.
+3. Prove a instalação limpa, a atualização da versão anterior e a volta antes de publicar.
+
+## O que não é garantido
+Compatibilidade com versões futuras do T3 Code e do Habblaud: cada uma precisa ser conferida. Por isso o pacote fixa a versão do Habblaud que foi testada.

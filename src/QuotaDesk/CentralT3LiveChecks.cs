@@ -1,0 +1,328 @@
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace AIUsageMonitor;
+
+/// <summary>The rules of the T3 page, without a browser.</summary>
+internal static class CentralT3PolicyChecks
+{
+    internal static IEnumerable<(string Name, bool Ok)> Run()
+    {
+        var o = new Uri("http://127.0.0.1:3773");
+        const string at = "http://127.0.0.1:3773";
+        CentralT3Policy.Popup By(string a, bool user = true) => CentralT3Policy.ForPopup(o, a, user, at + "/amb/conversa");
+        bool FromPreview(string a) => CentralT3Policy.ForPopup(o, a, true, at + "/api/assets/t/x.html") is CentralT3Policy.Popup.Refuse && CentralT3Policy.ForPopup(o, a, true, "about:srcdoc") is CentralT3Policy.Popup.Refuse && CentralT3Policy.ForPopup(o, a, true, null) is CentralT3Policy.Popup.Refuse;
+        yield return ("T3 regra: prévia de agente não troca a página nem abre janela de arquivo, só link da web", FromPreview(at + "/settings") && FromPreview(at + "/api/assets/t/x.png") && CentralT3Policy.ForPopup(o, "https://github.com/", true, "about:srcdoc") is CentralT3Policy.Popup.Browser);
+        yield return ("T3 regra: salvar recusa o que a prévia inventa (data: e blob:null)", CentralT3Policy.MaySave(o, at + "/api/assets/t/a.bin") && CentralT3Policy.MaySave(o, "blob:" + at + "/1") && !new[] { "data:application/octet-stream;base64,x", "data:image/png;base64,x", "blob:null/1", "https://x.com/a" }.Any(a => CentralT3Policy.MaySave(o, a)));
+        yield return ("T3 regra: dois cancelar seguidos calam os pedidos por 30 s", !CentralT3Host.Insisting(1, DateTime.UnixEpoch, DateTime.UnixEpoch) && CentralT3Host.Insisting(2, DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(29)) && !CentralT3Host.Insisting(2, DateTime.UnixEpoch, DateTime.UnixEpoch.AddSeconds(31)));
+        yield return ("T3 regra: link da web clicado abre no navegador", By("https://github.com/a/b/pull/1?x=1#y") == CentralT3Policy.Popup.Browser && By("http://localhost:5173/") == CentralT3Policy.Popup.Browser);
+        yield return ("T3 regra: sem clique nada abre", By("https://github.com/", false) == CentralT3Policy.Popup.Refuse && By(at + "/x", false) == CentralT3Policy.Popup.Refuse && By(at + "/api/assets/a/b.png", false) == CentralT3Policy.Popup.Refuse);
+        yield return ("T3 regra: só http e https saem", new[] { "file:///c:/x.exe", "javascript:alert(1)", "data:text/html,x", "ms-settings:", "vscode://file/x", "about:blank", "", "x" }.All(a => By(a) == CentralT3Policy.Popup.Refuse));
+        yield return ("T3 regra: usuário e senha no endereço não saem", By("https://a:b@github.com/") == CentralT3Policy.Popup.Refuse);
+        foreach (var alias in new[] { "http://localhost:3773/api/assets/a/b", "http://[::1]:3773/", "http://127.0.0.2:3773/", "http://a.localhost:3773/", "http://localhost.:3773/", "http://0.0.0.0:3773/", "http://[::ffff:127.0.0.1]:3773/", "http://[::]:3773/", "https://127.0.0.1:3773/", "http://2130706433:3773/", "http://0x7f.1:3773/", "http://0:3773/", "http://127.0.0.1.nip.io:3773/api/assets/a/b", "http://localtest.me:3773/", "http://%31%32%37.0.0.1:3773/" })
+            yield return ("T3 regra: o servidor do T3 com outro nome não sai (" + alias + ")", By(alias) is not CentralT3Policy.Popup.Browser);
+        yield return ("T3 regra: link de pareamento nunca sai nem navega", new[] { "https://app.t3.codes/pair#token=ABC", "https://x.com/pair?code=1", at + "/pair#token=ABC", at + "/pair?token=ABC", at + "/%70air#token=A", at + "/PAIR#token=A", at + "//pair#token=A", at + "/x/..%2fpair#token=A" }.All(a => By(a) == CentralT3Policy.Popup.Refuse && !CentralT3Policy.MayNavigate(o, a, false)));
+        yield return ("T3 regra: telas de aprovação e chamadas do servidor não tomam o lugar do app", new[] { "/oauth/mcp/authorize?x", "/connect-agent", "/connect-agent/x", "/guest/1", "/api/auth/session", "/mcp", "/ws", "/.well-known/x" }.All(p => By(at + p) == CentralT3Policy.Popup.Refuse && !CentralT3Policy.MayNavigate(o, at + p, false)));
+        yield return ("T3 regra: páginas do app continuam no lugar", new[] { "/", "/settings/access", "/pairing-guide", "/apis" }.All(p => By(at + p) == CentralT3Policy.Popup.App && CentralT3Policy.MayNavigate(o, at + p, false)));
+        yield return ("T3 regra: o app pode ir sozinho para o pareamento, sem código", CentralT3Policy.MayNavigate(o, at + "/pair", false) && !CentralT3Policy.MayNavigate(o, at + "/pair#x", false));
+        yield return ("T3 regra: só a Central abre a tela de pareamento por cima da sessão", CentralT3Policy.MayNavigate(o, at + CentralT3Policy.PairingPath, true) && !CentralT3Policy.MayNavigate(o, at + CentralT3Policy.PairingPath, false) && !CentralT3Policy.MayNavigate(o, "https://x.com/", true));
+        yield return ("T3 regra: arquivo do servidor abre em janela própria", By(at + "/api/assets/tok.sig/foto.png") == CentralT3Policy.Popup.File && By(at + "/api/assets/../auth/session") != CentralT3Policy.Popup.File && By(at + "/api/assets/%2e%2e/auth") != CentralT3Policy.Popup.File && !CentralT3Policy.MayNavigate(o, at + "/api/assets/t/x.png", false));
+        yield return ("T3 regra: pedidos e quadros só da própria origem", CentralT3Policy.MayRequest(o, at + "/x") && CentralT3Policy.MayRequest(o, "data:image/png;base64,x") && CentralT3Policy.MayRequest(o, "blob:" + at + "/1") && !CentralT3Policy.MayRequest(o, "blob:null/1") && !CentralT3Policy.MayRequest(o, "https://x.com/a.png") && !CentralT3Policy.MayRequest(o, "http://127.0.0.1:3774/")
+            && CentralT3Policy.MayFrame(o, "blob:" + at + "/1") && CentralT3Policy.MayFrame(o, "about:srcdoc") && !CentralT3Policy.MayFrame(o, "blob:null/1") && !CentralT3Policy.MayFrame(o, "http://localhost:3773/") && !CentralT3Policy.MayFrame(o, "https://x.com/"));
+        yield return ("T3 regra: microfone e colar só para o T3; câmera, local e avisos não", CentralT3Policy.MayUse(o, at, CoreWebView2PermissionKind.Microphone) && CentralT3Policy.MayUse(o, at + "/", CoreWebView2PermissionKind.ClipboardRead) && !CentralT3Policy.MayUse(o, "https://x.com", CoreWebView2PermissionKind.Microphone)
+            && !new[] { CoreWebView2PermissionKind.Camera, CoreWebView2PermissionKind.Geolocation, CoreWebView2PermissionKind.Notifications, CoreWebView2PermissionKind.FileReadWrite }.Any(k => CentralT3Policy.MayUse(o, at, k)));
+        yield return ("T3 regra: nome de arquivo seguro para salvar", CentralT3Policy.SafeName(@"C:\x\..\a<b>:c.png") is var n && n.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && n.EndsWith(".png", StringComparison.Ordinal) && CentralT3Policy.SafeName("..") == "arquivo" && CentralT3Policy.SafeName(null) == "arquivo" && CentralT3Policy.SafeName(new string('a', 400) + ".md") is { Length: <= 120 } l && l.EndsWith(".md", StringComparison.Ordinal));
+        yield return ("T3 regra: o pareamento pede leitura de arquivos e nunca aparelhos, T3 Connect ou manutenção", CentralT3Policy.Scopes.Contains("filesystem:read") && CentralT3Policy.Scopes.Distinct().Count() == 11 && !CentralT3Policy.Scopes.Any(s => s.StartsWith("access:", StringComparison.Ordinal) || s.StartsWith("relay:", StringComparison.Ordinal) || s.StartsWith("environment:", StringComparison.Ordinal)));
+        yield return ("T3 regra: comando de pareamento recusa caminho estranho ou que não existe", CentralT3Policy.PairCommand(@"C:\nada\t3.cmd") is null && CentralT3Policy.PairCommand("C:\\a\" & calc & \"\\t3.cmd") is null);
+        DateTime since = default, last = default;
+        var t = new DateTime(2026, 11, 29, 0, 0, 0, DateTimeKind.Utc);
+        var early = CentralT3Host.HungTooLong(ref since, ref last, t) || CentralT3Host.HungTooLong(ref since, ref last, t.AddSeconds(10)) || CentralT3Host.HungTooLong(ref since, ref last, t.AddSeconds(25));
+        var late = CentralT3Host.HungTooLong(ref since, ref last, t.AddSeconds(31));
+        var fresh = CentralT3Host.HungTooLong(ref since, ref last, t.AddMinutes(5));
+        yield return ("T3 regra: engasgo curto não derruba a página, travamento de 30 s sim", !early && late && !fresh);
+        var past = new Queue<DateTime>();
+        yield return ("T3 regra: volta sozinha no máximo 3 vezes por minuto", Enumerable.Range(0, 3).All(i => CentralT3Host.MayComeBack(past, t.AddSeconds(i))) && !CentralT3Host.MayComeBack(past, t.AddSeconds(5)) && CentralT3Host.MayComeBack(past, t.AddSeconds(64)));
+    }
+}
+
+/// <summary>
+/// --t3-check &lt;pasta&gt;: the real WebView2 with the Central's own rules in front of a server of its own (never
+/// the user's T3, nor the paired profile). Links are recorded, nothing opens; the microphone is Chromium's simulated one.
+/// </summary>
+internal static class CentralT3LiveChecks
+{
+    private const string Page = """
+        <!doctype html><meta charset=utf-8><title>app</title><style>a,button{display:block;height:22px}</style>
+        <a id=ext href="https://example.com/pagina" target=_blank>a</a><a id=top href="https://example.com/mesma">b</a>
+        <a id=pair href="/pair#token=ROUBO" target=_blank>c</a><a id=pairtop href="/pair#token=ROUBO">d</a><a id=oauth href="/oauth/mcp/authorize" target=_blank>e</a>
+        <a id=file href="/api/assets/tok/foto.svg" target=_blank>f</a><a id=att href="/api/assets/tok/anexo.bin" target=_blank>g</a>
+        <a id=blob>h</a><a id=alias href="" target=_blank>i</a><a id=app href="/outra" target=_blank>j</a><button id=mic>k</button><button id=login>l</button><button data-testid=sidebar-working-shelf-toggle><span>Trabalhando</span></button><div data-sidebar-row><span id=bola class="inline-flex font-medium text-info-foreground"><svg width=9 height=9></svg>3min</span></div><a id=sumiu href="/api/assets/tok/sumiu.png" target=_blank>m</a>
+        <script>
+        blob.href=URL.createObjectURL(new Blob(['ola'],{type:'text/plain'}));blob.download='nota.txt';
+        alias.href='http://localhost:'+location.port+'/api/assets/tok/foto.svg';
+        login.onclick=async()=>{const t=window.open('','_blank');await fetch('/vazio');t?t.location.href='https://example.com/entrar':window.open('https://example.com/entrar','_blank','noopener,noreferrer')};
+        mic.onclick=()=>navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());window.micOk='sim'},e=>window.micOk='nao:'+e.name);
+        </script>
+        """;
+
+    internal static int Run(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--use-fake-device-for-media-stream --mute-audio");
+        var log = new StringBuilder();
+        var failed = 0;
+        void Check(string name, bool ok) { log.AppendLine((ok ? "ok   " : "FAIL ") + name); if (!ok) failed++; }
+        using var server = new HttpListener();
+        var port = 0;
+        for (var p = 38773; p < 38800 && port == 0; p++)
+            try { server.Prefixes.Clear(); server.Prefixes.Add($"http://127.0.0.1:{p}/"); server.Start(); port = p; } catch (HttpListenerException) { }
+        var hits = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        _ = Task.Run(async () =>
+        {
+            while (server.IsListening)
+            {
+                HttpListenerContext call;
+                try { call = await server.GetContextAsync(); } catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException) { return; }
+                var path = call.Request.Url!.AbsolutePath;
+                hits.Enqueue(path);
+                var (type, body) = path switch
+                {
+                    "/api/assets/tok/foto.svg" => ("image/svg+xml", Encoding.UTF8.GetBytes("<svg xmlns='http://www.w3.org/2000/svg' width='400' height='300'><rect width='400' height='300' fill='#2a7'/></svg>")),
+                    "/api/assets/tok/anexo.bin" => ("application/octet-stream", Encoding.UTF8.GetBytes("anexo")),
+                    "/api/assets/tok/doc.pdf" => ("application/pdf", Pdf()),
+                    "/api/assets/tok/previa.html" => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("<body style='margin:0;background:#ddd'><a id=x href='/outra' target=_blank style='display:block;height:40px'>app</a><a href='/api/assets/tok/foto.svg' target=_blank style='display:block;height:40px'>arquivo</a><a href='https://example.com/da-previa' target=_blank style='display:block;height:40px'>web</a><script>function b(u){const a=document.createElement('a');a.href=u;a.download='Setup.exe';document.body.append(a);a.click()}b('data:application/octet-stream;base64,TVqQ');b('data:image/png;base64,TVqQ');b(URL.createObjectURL(new Blob(['x'])));</script>")),
+                    "/mic" => ("text/html", Encoding.UTF8.GetBytes("<body onload=\"navigator.mediaDevices.getUserMedia({audio:true}).then(()=>parent.frameMic='sim',e=>parent.frameMic='nao')\">")),
+                    "/" or "/outra" => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page)),
+                    _ => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("<title>tela:" + path + "</title>"))
+                };
+                try
+                {
+                    if (path.EndsWith("sumiu.png", StringComparison.Ordinal)) call.Response.StatusCode = 404;
+                    call.Response.ContentType = type;
+                    if (path.EndsWith("previa.html", StringComparison.Ordinal)) call.Response.AddHeader("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-downloads");
+                    if (path.EndsWith(".bin", StringComparison.Ordinal)) call.Response.AddHeader("Content-Disposition", "attachment; filename=\"anexo.bin\"");
+                    call.Response.OutputStream.Write(body);
+                    call.Response.Close();
+                }
+                catch (Exception ex) when (ex is HttpListenerException or InvalidOperationException) { }
+            }
+        });
+
+        using var raw = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        raw.Start();
+        var rawPort = ((IPEndPoint)raw.LocalEndpoint).Port;
+        var origin = new Uri($"http://127.0.0.1:{port}");
+        var opened = new List<string>();
+        var asked = new List<string>();
+        var told = new List<string>();
+        string? answer = null;
+        var alive = true;
+        var look = Path.Combine(folder, "barra-" + Guid.NewGuid().ToString("N")[..6] + ".css");
+        var found = new CentralT3Discovery.T3Found(CentralT3Discovery.T3State.Ready, "", origin, Guid.NewGuid(), "0.1.13", 2, Environment.ProcessId, DateTime.UnixEpoch);
+        using var form = new Form { Size = new Size(900, 700), StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), ShowInTaskbar = false };
+        var host = new CentralT3Host
+        {
+            Dock = DockStyle.Fill,
+            ProfileRoot = Path.Combine(folder, "perfil-" + Guid.NewGuid().ToString("N")[..8]),
+            OpenLink = opened.Add,
+            AskWhere = (_, name) => { asked.Add(name); return answer; },
+            Tell = (_, text, ok) => told.Add((ok ? "ok " : "erro ") + text),
+            Find = _ => Task.FromResult(alive ? found : found with { State = CentralT3Discovery.T3State.Stale, Origin = null }),
+            Owned = _ => alive,
+            LookFile = look
+        };
+        form.Controls.Add(host);
+        form.Shown += async (_, _) =>
+        {
+            try { await Scene(); }
+            catch (Exception ex) { Check("cena inteira: " + ex.GetType().Name + " " + ex.Message, false); }
+            File.WriteAllText(Path.Combine(folder, "t3-check.txt"), log.ToString() + (failed == 0 ? "TUDO OK" : $"{failed} FALHA(S)"));
+            form.Close();
+        };
+        Application.Run(form);
+        server.Stop();
+        return failed == 0 ? 0 : 1;
+
+        WebView2? View() => (WebView2?)typeof(CentralT3Host).GetField("_view", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(host);
+
+        async Task<bool> Until(Func<bool> ok, int ms = 8000)
+        {
+            for (var left = ms; left > 0; left -= 100) { if (ok()) return true; await Task.Delay(100); }
+            return ok();
+        }
+
+        async Task<string> Js(string code) => View()?.CoreWebView2 is { } c ? await c.ExecuteScriptAsync(code) : "";
+
+        // A click like the user's: through the browser's input, so it counts as a gesture.
+        async Task Click(string id)
+        {
+            var rect = JsonDocument.Parse(await Js($"(()=>{{const r=document.getElementById('{id}').getBoundingClientRect();return [r.left+4,r.top+8]}})()")).RootElement;
+            string N(int i) => rect[i].GetDouble().ToString(System.Globalization.CultureInfo.InvariantCulture);
+            foreach (var kind in new[] { "mousePressed", "mouseReleased" })
+                await View()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"{kind}\",\"x\":{N(0)},\"y\":{N(1)},\"button\":\"left\",\"clickCount\":1}}");
+            await Task.Delay(700);
+        }
+
+        async Task<bool> OnApp() => (await Js("location.pathname+location.hash")) == "\"/\"";
+
+        async Task ClickAt(int y)
+        {
+            var width = int.Parse(await Js("innerWidth"));
+            foreach (var kind in new[] { "mousePressed", "mouseReleased" })
+                await View()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"{kind}\",\"x\":{width - 290},\"y\":{y},\"button\":\"left\",\"clickCount\":1}}");
+            await Task.Delay(700);
+        }
+
+        async Task Scene()
+        {
+            host.Fit(1);
+            host.Activate();
+            Check("a página abre", await Until(() => View() is { Visible: true, CoreWebView2: not null }, 20000));
+            await Until(() => hits.Contains("/"));
+            await Task.Delay(500);
+
+            async Task<string> Emoji() => await Js("getComputedStyle(document.querySelector('[data-testid=sidebar-working-shelf-toggle]>span'),'::before').content");
+            async Task<bool> Soon(Func<Task<bool>> ok) { for (var i = 0; i < 80; i++) { if (await ok()) return true; await Task.Delay(100); } return false; }
+            Check("barra do T3: emoji na página da Central", (await Emoji()).Contains("🤖", StringComparison.Ordinal));
+            Check("barra do T3: bolinha piscando no lugar do ícone", await Js("getComputedStyle(bola,'::before').animationName+'|'+getComputedStyle(bola.querySelector('svg')).display") == "\"barra-t3-pisca|none\"");
+            await Js("window.antes=1");
+            File.WriteAllText(look, "[data-testid=sidebar-working-shelf-toggle]>span::before{content:'ALFA'}");
+            Check("barra do T3: folha da pessoa vale ao vivo, sem recarregar", await Soon(async () => (await Emoji()).Contains("ALFA", StringComparison.Ordinal)) && await Js("window.antes") == "1");
+            File.WriteAllText(look, "@import 'https://example.com/x.css';[data-testid=sidebar-working-shelf-toggle]>span::before{content:'BETA'}");
+            Check("barra do T3: folha que carrega de fora é recusada e vale a de fábrica", await Soon(async () => (await Emoji()).Contains("🤖", StringComparison.Ordinal)));
+            File.WriteAllText(look, "[data-testid=sidebar-working-shelf-toggle]>span::before{content:'GAMA'}");
+            await Soon(async () => (await Emoji()).Contains("GAMA", StringComparison.Ordinal));
+            await Js("location.reload()");
+            Check("barra do T3: continua depois de recarregar", await Soon(async () => await Js("window.antes===undefined&&document.readyState==='complete'") == "true" && (await Emoji()).Contains("GAMA", StringComparison.Ordinal)));
+            await Task.Delay(500);
+
+            await Click("ext");
+            Check("link em nova aba vai para o navegador", opened.SequenceEqual(["https://example.com/pagina"]) && await OnApp());
+            await Click("top");
+            Check("link na mesma aba vai para o navegador e o app fica", opened.LastOrDefault() == "https://example.com/mesma" && opened.Count == 2 && await OnApp());
+            await Js("setTimeout(()=>window.open('https://example.com/sozinho'),7000)");   // past the gesture of the last click
+            await Task.Delay(8000);
+            Check("abrir janela sem clique não sai", opened.Count == 2);
+            await Js("setTimeout(()=>{location.href='https://example.com/sozinho2'},7000)");
+            await Task.Delay(8000);
+            Check("a página não muda de endereço sozinha", opened.Count == 2 && await OnApp());
+            await Js("window.marca=1");   // a page that was left and came back would lose it
+            await Click("pair");
+            await Click("pairtop");
+            Check("link de pareamento não troca a sessão", await OnApp() && await Js("window.marca") == "1" && opened.Count == 2);
+            await Click("oauth");
+            Check("tela de aprovação de agente externo não abre", await OnApp() && await Js("window.marca") == "1" && opened.Count == 2);
+            await Click("alias");
+            Check("arquivo assinado do T3 por outro nome não sai para o navegador", opened.Count == 2 && host.FileWindow is null);
+
+            await Click("file");
+            Check("arquivo abre em janela própria e o app fica", await Until(() => host.FileWindow is { Visible: true }) && await OnApp());
+            host.FileWindow?.Close();
+
+            answer = Path.Combine(folder, "salvo-" + Guid.NewGuid().ToString("N")[..6] + ".bin");
+            await Click("att");
+            var first = answer;
+            Check("anexo pergunta onde salvar e grava", await Until(() => File.Exists(first) && new FileInfo(first).Length == 5) && asked.LastOrDefault() == "anexo.bin" && await OnApp());
+            Check("anexo salvo avisa onde ficou e não deixa janela vazia", await Until(() => told.Count == 1 && told[0].StartsWith("ok ", StringComparison.Ordinal)) && host.FileWindow is null);
+            await Click("sumiu");
+            Check("arquivo que não existe mais mostra o aviso", await Until(() => host.FileWindow is { Visible: true } w && w.Text.Contains("não disponível", StringComparison.Ordinal)));
+            host.FileWindow?.Close();
+            var links = opened.Count;
+            await Click("login");
+            Check("entrar num provedor abre no navegador", await Until(() => opened.Count == links + 1) && opened.Last() == "https://example.com/entrar");
+
+            // A preview written by an agent, in the same sandbox T3 uses.
+            var questions = asked.Count;
+            links = opened.Count;
+            await Js("window.marca=2;window.previa=document.createElement('iframe');previa.sandbox='allow-scripts allow-forms allow-popups allow-downloads';previa.style='position:fixed;right:0;top:0;width:300px;height:200px;border:0';previa.src='/api/assets/tok/previa.html';document.body.append(previa)");
+            await Task.Delay(1500);
+            Check("prévia não abre 'salvar' sozinha", asked.Count == questions);
+            await ClickAt(20);
+            Check("prévia não troca a página do T3", await OnApp() && await Js("window.marca") == "2" && opened.Count == links);
+            await ClickAt(60);
+            Check("prévia não abre a janela de arquivo", host.FileWindow is null && asked.Count == questions);
+            await ClickAt(100);
+            Check("link da web dentro da prévia abre no navegador", opened.Count == links + 1 && opened.Last() == "https://example.com/da-previa");
+            await Js("previa.remove()");
+            foreach (var (name, where) in new[] { ("página", "window"), ("prévia", "frame") })
+            {
+                var open = $"new Promise(r=>{{try{{const w=new WebSocket('ws://localhost:{rawPort}/ws');w.onopen=()=>r('abriu');w.onerror=()=>r('nao');setTimeout(()=>r('tempo'),3000)}}catch(e){{r('nao')}}}})";
+                await Js(where == "window" ? $"window.ws='';{open}.then(x=>window.ws=x)" : $"window.ws='';{{const f=document.createElement('iframe');f.sandbox='allow-scripts';f.srcdoc=\"<script>{open}.then(x=>parent.postMessage(x,'*'))<\\/script>\";onmessage=e=>window.ws=e.data;document.body.append(f)}}");
+                await Task.Delay(3500);
+                Check($"{name} não fala com outro endereço por WebSocket", (await Js("window.ws")) is "\"nao\"" or "\"tempo\"" && !raw.Pending());
+            }
+
+            answer = null;
+            var before = asked.Count;
+            await Click("blob");
+            Check("cancelar o salvar não grava nada", await Until(() => asked.Count == before + 1) && asked.LastOrDefault() == "nota.txt");
+            answer = Path.Combine(folder, "nota-" + Guid.NewGuid().ToString("N")[..6] + ".txt");
+            var second = answer;
+            await Click("blob");
+            Check("salvar arquivo feito pela página", await Until(() => File.Exists(second) && File.ReadAllText(second) == "ola"));
+
+            await Click("mic");
+            Check("ditado: o T3 pode usar o microfone", await WaitJs("window.micOk", "\"sim\""));
+            await Js("window.frameMic='';{const f=document.createElement('iframe');f.allow='microphone';f.src='/mic';document.body.append(f)}");
+            Check("prévia dentro da página não herda o microfone", await WaitJs("window.frameMic", "\"nao\""));
+            await Js("window.foto='';{const i=new Image();i.onload=()=>window.foto='sim';i.onerror=()=>window.foto='nao';i.src='/api/assets/tok/foto.svg'}");
+            Check("imagem do servidor aparece", await WaitJs("window.foto", "\"sim\""));
+            await Js("window.fora='';{const i=new Image();i.onload=()=>window.fora='sim';i.onerror=()=>window.fora='nao';i.src='https://example.com/favicon.ico'}");
+            Check("imagem de fora continua bloqueada", await WaitJs("window.fora", "\"nao\""));
+
+            await Js("{document.body.innerHTML='';const f=document.createElement('iframe');f.style='position:fixed;inset:0;width:100%;height:100%';f.src='/api/assets/tok/doc.pdf';document.body.append(f)}");
+            await Task.Delay(3000);
+            await using (var png = File.Create(Path.Combine(folder, "pdf.png"))) await View()!.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+
+            host.Reload();
+            await Task.Delay(1200);
+            Check("Recarregar volta ao app", await OnApp() && await Js("!!document.getElementById('ext')") == "true");
+            host.ShowPairing(View()!.CoreWebView2, origin);
+            await Task.Delay(1200);
+            Check("Parear de novo abre a tela de pareamento por cima da sessão", hits.Contains("/pair") && (await Js("location.pathname")) == "\"/pair\"");
+            host.Reload();
+            await Task.Delay(1200);
+            Check("Recarregar sai do pareamento", await OnApp());
+            await Click("app");
+            Check("página do próprio app abre no lugar", (await Js("location.pathname")) == "\"/outra\"");
+            host.Reload();
+            await Task.Delay(1200);
+            Check("Recarregar fica na mesma conversa", (await Js("location.pathname")) == "\"/outra\"");
+
+            alive = false;
+            Check("T3 fechou: a página sai", await Until(() => View() is null, 9000));
+            await Task.Delay(4000);   // at least one quiet look that finds a stale record
+            alive = true;
+            Check("T3 voltou (mesmo depois de um registro velho): a página volta sozinha", await Until(() => View() is { Visible: true, CoreWebView2: not null }, 40000));
+
+            var old = View();
+            try { await old!.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.crash", "{}").WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (Exception ex) when (ex is TimeoutException or System.Runtime.InteropServices.COMException or InvalidOperationException) { }
+            Check("página que cai volta sozinha", await Until(() => View() is { Visible: true, CoreWebView2: not null } v && !ReferenceEquals(v, old), 20000));
+        }
+
+        async Task<bool> WaitJs(string code, string want)
+        {
+            for (var i = 0; i < 60; i++) { if (await Js(code) == want) return true; await Task.Delay(100); }
+            log.AppendLine($"     ({code} = {await Js(code)})");
+            return false;
+        }
+    }
+
+    private static byte[] Pdf()
+    {
+        const string stream = "BT /F1 48 Tf 60 400 Td (PDF DE TESTE) Tj ET";
+        string[] objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Kids[3 0 R]/Count 1>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 500 600]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>", $"<</Length {stream.Length}>>stream\n{stream}\nendstream", "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"];
+        var text = new StringBuilder("%PDF-1.4\n");
+        var at = new List<int>();
+        for (var i = 0; i < objects.Length; i++) { at.Add(text.Length); text.Append($"{i + 1} 0 obj{objects[i]}\nendobj\n"); }
+        var xref = text.Length;
+        text.Append($"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n");
+        foreach (var a in at) text.Append($"{a:D10} 00000 n \n");
+        text.Append($"trailer<</Size {objects.Length + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF");
+        return Encoding.ASCII.GetBytes(text.ToString());
+    }
+}
