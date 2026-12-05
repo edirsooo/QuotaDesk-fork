@@ -5,7 +5,7 @@ using Microsoft.Web.WebView2.WinForms;
 namespace AIUsageMonitor;
 
 // ---------------------------------------------------------------- sleeping tabs
-// Asked for by user: the Central's sites weighed like Chrome on a computer short of memory. Each site keeps a page
+// Suspend idle pages to reduce memory usage. Each site keeps a page
 // process of 100-500 MB even out of sight. Like Edge's sleeping tabs:
 //   - a site not shown for 5 minutes is suspended;
 //   - not shown for 30 minutes, or the Central away (tray or minimized) for 10 minutes, its page is let go entirely
@@ -34,7 +34,7 @@ internal sealed partial class CentralForm
     internal bool HasDrafts => AllPages.Any(t => t.View is { IsDisposed: false } && (t.EditedAt != DateTime.MinValue || t.Unwatched || t.ChatDraft));
 
     private bool CanSleep(CentralTab tab) =>
-        !HasTurn(tab) && !tab.IsT3 && !tab.IsHabblaud && !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
+        !HasTurn(tab) && !tab.IsT3 && tab.Id is not (T3MacId or ClaudeWebId or ChatGptId) &&!tab.IsOrca && !tab.IsHabblaud && !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
 
     /// <summary>
     /// A page that opened a new tab a moment ago, and that tab: if it is a sign-in, one answers the other. With the new

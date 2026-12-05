@@ -1,0 +1,571 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Text;
+using System.Windows.Forms;
+
+namespace AIUsageMonitor;
+
+/// <summary>
+/// Displays an optional remote Mac beside the local computer. Read over SSH with the key that is already set up (alias "mac" in ~/.ssh/config, BatchMode: never a
+/// password prompt), off the window's thread. No password is kept anywhere.
+/// </summary>
+internal sealed record MacState(bool? Online, PcSnapshot? Pc, DateTimeOffset? LastSeen, string? Problem)
+{
+    public static readonly MacState Unknown = new(null, null, null, null);
+    /// <summary>Answering on port 22, but the reading itself failed (key, timeout, unexpected output).</summary>
+    public bool ReadFailed => Online == true && Pc is null && Problem is not null;
+}
+
+internal static class MacConfig
+{
+    public const string Name = "Mac";
+    public const string SshAlias = "mac";
+    public static string ExchangeFolder => Environment.GetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE") ?? "";
+    public static readonly string SshExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OpenSSH", "ssh.exe");
+    private static readonly string SshConfig = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "config");
+
+    /// <summary>Nothing personal is fixed in the code: the address and the user come from the "Host mac" entry of this
+    /// user's ~/.ssh/config (HostName, User); without HostName the alias itself is the address.</summary>
+    public static string Host => SshValue("HostName") ?? SshAlias;
+    public static string? User => SshValue("User");
+
+    /// <summary>The Mac's T3 page: Settings → PC → "Endereço do T3 do Mac" (AppSettings.MacT3Url) or, when empty, the
+    /// Mac's name in Tailscale (MagicDNS, read once from "tailscale status --json" by its address). Null = no "T3 Mac" tab.</summary>
+    public static string? T3Url
+    {
+        get
+        {
+            try { if (Normalize(AppSettings.Load().MacT3Url) is { } chosen) return chosen; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+            return Detected.Value;
+        }
+    }
+
+    private static readonly Lazy<string?> Detected = new(DetectT3Url);
+
+    /// <summary>"mac.exemplo.ts.net" or "https://mac.exemplo.ts.net/x" → "https://mac.exemplo.ts.net/"; anything else → null.</summary>
+    internal static string? Normalize(string? url)
+    {
+        var t = url?.Trim();
+        if (string.IsNullOrEmpty(t)) return null;
+        if (!t.Contains("://", StringComparison.Ordinal)) t = "https://" + t;
+        return Uri.TryCreate(t, UriKind.Absolute, out var u) && u.Scheme is "https" or "http" && u.Host.Length > 0 ? u.GetLeftPart(UriPartial.Authority) + "/" : null;
+    }
+
+    private static string? DetectT3Url()
+    {
+        var host = Host;
+        var exe = new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86) }
+            .Select(p => Path.Combine(p, "Tailscale", "tailscale.exe")).FirstOrDefault(File.Exists);
+        if (exe is null || host == SshAlias) return null;
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo(exe, "status --json") { RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true, StandardOutputEncoding = Encoding.UTF8 });
+            if (p is null) return null;
+            var read = p.StandardOutput.ReadToEndAsync();
+            if (!p.WaitForExit(4000)) { try { p.Kill(); } catch (InvalidOperationException) { } return null; }
+            return FindDnsName(read.Result, host) is { } name ? "https://" + name + "/" : null;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or AggregateException) { return null; }
+    }
+
+    /// <summary>The MagicDNS name (without the final dot) of the peer whose Tailscale address or name is <paramref name="host"/>.</summary>
+    internal static string? FindDnsName(string statusJson, string host)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(statusJson);
+            if (!doc.RootElement.TryGetProperty("Peer", out var peers) || peers.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+            foreach (var peer in peers.EnumerateObject())
+            {
+                var v = peer.Value;
+                var dns = v.TryGetProperty("DNSName", out var d) ? d.GetString()?.TrimEnd('.') : null;
+                if (string.IsNullOrEmpty(dns)) continue;
+                var ips = v.TryGetProperty("TailscaleIPs", out var a) && a.ValueKind == System.Text.Json.JsonValueKind.Array ? a.EnumerateArray().Select(x => x.GetString()) : [];
+                if (ips.Contains(host) || string.Equals(dns, host, StringComparison.OrdinalIgnoreCase) || dns.StartsWith(host + ".", StringComparison.OrdinalIgnoreCase)) return dns;
+            }
+        }
+        catch (System.Text.Json.JsonException) { }
+        return null;
+    }
+
+    /// <summary>A value of the "Host mac" block of ~/.ssh/config.</summary>
+    internal static string? SshValue(string key, string? configText = null)
+    {
+        try
+        {
+            if (configText is null) { if (!File.Exists(SshConfig)) return null; configText = File.ReadAllText(SshConfig); }
+            var inside = false;
+            foreach (var raw in configText.Split('\n'))
+            {
+                var t = raw.Trim();
+                if (t.Length == 0 || t.StartsWith('#')) continue;
+                var parts = t.Split([' ', '\t', '='], 2, StringSplitOptions.RemoveEmptyEntries);
+                if (parts[0].Equals("Host", StringComparison.OrdinalIgnoreCase) || parts[0].Equals("Match", StringComparison.OrdinalIgnoreCase))
+                {
+                    inside = parts[0].Equals("Host", StringComparison.OrdinalIgnoreCase) && parts.Length > 1
+                        && parts[1].Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(SshAlias, StringComparer.Ordinal);
+                    continue;
+                }
+                if (inside && parts.Length > 1 && parts[0].Equals(key, StringComparison.OrdinalIgnoreCase)) return parts[1].Trim().Trim('"');
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return null;
+    }
+
+    /// <summary>
+    /// The card exists only where the Mac does: a "Host mac" entry in this user's SSH config. On a computer without that entry nothing changes. Settings → MacMonitor can still switch it off or on.
+    /// </summary>
+    public static bool Present(AppSettings settings)
+    {
+        if (settings.MacMonitor is { } chosen) return chosen;
+        try
+        {
+            var config = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".ssh", "config");
+            if (!File.Exists(config) || !File.Exists(SshExe)) return false;
+            foreach (var line in File.ReadLines(config))
+            {
+                var t = line.Trim();
+                if (!t.StartsWith("Host ", StringComparison.OrdinalIgnoreCase)) continue;
+                if (t[5..].Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(SshAlias, StringComparer.Ordinal)) return true;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return false;
+    }
+}
+
+/// <summary>Reads the Mac every 15 s while a window shows it (60 s otherwise). One SSH call per reading, script on stdin.</summary>
+internal sealed class MacMonitor : IDisposable
+{
+    // One shell script, sections marked, so a single connection answers everything (about 1.5 s, most of it top's 1 s sample).
+    internal const string Script = """
+        echo @@MEM; sysctl -n hw.memsize hw.ncpu
+        echo @@CPU; top -l 2 -n 0 -s 1 | grep '^CPU usage' | tail -1
+        echo @@VM; vm_stat
+        echo @@DF; df -k "$HOME" | tail -1
+        echo @@GPU; ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' | head -1
+        echo @@TOP; ps -Ao pid=,pcpu=,rss=,etime=,args= -r | head -8 | cut -c1-300
+        echo @@HEAVY; ps -Ao pid=,pcpu=,rss=,etime=,args= | grep -Ei 'ffmpeg|blender|headless|remotion' | grep -v grep | cut -c1-300
+        echo @@END
+        """;
+
+    private readonly CancellationTokenSource _stop = new();
+    private readonly SemaphoreSlim _wake = new(0);
+    private HashSet<string> _heavySeen = [];
+    private DateTimeOffset? _lastSeen;
+    private int _misses;
+
+    public MacState Current { get; private set; } = MacState.Unknown;
+    public event Action? Changed;
+    /// <summary>A window shows the card: read every 15 s instead of every minute.</summary>
+    public bool Foreground { get => _foreground; set { if (_foreground == value) return; _foreground = value; if (value) Poke(); } }
+    private volatile bool _foreground;
+
+    private readonly string _host, _alias;
+
+    /// <summary>Host and alias are the Mac's; checks pass an address that does not answer to see the offline card.</summary>
+    public MacMonitor(string? host = null, string alias = MacConfig.SshAlias)
+    {
+        (_host, _alias) = (host ?? MacConfig.Host, alias);
+        _ = Task.Run(LoopAsync);
+    }
+
+    /// <summary>One line per value, as the card shows them (written next to the --snapshot).</summary>
+    public static string Describe(MacState s)
+    {
+        if (s.Online is null) return "Mac: lendo";
+        if (s.Online == false) return $"Mac: OFFLINE ({s.Problem}); última leitura: {s.LastSeen?.ToString("dd/MM HH:mm:ss") ?? "nenhuma"}";
+        if (s.Pc is not { } pc) return $"Mac: online, sem leitura ({s.Problem})";
+        var disk = pc.Disks.FirstOrDefault();
+        return string.Join(Environment.NewLine,
+            $"Mac: online, {pc.Verdict}",
+            $"CPU {pc.CpuPercent:0.0}%",
+            $"GPU {(pc.GpuPercent is { } g ? $"{g:0}%" : "--")}",
+            $"RAM {pc.RamUsedGb:0.0}/{pc.RamTotalGb:0} GB",
+            $"SSD {(disk is null ? "--" : $"{disk.FreeGb:0.0} GB livres de {disk.TotalGb:0.0}")}",
+            $"Tarefa: {(pc.Task is { } t ? $"{t.Label} · {t.Process} {t.Title}" : "nenhuma no momento")}",
+            "Top: " + string.Join(", ", pc.TopCpu.Select(p => $"{p.Name} {p.CpuPercent:0.0}%")));
+    }
+
+    /// <summary>Read now (a button was used, the panel opened).</summary>
+    public void Poke() { if (_wake.CurrentCount == 0) _wake.Release(); }
+
+    private async Task LoopAsync()
+    {
+        while (!_stop.IsCancellationRequested)
+        {
+            try
+            {
+                var next = await ReadOnceAsync(_stop.Token).ConfigureAwait(false);
+                if (next != Current) { Current = next; Changed?.Invoke(); }
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception ex) { ErrorLog.Write("mac", ex); }
+            try { await _wake.WaitAsync(Foreground ? TimeSpan.FromSeconds(15) : TimeSpan.FromSeconds(60), _stop.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private async Task<MacState> ReadOnceAsync(CancellationToken token)
+    {
+        if (!await PortOpenAsync(_host, 22, TimeSpan.FromSeconds(3), token).ConfigureAwait(false))
+        {
+            // One missed answer is often a hiccup of the tunnel: the second one in a row is "offline".
+            if (++_misses < 2 && Current.Online == true) return Current;
+            return new MacState(false, null, _lastSeen, "o Mac não responde");
+        }
+        _misses = 0;
+        var (ok, output, error) = await RunSshAsync(Script, TimeSpan.FromSeconds(20), token, _alias).ConfigureAwait(false);
+        if (!ok) return new MacState(true, null, _lastSeen, error);
+        var pc = Parse(output, DateTimeOffset.Now, _heavySeen, out var seen);
+        _heavySeen = seen;
+        if (pc is null) return new MacState(true, null, _lastSeen, "leitura incompleta do Mac");
+        _lastSeen = pc.At;
+        return new MacState(true, pc, _lastSeen, null);
+    }
+
+    internal static async Task<bool> PortOpenAsync(string host, int port, TimeSpan timeout, CancellationToken token)
+    {
+        using var client = new TcpClient();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(timeout);
+        try { await client.ConnectAsync(host, port, limit.Token).ConfigureAwait(false); return client.Connected; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+        catch (SocketException) { return false; }
+    }
+
+    internal static async Task<(bool Ok, string Output, string Error)> RunSshAsync(string script, TimeSpan timeout, CancellationToken token, string alias = MacConfig.SshAlias)
+    {
+        var info = new ProcessStartInfo(MacConfig.SshExe)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var a in new[] { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", alias, "sh -s" })
+            info.ArgumentList.Add(a);
+        using var process = new Process { StartInfo = info };
+        try { process.Start(); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return (false, "", "ssh.exe não abriu"); }
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(token);
+            var stderr = process.StandardError.ReadToEndAsync(token);
+            await process.StandardInput.WriteAsync(script.Replace("\r\n", "\n") + "\n").ConfigureAwait(false);
+            process.StandardInput.Close();
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+            limit.CancelAfter(timeout);
+            try { await process.WaitForExitAsync(limit.Token).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                return (false, "", "o Mac demorou a responder");
+            }
+            var output = await stdout.ConfigureAwait(false);
+            var error = (await stderr.ConfigureAwait(false)).Trim();
+            if (process.ExitCode == 255) return (false, output, error.Contains("Permission denied", StringComparison.Ordinal) ? "SSH recusou a chave" : "SSH não conectou");
+            return (output.Contains("@@END", StringComparison.Ordinal), output, process.ExitCode == 0 ? "" : $"SSH terminou com {process.ExitCode}");
+        }
+        finally
+        {
+            if (!process.HasExited) try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+        }
+    }
+
+    // ---------------------------------------------------------------- parsing (pure, checked by MacChecks)
+
+    private static readonly CultureInfo Inv = CultureInfo.InvariantCulture;
+
+    internal static Dictionary<string, List<string>> Sections(string output)
+    {
+        var map = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        List<string>? current = null;
+        foreach (var raw in output.Replace("\r", "").Split('\n'))
+        {
+            if (raw.StartsWith("@@", StringComparison.Ordinal)) { map[raw[2..].Trim()] = current = []; continue; }
+            current?.Add(raw);
+        }
+        return map;
+    }
+
+    /// <summary>One process line of ps: pid, %CPU (of one core), RSS in KB, elapsed, command line.</summary>
+    internal sealed record MacProc(int Pid, double Cpu, double RssKb, TimeSpan Elapsed, string Args)
+    {
+        public string Name
+        {
+            get
+            {
+                // Apps: the bundle's name ("/Applications/WhatsApp 2.app/Contents/..." has a space inside the path).
+                var app = Args.IndexOf(".app/", StringComparison.Ordinal);
+                if (app > 0 && Args.StartsWith('/'))
+                    return Args[(Args.LastIndexOf('/', app) + 1)..app];
+                var first = Args.Split(' ', 2)[0];
+                var slash = first.LastIndexOf('/');
+                return slash >= 0 ? first[(slash + 1)..] : first;
+            }
+        }
+    }
+
+    internal static MacProc? ParseProc(string line)
+    {
+        var parts = line.Trim().Split((char[]?)null, 5, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 5 || !int.TryParse(parts[0], NumberStyles.Integer, Inv, out var pid)) return null;
+        if (!double.TryParse(parts[1].Replace(',', '.'), NumberStyles.Float, Inv, out var cpu)) return null;
+        double.TryParse(parts[2], NumberStyles.Float, Inv, out var rss);
+        return new MacProc(pid, cpu, rss, Etime(parts[3]), parts[4].Trim());
+    }
+
+    /// <summary>ps's elapsed time: [[dd-]hh:]mm:ss.</summary>
+    internal static TimeSpan Etime(string text)
+    {
+        var days = 0;
+        var dash = text.IndexOf('-');
+        if (dash > 0) { int.TryParse(text[..dash], out days); text = text[(dash + 1)..]; }
+        var bits = text.Split(':').Select(b => int.TryParse(b, out var v) ? v : 0).Reverse().ToArray();
+        var seconds = (bits.Length > 0 ? bits[0] : 0) + (bits.Length > 1 ? bits[1] * 60 : 0) + (bits.Length > 2 ? bits[2] * 3600 : 0);
+        return TimeSpan.FromDays(days) + TimeSpan.FromSeconds(seconds);
+    }
+
+    private static string? FileArg(string args, params string[] extensions)
+    {
+        foreach (var token in System.Text.RegularExpressions.Regex.Matches(args, @"""[^""]*""|'[^']*'|[^\s]+").Select(m => m.Value).Reverse())
+        {
+            var clean = token.Trim('"', '\'');
+            if (extensions.Any(e => clean.EndsWith(e, StringComparison.OrdinalIgnoreCase)))
+                return Path.GetFileNameWithoutExtension(clean.Replace('\\', '/').Split('/')[^1]);
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// The render the Mac is doing, from its processes. A process only counts when it is working (some CPU) or was already
+    /// seen in the reading before; plain heavy use counts after two readings in a row, like on the PC.
+    /// </summary>
+    internal static HeavyTask? Detect(IReadOnlyList<MacProc> heavy, IReadOnlyList<MacProc> top, int cores, DateTimeOffset now, HashSet<string> before, HashSet<string> seen)
+    {
+        HeavyTask? found = null;
+        foreach (var p in heavy.OrderByDescending(p => p.Cpu))
+        {
+            var args = p.Args;
+            var name = p.Name;
+            var lower = args.ToLowerInvariant();
+            (TaskKind Kind, string Label, string Process, string? Title)? hit = null;
+            if (name.Equals("ffmpeg", StringComparison.OrdinalIgnoreCase))
+                hit = (TaskKind.Render, "Renderizando", "ffmpeg", FileArg(args, ".mp4", ".mov", ".mkv", ".webm", ".m4v"));
+            else if (name.StartsWith("blender", StringComparison.OrdinalIgnoreCase) && (lower.Contains(" -b") || lower.Contains("--background")))
+                hit = (TaskKind.Render, "Renderizando", "Blender", FileArg(args, ".blend"));
+            else if (lower.Contains("remotion") && lower.Contains("render"))
+                hit = (TaskKind.Render, "Renderizando", "Remotion", null);
+            else if (lower.Contains("--headless") && (lower.Contains("chrom") || lower.Contains("headless_shell")) && !lower.Contains("--type="))
+                hit = (TaskKind.Render, "Renderizando quadros", "Chrome headless", null);
+            if (hit is not { } h) continue;
+            var key = h.Process + ":" + p.Pid;
+            if (p.Cpu < 5 && !before.Contains(key)) { seen.Add(key); continue; }
+            seen.Add(key);
+            found ??= new HeavyTask(h.Kind, h.Label, h.Process, "Mac", now - p.Elapsed, h.Title);
+        }
+        if (found is not null) return found;
+        // Anything else using three cores or more, two readings in a row.
+        foreach (var p in top.Where(p => p.Cpu >= 300 && p.Args.Length > 0))
+        {
+            var key = "heavy:" + p.Pid;
+            seen.Add(key);
+            if (before.Contains(key)) return new HeavyTask(TaskKind.Heavy, "Tarefa pesada", p.Name, "Mac", now - p.Elapsed);
+        }
+        return null;
+    }
+
+    internal static PcSnapshot? Parse(string output, DateTimeOffset now, HashSet<string> before, out HashSet<string> seen)
+    {
+        seen = [];
+        var s = Sections(output);
+        if (!s.TryGetValue("MEM", out var mem) || mem.Count < 2 || !long.TryParse(mem[0].Trim(), out var memBytes) || !int.TryParse(mem[1].Trim(), out var cores)) return null;
+        var totalGb = memBytes / 1024d / 1024 / 1024;
+
+        // "CPU usage: 3.12% user, 5.3% sys, 91.56% idle": the second sample of top, over one second.
+        double cpu = 0;
+        if (s.TryGetValue("CPU", out var cpuLines) && cpuLines.FirstOrDefault(l => l.Contains("idle", StringComparison.Ordinal)) is { } cpuLine)
+        {
+            var idle = cpuLine.Split(',').Select(p => p.Trim()).FirstOrDefault(p => p.EndsWith("idle", StringComparison.Ordinal));
+            if (idle is not null && double.TryParse(idle.Split('%')[0], NumberStyles.Float, Inv, out var idlePct)) cpu = Math.Clamp(100 - idlePct, 0, 100);
+        }
+        else return null;
+
+        // Memory as Activity Monitor's "Memória usada": app memory (anonymous − purgeable) + wired + compressed.
+        double usedGb = 0;
+        if (s.TryGetValue("VM", out var vm))
+        {
+            long page = 16384;
+            var pages = new Dictionary<string, long>(StringComparer.Ordinal);
+            foreach (var line in vm)
+            {
+                if (line.Contains("page size of", StringComparison.Ordinal))
+                {
+                    var digits = new string(line.SkipWhile(c => !char.IsDigit(c)).TakeWhile(char.IsDigit).ToArray());
+                    if (long.TryParse(digits, out var p)) page = p;
+                    continue;
+                }
+                var colon = line.IndexOf(':');
+                if (colon < 0) continue;
+                if (long.TryParse(line[(colon + 1)..].Trim().TrimEnd('.'), out var n)) pages[line[..colon].Trim().Trim('"')] = n;
+            }
+            long P(string key) => pages.TryGetValue(key, out var v) ? v : 0;
+            var app = Math.Max(0, P("Anonymous pages") - P("Pages purgeable"));
+            usedGb = (app + P("Pages wired down") + P("Pages occupied by compressor")) * (double)page / 1024 / 1024 / 1024;
+        }
+        if (usedGb <= 0) return null;
+
+        // The working volume (Data), in the Mac's own units (Finder counts 1 GB = 1000³ bytes).
+        var disks = new List<DiskReading>();
+        if (s.TryGetValue("DF", out var df) && df.FirstOrDefault(l => l.Trim().Length > 0) is { } dfLine)
+        {
+            var parts = dfLine.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length >= 4 && long.TryParse(parts[1], out var blocks) && long.TryParse(parts[3], out var avail))
+                disks.Add(new DiskReading("SSD", blocks * 1024d / 1e9, avail * 1024d / 1e9, null, null, null));
+        }
+
+        double? gpu = null;
+        if (s.TryGetValue("GPU", out var gpuLines) && gpuLines.FirstOrDefault(l => l.Contains('=')) is { } gpuLine &&
+            double.TryParse(gpuLine.Split('=')[^1].Trim(), NumberStyles.Float, Inv, out var g)) gpu = Math.Clamp(g, 0, 100);
+
+        var top = (s.TryGetValue("TOP", out var t) ? t : []).Select(ParseProc).OfType<MacProc>().ToList();
+        var heavy = (s.TryGetValue("HEAVY", out var h) ? h : []).Select(ParseProc).OfType<MacProc>().ToList();
+        var task = Detect(heavy, top, Math.Max(1, cores), now, before, seen);
+        var share = (double c) => c / Math.Max(1, cores);   // ps counts one core as 100%
+        var topCpu = top.Where(p => p.Cpu >= 1).GroupBy(p => p.Name)
+            .Select(gr => new ProcUse(gr.Key, gr.Count(), share(gr.Sum(p => p.Cpu)), gr.Sum(p => p.RssKb) / 1024, 0))
+            .OrderByDescending(p => p.CpuPercent).Take(5).ToList();
+        var ramPercent = totalGb <= 0 ? 0 : usedGb / totalGb * 100;
+        var alerts = new List<PcAlert>();
+        if (disks.FirstOrDefault() is { FreeGb: < 30 } low) alerts.Add(new PcAlert("disk", "Pouco espaço", $"SSD do Mac com {PcText.Gb(low.FreeGb)} GB livres"));
+        var verdict = PcSnapshot.Judge(cpu, gpu, ramPercent, task, alerts);
+        return new PcSnapshot(now, cpu, null, null, gpu is not null, "Mac", gpu, null, null, null, null, 0,
+            usedGb, totalGb, disks, null, null, topCpu, [], [], task, alerts, verdict);
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        Poke();
+    }
+}
+
+/// <summary>The card's four shortcuts. Each one says what went wrong instead of failing in silence.</summary>
+internal static class MacActions
+{
+    /// <summary>The card's controls, in the order they are drawn: two rows, the last one a check box.</summary>
+    public static readonly string[] Ids = ["tela", "terminal", "arquivos", "processos", "atualizar", "limpar", "login"];
+    public static string Label(string id) => id switch
+    {
+        "tela" => "Tela", "terminal" => "Terminal", "arquivos" => "Arquivos", "processos" => "Processos",
+        "atualizar" => "Atualizar", "limpar" => "Limpar", "login" => "Abrir no login", "t3" => "T3", _ => id
+    };
+    public static string Tip(string id) => id switch
+    {
+        "tela" => "Ver e controlar a tela do Mac no RustDesk (a senha é pedida pelo RustDesk e não fica salva)",
+        "terminal" => "Abrir um terminal já conectado ao Mac (ssh mac)",
+        "arquivos" => $"Abrir a pasta de troca {MacConfig.ExchangeFolder}",
+        "processos" => "Ver os processos do Mac, do mais pesado ao mais leve, e encerrar um (sempre com confirmação)",
+        "atualizar" => "Ler os números do Mac agora",
+        "limpar" => "Limpar caches e sobras de render do Mac: mostra a lista antes e move para a Lixeira do Mac",
+        "login" => LoginOn ? "Abrir no login: ligado. O QuotaDesk abre sozinho ao entrar no Windows (clique para desligar)"
+            : "Abrir no login: desligado. Clique para o QuotaDesk abrir sozinho ao entrar no Windows",
+        "t3" => "Abrir o T3 Code do Mac no navegador",
+        _ => ""
+    };
+
+    private static bool? _login;
+    /// <summary>"Abrir no login": the QuotaDesk itself opening with Windows (the same switch as Settings → Geral).</summary>
+    public static bool LoginOn => _login ??= Startup.IsEnabled;
+    public static void SetLogin(bool on) { Startup.Set(on); _login = on; }
+    /// <summary>Settings may have changed it: read again on the next drawing.</summary>
+    public static void ForgetLogin() => _login = null;
+
+    /// <summary>
+    /// RustDesk, where its installer puts it;
+    /// null = not installed. QuotaDesk never installs it.
+    /// </summary>
+    public static string? FindRustDesk()
+    {
+        var roots = new[]
+        {
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs"),
+        }.Where(r => r.Length > 0).Distinct();
+        foreach (var root in roots)
+            if (Path.Combine(root, "RustDesk", "rustdesk.exe") is var path && File.Exists(path)) return path;
+        return null;
+    }
+
+    public static string NoViewerText => "O RustDesk não foi encontrado neste computador.\n\n" +
+        "Para ver a tela do Mac, instale o RustDesk e clique em Tela de novo. O QuotaDesk não instala nada sozinho.\n\n" +
+        "Endereço do Mac (Tailscale): " + MacConfig.Host;
+
+    /// <summary>Runs one shortcut. Returns a message for the user when it could not (null = it opened).</summary>
+    public static string? Run(string id)
+    {
+        try
+        {
+            switch (id)
+            {
+                case "tela":
+                    if (FindRustDesk() is not { } rustdesk) return NoViewerText;
+                    // Straight to the Mac's address over Tailscale; RustDesk asks for the password itself (none kept here).
+                    // Through the shell with a normal window, whatever way QuotaDesk itself was started (hidden in the tray).
+                    Start(new ProcessStartInfo(rustdesk, "--connect " + MacConfig.Host) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Normal });
+                    return null;
+                case "terminal":
+                    var wt = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps\wt.exe");
+                    if (File.Exists(wt))
+                    {
+                        var info = new ProcessStartInfo(wt) { UseShellExecute = false };
+                        foreach (var a in new[] { "new-tab", "--title", MacConfig.Name, MacConfig.SshExe, MacConfig.SshAlias }) info.ArgumentList.Add(a);
+                        Start(info);
+                    }
+                    else
+                    {
+                        var info = new ProcessStartInfo("powershell.exe") { UseShellExecute = true };
+                        foreach (var a in new[] { "-NoExit", "-Command", $"& '{MacConfig.SshExe}' {MacConfig.SshAlias}" }) info.ArgumentList.Add(a);
+                        Start(info);
+                    }
+                    return null;
+                case "arquivos":
+                    if (string.IsNullOrWhiteSpace(MacConfig.ExchangeFolder)) return "Defina QUOTADESK_MAC_EXCHANGE com a pasta compartilhada.";
+                    if (!Directory.Exists(MacConfig.ExchangeFolder)) return $"A pasta {MacConfig.ExchangeFolder} não existe mais neste computador.";
+                    Start(new ProcessStartInfo("explorer.exe", $"\"{MacConfig.ExchangeFolder}\"") { UseShellExecute = true });
+                    return null;
+                case "t3":
+                    if (MacConfig.T3Url is not { } t3) return "Endereço do T3 do Mac não definido: Configurações → PC → Mac.";
+                    Start(new ProcessStartInfo(t3) { UseShellExecute = true });
+                    return null;
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+        {
+            ErrorLog.Write("mac-" + id, ex);
+            return $"Não foi possível abrir: {ex.Message}";
+        }
+        return null;
+    }
+
+    /// <summary>Checks only: what would start, without starting it.</summary>
+    internal static Func<ProcessStartInfo, bool>? StartOverride { get; set; }
+
+    private static void Start(ProcessStartInfo info)
+    {
+        if (StartOverride is { } fake) { fake(info); return; }
+        Process.Start(info)?.Dispose();
+    }
+
+    /// <summary>The message box, posted so it never opens inside the click.</summary>
+    public static void RunWithNotice(string id, IWin32Window? owner)
+    {
+        if (Run(id) is not { } problem) return;
+        var warning = id == "tela" ? MessageBoxIcon.Information : MessageBoxIcon.Warning;
+        MessageBox.Show(owner, problem, "QuotaDesk · " + MacConfig.Name, MessageBoxButtons.OK, warning);
+    }
+}

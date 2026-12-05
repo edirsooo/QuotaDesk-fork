@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// frames of the real panel for a narrated video, following a script (JSON) instead of a fixed loop:
+/// Generates frames of the panel for a narrated video, following a script (JSON) instead of a fixed loop:
 /// for each stretch of time, what everyone does (work, coffee, stretch, sleep, look, cheer or the site choreography),
 /// the hour, the weather, the cats and the quotas. Simulated readings only (no account, no PC data); deletes nothing.
 ///   QuotaDesk.exe --video-roteiro roteiro.json pasta   -> pasta\q-00000.jpg ... (one per frame, at "fps")
@@ -44,7 +44,7 @@ internal static class VideoScript
                 s.TryGetProperty("gatos", out var g) ? g.Clone() : default, usage);
         }).ToList();
 
-        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55, Longitude = -46.63 };
+        var settings = new AppSettings { City = "Cidade Exemplo", Latitude = 0, Longitude = 0 };
         var defaults = new AppSettings();
         var limits = new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb);
         var now = DateTimeOffset.Now;

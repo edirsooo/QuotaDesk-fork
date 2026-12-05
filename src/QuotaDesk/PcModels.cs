@@ -459,6 +459,31 @@ internal static class RenderStatus
 
     private static readonly HashSet<string> Announced = [];
 
+    // every reading of the computer opened and parsed every file of the folder again. A file is now read
+    // again only when its date or size changed; the listing of the folder already brings both. One written in the last
+    // seconds is not kept (a disk that dates files in steps of 2 s could hide a second write), and nobody changes an Entry.
+    private static readonly Dictionary<string, (DateTime Written, long Length, Entry Entry)> Parsed = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Checks only: how many files were opened and parsed by <see cref="Scan"/>.</summary>
+    internal static int Reads { get; private set; }
+
+    private static Entry? ReadChanged(FileInfo info, string file)
+    {
+        DateTime written;
+        long length;
+        try { (written, length) = (info.LastWriteTimeUtc, info.Length); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Read(file); }
+        lock (Parsed)
+            if (Parsed.TryGetValue(file, out var kept) && kept.Written == written && kept.Length == length) return kept.Entry;
+        Reads++;
+        var entry = Read(file);
+        lock (Parsed)
+        {
+            if (entry is not null && DateTime.UtcNow - written > TimeSpan.FromSeconds(5)) Parsed[file] = (written, length, entry);
+            else Parsed.Remove(file);
+        }
+        return entry;
+    }
+
     /// <summary>The job being reported now (if any) and the ones that just ended.</summary>
     public static (Entry? Active, IReadOnlyList<Entry> Ended) Scan(DateTimeOffset now, string? folder = null)
     {
@@ -466,12 +491,20 @@ internal static class RenderStatus
         Entry? active = null;
         var ended = new List<Entry>();
         if (!Directory.Exists(dir)) return (null, ended);
-        string[] files;
-        try { files = Directory.GetFiles(dir, "*.json"); }
+        FileInfo[] files;
+        try { files = new DirectoryInfo(dir).GetFiles("*.json"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (null, ended); }
-        foreach (var file in files)
+        lock (Parsed)
         {
-            if (Read(file) is not { } e) continue;
+            // What left the folder leaves the memory too.
+            var gone = Parsed.Keys.Where(key => string.Equals(Path.GetDirectoryName(key), dir, StringComparison.OrdinalIgnoreCase)
+                && !files.Any(f => string.Equals(Path.Combine(dir, f.Name), key, StringComparison.OrdinalIgnoreCase))).ToList();
+            foreach (var key in gone) Parsed.Remove(key);
+        }
+        foreach (var info in files)
+        {
+            var file = Path.Combine(dir, info.Name);   // as Directory.GetFiles named it: the key of what was announced
+            if (ReadChanged(info, file) is not { } e) continue;
             var age = now - e.UpdatedAt;
             if (e.State == "running")
             {
@@ -489,6 +522,7 @@ internal static class RenderStatus
     private static void TryDelete(string file)
     {
         try { File.Delete(file); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        lock (Parsed) Parsed.Remove(file);
     }
 
     /// <summary>

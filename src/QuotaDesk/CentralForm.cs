@@ -63,7 +63,9 @@ internal sealed class CentralTab
     public bool IsBrowser => Id == CentralForm.BrowserId;
     public bool IsT3 => Id == CentralForm.T3Id;
     public bool IsHabblaud => Id == CentralForm.HabblaudId;
-    public bool IsChat => Url is null && !IsArsenal && !IsT3 && !IsHabblaud;
+    /// <summary>Orca's tab: like T3, its page lives only in its own host.</summary>
+    public bool IsOrca => Id == CentralForm.OrcaId;
+    public bool IsChat => Url is null && !IsArsenal && !IsT3 && !IsHabblaud && !IsOrca;
     public string? PendingInsert { get; set; }
     // Following the apps: the conversation on screen and its file, how much of it the page has already
     // shown, and what the sidebar was last told - so both are redrawn when another app writes, and only then.
@@ -138,9 +140,14 @@ internal sealed partial class CentralForm : DarkForm
     private readonly VoiceTranscriber _voice = new();
     private readonly VoiceSpeaker _speaker = new();
     private Task<CoreWebView2Environment>? _environment;
+    private readonly CentralBrowserStore _navStore;
+    private BrowserLibraryForm? _library;
     private CentralTab _current;
     private CentralTab? _arsenal, _previousPage;
-    private readonly Button _arsenalButton = ToolbarButton("Arsenal", Theme.Cyan);
+    private readonly Button _arsenalButton = ToolbarButton("Biblioteca", Theme.Cyan);
+    private readonly Button _courseButton = ToolbarButton("Link", Theme.Cyan);
+    internal static string CourseUrl => Uri.TryCreate(Environment.GetEnvironmentVariable("QUOTADESK_LINK_URL"), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : "";
+    private string? _courseTabId;
     private CreativeShelf? _shelf;
     private readonly System.Windows.Forms.Timer _postFlush = new() { Interval = 16 };
     private const int PostChunkLimit = 64;
@@ -155,12 +162,23 @@ internal sealed partial class CentralForm : DarkForm
         CreditChoice.Catalog.Select(s => (s.Id, s.Name, s.Url, s.Accent)).ToArray();
 
     public const string T3Id = "t3";
+    /// <summary>The T3 Code server on the Mac, through Tailscale. A fixed page tab in the shared browser
+    /// profile, where the pairing was made; the T3 icon opens it. The local server stays in the "t3" tab (T3 (este PC)).</summary>
+    public const string T3MacId = "t3mac";
+    /// <summary>From the configuration (MacConfig.T3Url): nothing personal fixed in the code. Read once per Central.</summary>
+    private readonly Lazy<string?> _t3MacUrl = new(() => MacConfig.T3Url);
+    internal string T3MacUrl => _t3MacUrl.Value ?? "about:blank";
+    internal CentralTabChoice T3MacChoice => new(T3MacId, "T3 Mac", Color.FromArgb(236, 238, 242), T3MacUrl);
+    /// <summary>Only the real Central (not a check) and only where T3 is adopted.</summary>
+    // Only on a PC that reaches the Mac (SSH alias "mac") and knows its T3 address; elsewhere only the local T3.
+    private bool UsesT3Mac => !_settings.Volatile && _settings.T3Adopted && MacQuota.Enabled && _t3MacUrl.Value is not null;
     /// <summary>Habblaud's tab. Not one of FixedTabs: it only exists while open, on a computer that has it.</summary>
     public const string HabblaudId = "habblaud";
 
     internal static readonly CentralTabChoice[] FixedTabs =
     [
-        new(T3Id, "T3 Code", Color.FromArgb(236, 238, 242)),
+        new(T3Id, "T3 (este PC)", Color.FromArgb(236, 238, 242)),
+        new(OrcaId, "Orca", Color.FromArgb(236, 238, 242)),
         new("mesa", "Mesa", Theme.Skin(Color.FromArgb(223, 229, 245))),
         new("claude", "Claude", Theme.Orange),
         new("codex", "Codex", Theme.Blue)
@@ -173,22 +191,37 @@ internal sealed partial class CentralForm : DarkForm
         _settings = settings ?? CentralSettings.Load();
         _profile = profile;
         _browserArguments = browserArguments;
+        var storeDir = !_settings.Volatile
+            ? ClaudeIntegration.DataDirectory
+            : _profile is { Length: > 0 } profilePath
+                ? Path.GetDirectoryName(Path.GetFullPath(profilePath)) ?? profilePath
+                : null;
+        _navStore = new CentralBrowserStore(storeDir, persist: storeDir is { Length: > 0 });
+        _navStore.Changed += OnNavStoreChanged;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;
         KeyPreview = true;
         var startup = _settings.StartupTabs();
         _startupSites = startup.Where(tab => tab.IsExtra).Select(tab => tab.Id).ToHashSet();
         foreach (var choice in startup) _tabs.Add(CreateTab(choice));
+        // the T3 on the Mac is the default T3; the local one stays as "T3 (este PC)" (checks keep the old layout).
+        var withMac = UsesT3Mac && !_settings.HiddenTabs.Contains(T3MacId);
+        if (withMac) _tabs.Insert(Math.Max(0, _tabs.FindIndex(tab => tab.IsT3)), CreateTab(T3MacChoice));
         var selectedId = _settings.StartupTabId(startup);
+        if (withMac && (selectedId == T3Id || _settings.LastTab is T3Id or T3MacId)) selectedId = T3MacId;
         _current = _tabs.Find(tab => tab.Id == selectedId) ?? _tabs[0];
 
         _strip = new CentralStrip(this) { TabStop = _settings.Accessibility };
         Controls.Add(_strip);
         Bar.Controls.Add(_arsenalButton);
+        Bar.Controls.Add(_courseButton);
+        _courseButton.Visible = CourseUrl.Length > 0;
+        _courseButton.Click += (_, _) => OpenCourse();
         _arsenalButton.Click += (_, _) => ToggleArsenal();
         _shelf = new CreativeShelf(this);
         Bar.Controls.Add(_shelf);
-        SetUpBrowserButton();
+        SetUpBrowser();
+        SetUpAgentBar();
         SetUpHabblaud();
         Bar.Resize += (_, _) => ArrangeTitleButtons();
         // The window's own buttons sit together at the end of the title bar: to the tray, minimize, full screen, close.
@@ -249,6 +282,9 @@ internal sealed partial class CentralForm : DarkForm
     {
         if (disposing)
         {
+            _navStore.Changed -= OnNavStoreChanged;
+            _library?.Dispose();
+            _library = null;
             PanelSound.Changed -= SoundChanged;
             Cast.Changed -= SoundChanged;
             CreditChoice.CentralChanged -= TopSitesChanged;
@@ -267,11 +303,15 @@ internal sealed partial class CentralForm : DarkForm
     internal IReadOnlyList<CentralTab> Tabs => _tabs;
     internal IReadOnlyList<CentralTab> Parked => _parked;
     internal CentralTab Current => _current;
+    internal CentralBrowserStore BrowserStoreForTests => _navStore;
+    internal bool BrowserSavePasswords => _settings.BrowserSavePasswords;
+    internal BrowserLibraryForm? LibraryForTests => _library;
     internal CentralTab? FindPage(string id) => id == "arsenal" ? _arsenal : _tabs.FirstOrDefault(tab => tab.Id == id);
     internal bool Maximized => _maximized;
-    internal bool CanClose(CentralTab tab) => tab.Closable && _tabs.Count > 1;
+    // With T3 the old chat tabs have no place in the row: one that is there anyway can always be closed.
+    internal bool CanClose(CentralTab tab) => (tab.Closable || _settings.T3Adopted && CentralSettings.ClassicIds.Contains(tab.Id)) && _tabs.Count > 1;
     internal IEnumerable<CentralTabChoice> AvailableTabs() =>
-        _settings.OrderedTabs().Where(choice => _tabs.All(tab => tab.Id != choice.Id));
+        _settings.OrderedTabs().Where(choice => choice.Id != HabblaudId && _tabs.All(tab => tab.Id != choice.Id));   // Habblaud opens by its own button
 
     /// <summary>The "to the tray" button: the owner hides the Central (conversations and pages stay as they are).</summary>
     public event Action? TrayRequested;
@@ -304,6 +344,7 @@ internal sealed partial class CentralForm : DarkForm
         ArrangeTitleButtons();
         _scene?.Fit(_s);
         _t3Host?.Fit(_s);
+        _orcaHost?.Fit(_s);
         FitHabblaud();
     }
 
@@ -357,39 +398,39 @@ internal sealed partial class CentralForm : DarkForm
         var height = Px(31);
         var y = (Bar.Height - height) / 2;
         var right = Bar.Width - Bar.ButtonsWidth - Px(8);
-        _arsenalButton.SetBounds(right - Px(92), y, Px(92), height);
-        _browserButton.SetBounds(_arsenalButton.Left - Px(120), y, Px(112), height);
-        _arsenalButton.Font = _browserButton.Font = Theme.Font("mono", 14f * _s, FontStyle.Bold);
-        // The creative sites' logos sit right after "QuotaDesk | Central", up to the browser button.
-        if (_shelf is not null)
-        {
-            var left = Bar.TitleEnd() + Px(14);
-            // Habblaud has a fixed place right after the window's name; the creative logos come after it.
-            if (HasHabblaud) { _habblaudButton.Fit(left - Px(4), Bar.Height, _s); left = _habblaudButton.Right + Px(6); }
-            _shelf.Fit(left, _browserButton.Left - Px(12) - left, Bar.Height, _s);
-        }
+        _courseButton.SetBounds(right - Px(92), y, Px(92), height);
+        _arsenalButton.SetBounds((CourseUrl.Length > 0 ? _courseButton.Left : right) - Px(118), y, Px(110), height);
+        _arsenalButton.Font = Theme.Font("mono", 14f * _s, FontStyle.Bold);
+        _courseButton.Font = _arsenalButton.Font;
+        // T3 Code, Orca and Habblaud stay grouped at the top-left right after the title, separated by a thin divider from the creative tools.
+        var left = Bar.TitleEnd() + Px(10);
+        left = ArrangeAgentIcons(left, Bar.Height, _s);
+        _shelf?.Fit(left, Math.Max(0, _arsenalButton.Left - Px(12) - left), Bar.Height, _s);
+        SyncAgentDividerVisibility();
         UpdateTitleButtonStates();
     }
 
-    /// <summary>Which of "Navegador" and "Arsenal" is in front, and which logos have a tab: no geometry here.</summary>
+    /// <summary>Which of "Arsenal", agents, and creative logos is in front or active: no geometry here.</summary>
     private void UpdateTitleButtonStates()
     {
         _shelf?.SyncLit();
+        UpdateAgentIconStates();
+        PaintTitleButton(_courseButton, _courseTabId == _current.Id);
+        PaintTitleButton(_arsenalButton, _current.IsArsenal);
+    }
+
+    private static void PaintTitleButton(Button button, bool on)
+    {
         if (Theme.Modern)
         {
-            foreach (var (b, on) in new[] { (_browserButton, _current.IsBrowser), (_arsenalButton, _current.IsArsenal) })
-            {
-                b.BackColor = on ? Color.FromArgb(52, 56, 62) : Theme.ModernRaised;
-                b.ForeColor = Theme.ModernText;
-                b.FlatAppearance.BorderColor = on ? Color.FromArgb(110, 116, 124) : Theme.ModernEdge;
-                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(48, 52, 58);
-            }
+            button.BackColor = on ? Color.FromArgb(52, 56, 62) : Theme.ModernRaised;
+            button.ForeColor = Theme.ModernText;
+            button.FlatAppearance.BorderColor = on ? Color.FromArgb(110, 116, 124) : Theme.ModernEdge;
+            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(48, 52, 58);
             return;
         }
-        _browserButton.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(_current.IsBrowser ? 255 : 160, Theme.Green));
-        _browserButton.BackColor = Theme.Skin(Color.FromArgb(_current.IsBrowser ? 63 : 29, Theme.Green));
-        _arsenalButton.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(_current.IsArsenal ? 255 : 160, Theme.Cyan));
-        _arsenalButton.BackColor = Theme.Skin(Color.FromArgb(_current.IsArsenal ? 63 : 29, Theme.Cyan));
+        button.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(on ? 255 : 160, Theme.Cyan));
+        button.BackColor = Theme.Skin(Color.FromArgb(on ? 63 : 29, Theme.Cyan));
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -527,7 +568,7 @@ internal sealed partial class CentralForm : DarkForm
         saved.AddRange(_tabs.Where(tab => tab.Closable && !tab.SavedSite && !tab.IsBrowser && !Sites.Any(site => site.Id == tab.Id) && Web(tab.Address))
             .Select(tab => new CentralTabChoice(tab.Id, tab.Title, tab.Accent, tab.Address, true)));
         _settings.SetSavedTabs(saved);
-        var known = CentralForm.FixedTabs.Concat(saved).Select(tab => tab.Id).ToHashSet();
+        var known = CentralForm.FixedTabs.Concat(saved).Select(tab => tab.Id).Append(HabblaudId).ToHashSet();   // Habblaud keeps its place even closed
         _settings.HiddenTabs.RemoveAll(id => !known.Contains(id));
         _settings.TabOrder.RemoveAll(id => !known.Contains(id));
     }
@@ -586,7 +627,25 @@ internal sealed partial class CentralForm : DarkForm
             e.Handled = true;
         }
         else if (e.Control && e.KeyCode == Keys.W && CanClose(_current)) { CloseTab(_current); e.Handled = true; }
-        else if (e.Control && e.KeyCode == Keys.L && !_current.IsChat && !_current.IsArsenal && !_current.IsT3 && !_current.IsHabblaud && _current.Preview is null && _current.DiffJson is null) { _strip.FocusAddress(); e.Handled = true; }
+        else if (e.Control && e.Shift && e.KeyCode == Keys.B && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud)
+        {
+            OpenBrowserLibrary(history: false);
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.H && IsRegularBrowsingTab(_current))
+        {
+            OpenBrowserLibrary(history: true);
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.D && (IsRegularBrowsingTab(_current) || _current.IsBrowser))
+        {
+            ToggleCurrentBookmark();
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+        }
+        else if (e.Control && e.KeyCode == Keys.L && !_current.IsChat && !_current.IsArsenal && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud && _current.Preview is null && _current.DiffJson is null) { _strip.FocusAddress(); e.Handled = true; }
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -616,6 +675,7 @@ internal sealed partial class CentralForm : DarkForm
     {
         // T3 Code: no agents, no page of its own; the tab shows the T3 host.
         if (choice.Id == T3Id) return new CentralTab { Id = T3Id, Title = choice.Title, Accent = choice.Accent };
+        if (choice.Id == OrcaId) return new CentralTab { Id = OrcaId, Title = choice.Title, Accent = choice.Accent };
         var tab = new CentralTab
         {
             Id = choice.Id, Title = choice.Title, Address = choice.Url ?? "",
@@ -672,7 +732,8 @@ internal sealed partial class CentralForm : DarkForm
         if (tab.IsHabblaud) _habblaud?.Release();
         foreach (var panel in _sitePanels) if ((panel.Turn ?? panel.Pending) is { } turn && ReferenceEquals(turn.Tab, tab)) EndTurn(panel);
         if (ReferenceEquals(_floatPage, tab)) FillPage();
-        if (tab.IsChat) Retire(tab);   // a read or open still pending lands nowhere
+        if (CentralSettings.ClassicIds.Contains(tab.Id)) Discard(tab);   // its agents end with it: no process stays behind
+        else if (tab.IsChat) Retire(tab);   // a read or open still pending lands nowhere
         if (tab.View is { } view)
         {
             tab.View = null;
@@ -690,6 +751,7 @@ internal sealed partial class CentralForm : DarkForm
             Select(tab.IsHabblaud || next.IsHabblaud ? HabblaudReturn() : next);
         }
         _strip.Arrange();
+        UpdateAgentIconStates();
         if (tab.IsHabblaud) PaintHabblaud();
         // A creative site closed by its "x" stops opening with the Central too, and its logo on top goes dark.
         if (Sites.Any(site => site.Id == tab.Id) && _settings.CreativeStartupTabs.RemoveAll(id => id == tab.Id) > 0) _settings.Save();
@@ -723,13 +785,39 @@ internal sealed partial class CentralForm : DarkForm
         else if (AvailableTabs().FirstOrDefault(choice => choice.Id == id) is { } choice)
         {
             var opened = CreateTab(choice);
-            _tabs.Add(opened);
+            _tabs.Insert(SlotFor(choice.Id), opened);   // back in its place in the order, not at the end
             Select(opened);
         }
     }
 
+    /// <summary>Where a tab opened later goes: before the first open tab that comes after it in the order of the Configurações
+    /// (T3, Orca, Habblaud... by default). One outside the order goes right after T3 and Orca.</summary>
+    internal int SlotFor(string id)
+    {
+        var order = _settings.OrderedTabs().Select(tab => tab.Id).ToList();
+        var rank = order.IndexOf(id);
+        if (rank < 0)
+        {
+            var anchor = _tabs.FindLastIndex(tab => tab.IsT3 || tab.IsOrca);
+            return anchor >= 0 ? anchor + 1 : _tabs.FindLastIndex(tab => FixedTabs.Any(f => f.Id == tab.Id)) + 1;
+        }
+        for (var i = 0; i < _tabs.Count; i++)
+            if (order.IndexOf(_tabs[i].Id) is var other && (other < 0 || other > rank)) return i;
+        return _tabs.Count;
+    }
+
     internal void OpenArsenal() =>
-        Select(_arsenal ??= CreateTab(new CentralTabChoice("arsenal", "Arsenal", Theme.Cyan)));
+        Select(_arsenal ??= CreateTab(new CentralTabChoice("arsenal", "Biblioteca", Theme.Cyan)));
+
+    internal void OpenCourse()
+    {
+        if (CourseUrl.Length == 0) return;
+        var tab = _tabs.FirstOrDefault(t => t.Id == _courseTabId)
+            ?? _tabs.FirstOrDefault(t => IsRegularBrowsingTab(t) && t.Address == CourseUrl)
+            ?? AddTab(CourseUrl, select: false);
+        _courseTabId = tab.Id;
+        Select(tab);
+    }
 
     internal void ToggleArsenal()
     {
@@ -847,7 +935,7 @@ internal sealed partial class CentralForm : DarkForm
         {
             // Minimized or in the tray: nothing more is loaded behind; a tab still loads when it is chosen.
             if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
-            if (tab.IsT3 || tab.IsHabblaud || tab.View is not null || tab.Preview is not null || tab.DiffJson is not null || !_tabs.Contains(tab)) continue;
+            if (tab.IsT3 || tab.IsOrca || tab.IsHabblaud || tab.View is not null || tab.Preview is not null || tab.DiffJson is not null || !_tabs.Contains(tab)) continue;
             // Creative sites wait to be chosen: each one is a page process of hundreds of MB. Flow stays,
             // its credits are read from the page.
             if (tab.Id != "flow" && Sites.Any(site => site.Id == tab.Id)) continue;
@@ -863,13 +951,15 @@ internal sealed partial class CentralForm : DarkForm
 
     private async Task ShowAsync(CentralTab tab)
     {
-        if (tab.IsT3) { ShowT3(); return; }
-        if (tab.IsHabblaud) { ShowHabblaud(); return; }
+        if (tab.IsT3) { ShowT3(); UpdateAgentIconStates(); return; }
+        if (tab.IsOrca) { ShowOrca(); UpdateAgentIconStates(); return; }
+        if (tab.IsHabblaud) { ShowHabblaud(); UpdateAgentIconStates(); return; }
         // A page already there comes in front before T3 or Habblaud leave, with no empty frame between them; one still
         // to be made has nothing to show yet, so they leave at once.
         void LeaveOthers()
         {
             if (_t3Host is not null) _t3Host.Visible = false;
+            if (_orcaHost is not null) _orcaHost.Visible = false;
             _habblaud?.Put(false);
         }
         try
@@ -912,9 +1002,13 @@ internal sealed partial class CentralForm : DarkForm
         _failure.BringToFront();
     }
 
-    private Task<CoreWebView2Environment> EnvironmentAsync() => _environment ??=
-        CoreWebView2Environment.CreateAsync(null, _profile ?? Path.Combine(ClaudeIntegration.DataDirectory, "central-navegador"),
-            new CoreWebView2EnvironmentOptions(_browserArguments));
+    private Task<CoreWebView2Environment> EnvironmentAsync()
+    {
+        var folder = _profile ?? Path.Combine(ClaudeIntegration.DataDirectory, "central-navegador");
+        Directory.CreateDirectory(folder);
+        return _environment ??= CoreWebView2Environment.CreateAsync(null, folder,
+            new CoreWebView2EnvironmentOptions(_browserArguments) { AllowSingleSignOnUsingOSPrimaryAccount = !_settings.Volatile });
+    }
 
     /// <summary>One creation per tab at a time: a call while one is running gets that same task.</summary>
     private Task CreateViewAsync(CentralTab tab, bool navigate)
@@ -927,8 +1021,9 @@ internal sealed partial class CentralForm : DarkForm
 
     private async Task CreateViewCoreAsync(CentralTab tab, bool navigate)
     {
-        if (tab.IsT3 || tab.IsHabblaud) return;   // the T3 page lives only in its own host, with its own filters
+        if (tab.IsT3 || tab.IsOrca || tab.IsHabblaud) return;   // the T3 page lives only in its own host, with its own filters
         var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Theme.Skin(Color.FromArgb(7, 11, 24)), Visible = false };
+        view.GotFocus += (_, _) => AppMenu.DismissActiveForWebViewFocus();
         tab.View = view;
         _host.Controls.Add(view);
         // The AI's browser has a sign-in store of its own: nothing signed in on the other tabs is within its reach.
@@ -949,6 +1044,7 @@ internal sealed partial class CentralForm : DarkForm
         core.Settings.IsStatusBarEnabled = false;
         if (tab.IsChat)
         {
+            ApplyBrowsingSecuritySettings(tab, core);
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsZoomControlEnabled = false;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
@@ -999,33 +1095,50 @@ internal sealed partial class CentralForm : DarkForm
         };
         if (tab.IsArsenal)
         {
+            ApplyBrowsingSecuritySettings(tab, core);
             ConfigureArsenal(tab, core);
             return;
         }
         if (tab.Preview is { } preview)
         {
+            ApplyBrowsingSecuritySettings(tab, core);
             ConfigurePreview(tab, core, preview);
             return;
         }
         if (tab.DiffJson is { } changes)
         {
+            ApplyBrowsingSecuritySettings(tab, core);
             ConfigureChanges(tab, core, changes);
             return;
         }
         if (tab.IsBrowser)
         {
             ConfigureBrowser(tab, core);
+            ApplyBrowsingSecuritySettings(tab, core);
             // Back after its process died, on the page it was showing.
             if (navigate && (AllowedUrl(tab.ResumeAddress) ? tab.ResumeAddress : tab.Url) is { } start && start != "about:blank") core.Navigate(start);
             tab.ResumeAddress = null;
             return;
         }
+        ApplyBrowsingSecuritySettings(tab, core);
+        if (tab.Id == T3MacId)
+        {
+            await DressT3MacAsync(core);   // before the first navigation: dressed like the T3 of this PC
+            if (view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
+        }
         core.SourceChanged += (_, _) => { tab.Address = core.Source == "about:blank" ? "" : core.Source; if (ReferenceEquals(_current, tab)) _strip.ShowAddress(); SiteMoved(tab); };
         core.HistoryChanged += (_, _) => { tab.CanBack = core.CanGoBack; tab.CanForward = core.CanGoForward; _strip.Invalidate(); };
         core.NavigationStarting += (_, _) => { tab.Loading = true; _strip.Invalidate(); };
-        core.NavigationCompleted += (_, _) => { tab.Loading = false; _strip.Invalidate(); };
+        core.NavigationCompleted += (_, e) =>
+        {
+            tab.Loading = false;
+            if (e.IsSuccess && !tab.IsBrowser) _navStore.RecordVisit(core.Source, core.DocumentTitle);
+            if (e.IsSuccess && tab.Id == T3MacId) _ = ProbeT3MacAsync();
+            _strip.Invalidate();
+        };
         core.DocumentTitleChanged += (_, _) =>
         {
+            if (!tab.IsBrowser) _navStore.UpdateHistoryTitle(core.Source, core.DocumentTitle);
             if (!tab.Closable || Sites.Any(site => site.Id == tab.Id)) return;
             tab.Title = core.DocumentTitle is { Length: > 0 } title && title != "about:blank" ? title : "Nova aba";
             _strip.Invalidate();
@@ -1213,7 +1326,7 @@ internal sealed partial class CentralForm : DarkForm
 
     internal void Navigate(string text)
     {
-        if (_current.IsChat || _current.IsArsenal || _current.IsT3 || _current.IsHabblaud || _current.Preview is not null || _current.DiffJson is not null || CoreOf(_current) is not { } core) return;
+        if (_current.IsChat || _current.IsArsenal || _current.IsT3 || _current.IsOrca || _current.IsHabblaud || _current.Preview is not null || _current.DiffJson is not null || CoreOf(_current) is not { } core) return;
         text = text.Trim();
         if (text.Length == 0) return;
         var url = Web(text) ? text
@@ -1240,6 +1353,97 @@ internal sealed partial class CentralForm : DarkForm
         if (!Web(_current.Address)) return;
         try { Process.Start(new ProcessStartInfo(_current.Address) { UseShellExecute = true })?.Dispose(); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+    }
+
+    internal static bool IsRegularBrowsingTab(CentralTab tab) =>
+        !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && tab.Preview is null && tab.DiffJson is null;
+
+    private void ApplyBrowsingSecuritySettings(CentralTab tab, CoreWebView2 core)
+    {
+        var allowPasswords = IsRegularBrowsingTab(tab) && _settings.BrowserSavePasswords;
+        core.Settings.IsGeneralAutofillEnabled = allowPasswords;
+        core.Settings.IsPasswordAutosaveEnabled = allowPasswords;
+        try
+        {
+            if (core.Profile is { } profile)
+            {
+                if (IsRegularBrowsingTab(tab))
+                {
+                    profile.IsGeneralAutofillEnabled = allowPasswords;
+                    profile.IsPasswordAutosaveEnabled = allowPasswords;
+                    profile.PreferredTrackingPreventionLevel = CoreWebView2TrackingPreventionLevel.Basic;
+                }
+                else if (tab.IsBrowser)
+                {
+                    profile.IsGeneralAutofillEnabled = false;
+                    profile.IsPasswordAutosaveEnabled = false;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
+    }
+
+    internal void ToggleBrowserSavePasswords()
+    {
+        _settings.BrowserSavePasswords = !_settings.BrowserSavePasswords;
+        if (!_settings.Volatile) _settings.Save();
+        foreach (var tab in AllPages)
+        {
+            if (CoreOf(tab) is { } core && IsRegularBrowsingTab(tab))
+                ApplyBrowsingSecuritySettings(tab, core);
+        }
+        _strip.Invalidate();
+    }
+
+    internal bool CurrentTabBookmarked => AllowedUrl(_current.Address) && _navStore.IsBookmarked(_current.Address);
+
+    internal bool ToggleCurrentBookmark()
+    {
+        if (!AllowedUrl(_current.Address)) return false;
+        var added = _navStore.ToggleBookmark(_current.Address, _current.Title);
+        _strip.Invalidate();
+        return added;
+    }
+
+    internal void OpenUrlInTab(string url, bool newTab)
+    {
+        if (CentralBrowserStore.NormalizeUrl(url) is not { } clean) return;
+        if (newTab || !IsRegularBrowsingTab(_current))
+        {
+            AddTab(clean);
+            return;
+        }
+        Navigate(clean);
+    }
+
+    internal void OpenBrowserLibrary(bool history)
+    {
+        if (_library is { IsDisposed: false } existing)
+        {
+            existing.SwitchMode(history);
+            if (existing.WindowState == FormWindowState.Minimized) existing.WindowState = FormWindowState.Normal;
+            if (!existing.Visible) existing.Show(this);
+            existing.Activate();
+            return;
+        }
+        var form = new BrowserLibraryForm(_navStore, (url, inNewTab) => OpenUrlInTab(url, inNewTab), history);
+        form.FormClosed += (_, _) => { if (ReferenceEquals(_library, form)) _library = null; };
+        _library = form;
+        if (Visible && Left > -10000)
+        {
+            var area = System.Windows.Forms.Screen.FromControl(this).WorkingArea;
+            var x = Math.Clamp(Left + (Width - form.Width) / 2, area.Left, Math.Max(area.Left, area.Right - form.Width));
+            var y = Math.Clamp(Top + (Height - form.Height) / 2, area.Top, Math.Max(area.Top, area.Bottom - form.Height));
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(x, y);
+        }
+        form.Show(this);
+    }
+
+    private void OnNavStoreChanged()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        BeginInvoke(() => { if (!IsDisposed) _strip.Invalidate(); });
     }
 
     // ---------------------------------------------------------------- chat tabs
@@ -1560,12 +1764,34 @@ internal sealed partial class CentralForm : DarkForm
 
     private const string Unbound = "A conversa mudou antes de a mensagem sair; ela não foi enviada. Envie de novo nesta conversa.";
 
-    private static void Post(CentralTab tab, object message) => Post(tab, JsonSerializer.Serialize(message));
+    private void Post(CentralTab tab, object message) => Post(tab, JsonSerializer.Serialize(message));
 
-    private static void Post(CentralTab tab, string json)
+    private void Post(CentralTab tab, string json)
     {
-        FlushTabQueue(tab, int.MaxValue);
-        PostDirect(tab, json);
+        // A page the timer does not look at keeps the old way: everything that waited goes out now.
+        if (tab.PostQueue.Count > 0 && !AllPages.Contains(tab)) FlushTabQueue(tab, int.MaxValue);
+        PostInOrder(tab, json);
+        if (tab.PostQueue.Count > 0 && !IsDisposed && !_postFlush.Enabled) _postFlush.Start();
+    }
+
+    /// <summary>Marks a message that waited its turn behind queued lines: it belongs to the page it was written for.</summary>
+    internal const long DirectSeq = long.MinValue;
+    /// <summary>The most text one packet carries: 64 lines of an agent can be megabytes each.</summary>
+    internal const int PostChunkChars = 1_000_000;
+
+    /// <summary>
+    /// (A-001): a direct message used to push the page's whole backlog out first, in this one callback of the
+    /// window's thread (thousands of lines after a burst). Now at most one packet goes out here (as a tick of the 16 ms
+    /// timer would send); if lines are still waiting, the message takes its place behind them and the timer goes on
+    /// draining. The page gets everything in the very same order.
+    /// </summary>
+    internal static void PostInOrder(CentralTab tab, string json, Action<string>? sinkForTests = null)
+    {
+        if (sinkForTests is null && !tab.PageReady) { tab.PostQueue.Clear(); return; }
+        if (tab.PostQueue.Count > 0) FlushTabQueue(tab, PostChunkLimit, sinkForTests);
+        if (tab.PostQueue.Count > 0) { tab.PostQueue.Add((json, DirectSeq)); return; }
+        if (sinkForTests is not null) sinkForTests(json);
+        else PostDirect(tab, json);
     }
 
     private void EnqueuePost(CentralTab tab, string json, long seq = -1)
@@ -1593,7 +1819,14 @@ internal sealed partial class CentralForm : DarkForm
         if (sinkForTests is null && (!tab.PageReady || tab.PostQueue.Count == 0)) { if (!tab.PageReady) tab.PostQueue.Clear(); return; }
         while (tab.PostQueue.Count > 0)
         {
-            var take = Math.Min(tab.PostQueue.Count, Math.Max(1, Math.Min(chunkLimit, PostChunkLimit)));
+            // (A-001): a packet also ends at PostChunkChars of text (always at least one message).
+            var most = Math.Min(tab.PostQueue.Count, Math.Max(1, Math.Min(chunkLimit, PostChunkLimit)));
+            var take = 0;
+            for (long chars = 0; take < most; take++)
+            {
+                chars += tab.PostQueue[take].Json.Length;
+                if (take > 0 && chars > PostChunkChars) break;
+            }
             string payload;
             if (take == 1)
             {
@@ -1747,7 +1980,7 @@ internal sealed partial class CentralForm : DarkForm
                     return;
                 }
                 var limitHit = false;
-                // (item 6): publish Passed, advance streak and persist/apply model/effort only after destination accepts.
+                // Publish Passed, advance streak and persist/apply model/effort only after destination accepts.
                 var accepted = await CommitIfBoundAsync(tab, acceptedGen, acceptedIn, acceptedCwd,
                     () =>
                     {
@@ -1914,7 +2147,7 @@ internal sealed partial class CentralForm : DarkForm
     }
 
     /// <summary>The page asked for a conversation the host does not list (any more): said, nothing is done.</summary>
-    private static void NotListed(CentralTab tab) =>
+    private void NotListed(CentralTab tab) =>
         Post(tab, new { t = "hint", text = (tab.Mesa is null ? "Esta conversa" : "Esta mesa") + " não está mais na lista. Atualize a lista e tente de novo." });
 
     /// <summary>
@@ -2100,7 +2333,7 @@ internal sealed partial class CentralForm : DarkForm
                                         model: passReq.Model, effort: passReq.Effort);
                                     return;
                                 }
-                                // (item 17): unknown terminal outcome pauses AutoPass and shows manual decision card.
+                                // Unknown terminal outcome pauses AutoPass and shows manual decision card.
                                 if (outcome is null && table.AutoPass)
                                 {
                                     table.AutoPass = false;
@@ -2135,7 +2368,7 @@ internal sealed partial class CentralForm : DarkForm
                     }
                     break;
                 }
-                case "saidUpdate":   // (item 14): late folder comparison arrives past SAID_WAIT and updates persisted log.
+                case "saidUpdate":   // Late folder comparison arrives past SAID_WAIT and updates persisted log.
                 {
                     int? updGen = m.TryGetProperty("convGen", out var ucg) && ucg.ValueKind == JsonValueKind.Number && ucg.TryGetInt32(out var ug) ? ug : null;
                     if (updGen is { } ugv && ugv > 0 && ugv != tab.OpenGen) break;
@@ -2164,7 +2397,7 @@ internal sealed partial class CentralForm : DarkForm
                 case "fsMark":    // the page's mark only when the host did not take one before sending
                     if (!_folderShots.ContainsKey(chat) && !_markDropped.Contains(chat))
                     {
-                        // (item 18): reuse the live turn id if the turn already started so buffered lines and said keep the exact same turn id.
+                        // Reuse the live turn id if the turn already started so buffered lines and said keep the exact same turn id.
                         var liveTurn = _runTurnInfo.TryGetValue(chat, out var curRt) && curRt.Turn > 0 ? curRt.Turn : (int?)null;
                         MarkFolder(tab, chat, liveTurn);
                         Post(tab, new { t = "turnId", agent, id = liveTurn ?? TurnOf(chat) });   // the page names its fsDiff with it
@@ -2505,14 +2738,14 @@ internal sealed partial class CentralForm : DarkForm
     }
 
     /// <summary>Ends the open of <paramref name="gen"/>; an older one that ends late changes nothing.</summary>
-    private static void EndOpening(CentralTab tab, int gen)
+    private void EndOpening(CentralTab tab, int gen)
     {
         if (tab.OpeningGen != gen) return;
         tab.OpeningGen = 0;
         Post(tab, new { t = "opening", on = false });
     }
 
-    private static void CancelOpening(CentralTab tab) { if (tab.OpeningGen != 0) EndOpening(tab, tab.OpeningGen); }
+    private void CancelOpening(CentralTab tab) { if (tab.OpeningGen != 0) EndOpening(tab, tab.OpeningGen); }
 
     /// <summary>
     /// Collects related + primary files with canonical path and FileIdentity for one conversation.
@@ -2580,7 +2813,7 @@ internal sealed partial class CentralForm : DarkForm
                 a.Count == b.Count && a.Zip(b, (x, y) => string.Equals(x.File, y.File, StringComparison.OrdinalIgnoreCase) && x.Id == y.Id).All(eq => eq);
             if (!SameInventory(initialFiles, currentFiles))
             {
-                // (item 2): the related files or their identities changed while waiting for confirmation — ask again for the updated set.
+                // The related files or their identities changed while waiting for confirmation — ask again for the updated set.
                 var askAgain = MessageBox.Show(this,
                     $"Os arquivos da conversa \"{title}\" mudaram enquanto o diálogo estava aberto ({currentFiles.Count} arquivo(s) agora).\n\nConfirmar exclusão do novo conjunto?",
                     "QuotaDesk · confirmar novo conjunto", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
@@ -2600,7 +2833,7 @@ internal sealed partial class CentralForm : DarkForm
             else if (!result.Done) refused++;
             else if (ConversationOf(tab) == one && !Occupied(tab)) NewConversation(tab);
         }
-        // (item 11): cumulative reporting across unconfirmed, partial moves, missing/locked errors and refusals.
+        // Cumulative reporting across unconfirmed, partial moves, missing/locked errors and refusals.
         var notices = new List<string>();
         if (partTotal > 0) notices.Add($"movi {partMoved} de {partTotal} arquivos (o restante continua na lista para nova tentativa)");
         if (unconfirmed > 0) notices.Add((unconfirmed == 1 ? "1 arquivo foi movido" : $"{unconfirmed} arquivos foram movidos") + " sem confirmação no registro (marcado como pendente)");
@@ -2671,10 +2904,14 @@ internal sealed partial class CentralForm : DarkForm
         if (_stamps.TryGetValue(key, out var hit) && (!hit.Stamp.IsCompleted || DateTime.UtcNow - hit.At < TimeSpan.FromSeconds(1))) return hit.Stamp;
         var mesa = tab.Mesa;
         var claude = tab.Id == "claude";
-        var task = Task.Run(() => mesa is not null ? MesaStamp(mesa) : claude ? ChatSessions.ClaudeStamp() : ChatSessions.CodexStamp());
+        // the walk of every conversation file is kept while Windows reports nothing new under the tool's
+        // folders (FolderWatch); after a change made here it is done again at once.
+        var fresh = _freshWalk.Remove(key);
+        var task = Task.Run(() => mesa is not null ? MesaStamp(mesa) : claude ? ChatSessions.ClaudeStampWatched(fresh) : ChatSessions.CodexStampWatched(fresh));
         _stamps[key] = (DateTime.UtcNow, task);
         return task;
     }
+    private readonly HashSet<string> _freshWalk = new(StringComparer.Ordinal);
 
     /// <summary>
     /// Full conversations index for <paramref name="stamp"/>: Claude indexes all app sessions
@@ -2697,6 +2934,7 @@ internal sealed partial class CentralForm : DarkForm
     {
         foreach (var key in _index.Keys.Where(k => k == id || (id == "mesa" && k.StartsWith("mesa:", StringComparison.Ordinal))).ToArray()) _index.Remove(key);
         foreach (var key in _stamps.Keys.Where(k => k == id || (id == "mesa" && k.StartsWith("mesa:", StringComparison.Ordinal))).ToArray()) _stamps.Remove(key);
+        if (id != "mesa") _freshWalk.Add(id);
     }
 
     private async Task LoadSessionsAsync(CentralTab tab)
@@ -2714,9 +2952,8 @@ internal sealed partial class CentralForm : DarkForm
         // archive applied, the app's own arrangement, the "working" state from each file's write time.
         var built = await Task.Run(() =>
         {
-            var filtered = CentralLibrary.Apply(kind, all.Where(s => volatileList || (!s.Cwd.StartsWith(temp, StringComparison.OrdinalIgnoreCase) &&
-                !s.Cwd.Contains("\\work\\central-live\\", StringComparison.OrdinalIgnoreCase))), archived);   // the Central's own live tests
-            var sessions = filtered.Take(140).ToList();   // (item 22): cap applies only to presented sidebar list
+            var filtered = CentralLibrary.Apply(kind, all.Where(s => volatileList || !s.Cwd.StartsWith(temp, StringComparison.OrdinalIgnoreCase)), archived);   // the Central's own live tests
+            var sessions = filtered.Take(140).ToList();   // Cap applies only to presented sidebar list
             // the app's own arrangement (its groups/projects and pins), read from its files, shown as it is there.
             var app = isMesa ? AppArrangement.None : claude ? AppSidebar.Claude() : AppSidebar.Codex();
             var pt = CultureInfo.GetCultureInfo("pt-BR");
@@ -2774,13 +3011,13 @@ internal sealed partial class CentralForm : DarkForm
         _follow.Tick += (_, _) =>
         {
             // Out of sight (in the tray or minimized) nothing is looked at: the first tick after it comes back catches up.
-            if (!Visible || WindowState == FormWindowState.Minimized) return;
+            if (!Visible || WindowState == FormWindowState.Minimized) { FolderWatch.StopAll(); return; }
             // The tab on screen every 2 s; the others every 10 s.
             var slow = ++_followTicks % 5 == 0;
             foreach (var tab in _tabs.Where(t => t.IsChat && t.PageReady && !t.Following && (slow || ReferenceEquals(t, _current)))) _ = FollowAsync(tab);
         };
         _follow.Start();
-        FormClosed += (_, _) => _follow.Dispose();
+        FormClosed += (_, _) => { _follow.Dispose(); FolderWatch.StopAll(); };
     }
 
     private async Task FollowAsync(CentralTab tab)
@@ -2951,7 +3188,7 @@ internal sealed partial class CentralForm : DarkForm
     /// effective automatic handoff. With the sessions back, "Compactar" works again and the role selector shows the
     /// table's own roles.
     /// </summary>
-    private static void PostMesaState(CentralTab tab, Mesa mesa)
+    private void PostMesaState(CentralTab tab, Mesa mesa)
     {
         Post(tab, new
         {
@@ -3210,7 +3447,7 @@ internal sealed class CentralScene : Control
         }
         var card = Code(columns);
         var switched = card != _card;
-        if (switched) { _card = card; _frame?.Dispose(); _frame = null; }
+        if (switched) SwitchTo(card);
         _panel.Stack(_card);
         FitWidth(switched);
     }
@@ -3234,7 +3471,7 @@ internal sealed class CentralScene : Control
         var cell = Math.Min(MonitorForm.GridCellMax, CellAt(columns, zoom));
         var card = columns * MonitorForm.FooterGridCode + MathF.Floor(cell);
         var switched = card != _card;
-        if (switched) { _card = card; _frame?.Dispose(); _frame = null; }
+        if (switched) SwitchTo(card);
         _panel.Stack(_card);
         var z2 = Zoom();
         if (z2 <= 0) return;
@@ -3287,7 +3524,23 @@ internal sealed class CentralScene : Control
         var rev = _panel.Revision?.Invoke() ?? -1;
         var sameView = _frame is not null && rev >= 0 && rev == _renderedRev && Math.Abs(zoom - _renderedZoom) < 0.001f && _card == _renderedCard;
         if (sameView && (!tick || (!animated && (DateTime.UtcNow - _renderedTickUtc).TotalMilliseconds < 1800)))
+        {
+            if (_stale) { _stale = false; Invalidate(); }   // back at the size the picture was drawn for
             return;
+        }
+        // while the window's edge is being dragged every size event asked for the whole picture again
+        // (every room and card, dozens of times a second). Now it is drawn at most every SizingGapMs during the drag;
+        // between two drawings the last one is shown stretched to the new size, and stopping or letting go draws the
+        // exact one. Only for a change of size: new numbers (another revision) are drawn at once, as before.
+        var sameContent = _frame is not null && rev >= 0 && rev == _renderedRev && _renderedZoom > 0 && (_card == _renderedCard || SameGrid(_card, _renderedCard));
+        if (!tick && HoldWhileSizing(_sizing, sameContent, (DateTime.UtcNow - _renderedTickUtc).TotalMilliseconds))
+        {
+            _stale = true;
+            Settle();
+            Invalidate();
+            return;
+        }
+        _stale = false;
         var old = _frame;
         try
         {
@@ -3317,13 +3570,71 @@ internal sealed class CentralScene : Control
         if (_resizeParent is not null) _resizeParent.Resize -= ParentResized;
         _resizeParent = Parent;
         if (_resizeParent is not null) _resizeParent.Resize += ParentResized;
+        WatchSizing(FindForm());
     }
+
+    // ---------------------------------------------------------------- the window's edge being dragged
+
+    /// <summary>The least time between two drawings of the whole picture while the window is being sized by hand.</summary>
+    internal const int SizingGapMs = 120;
+    private bool _sizing, _stale;   // _stale: the picture kept was drawn for another size
+    private Form? _sizingForm;
+    private System.Windows.Forms.Timer? _settle;
+
+    internal static bool HoldWhileSizing(bool sizing, bool sameContent, double sinceLastMs) => sizing && sameContent && sinceLastMs >= 0 && sinceLastMs < SizingGapMs;
+
+    /// <summary>The same number of columns of only the cards, with cards of another width: the kept picture can stand in for it.</summary>
+    internal static bool SameGrid(float a, float b) =>
+        a >= MonitorForm.FooterGridCode && b >= MonitorForm.FooterGridCode && (int)(a / MonitorForm.FooterGridCode) == (int)(b / MonitorForm.FooterGridCode);
+
+    /// <summary>Another arrangement: the picture goes, except in the middle of a drag of the edge, where it stands in for a moment.</summary>
+    private void SwitchTo(float card)
+    {
+        var keep = _sizing && _frame is not null && SameGrid(card, _renderedCard);
+        _card = card;
+        if (keep) { _stale = true; return; }
+        _frame?.Dispose();
+        _frame = null;
+    }
+
+    private void WatchSizing(Form? form)
+    {
+        if (ReferenceEquals(form, _sizingForm)) return;
+        if (_sizingForm is not null) { _sizingForm.ResizeBegin -= SizingBegan; _sizingForm.ResizeEnd -= SizingEnded; }
+        _sizingForm = form;
+        _sizing = false;
+        if (form is not null) { form.ResizeBegin += SizingBegan; form.ResizeEnd += SizingEnded; }
+    }
+
+    private void SizingBegan(object? sender, EventArgs e) => _sizing = true;
+
+    private void SizingEnded(object? sender, EventArgs e)
+    {
+        _sizing = false;
+        _settle?.Stop();
+        if (_stale && !IsDisposed) Next(false);
+    }
+
+    /// <summary>The drag stopped without letting go: the exact picture comes right after the gap, not at the next tick.</summary>
+    private void Settle()
+    {
+        if (_settle is null)
+        {
+            _settle = new System.Windows.Forms.Timer { Interval = SizingGapMs + 10 };
+            _settle.Tick += (_, _) => { _settle.Stop(); if (_stale && !IsDisposed) Next(false); };
+        }
+        _settle.Stop();
+        _settle.Start();
+    }
+
+    internal void SizingForTests(bool sizing) { if (sizing) SizingBegan(null, EventArgs.Empty); else SizingEnded(null, EventArgs.Empty); }
+    internal bool StaleForTests => _stale;
 
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
-        if (Visible) { Fit(_s); Next(false); _timer.Start(); }
-        else { _timer.Stop(); _renderedRev = -1; _frame?.Dispose(); _frame = null; HideInfo(); }
+        if (Visible) { WatchSizing(FindForm()); Fit(_s); Next(false); _timer.Start(); }
+        else { _timer.Stop(); _settle?.Stop(); _stale = false; _renderedRev = -1; _frame?.Dispose(); _frame = null; HideInfo(); }
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -3333,6 +3644,16 @@ internal sealed class CentralScene : Control
         using (var line = new Pen(Theme.Skin(Color.FromArgb(30, 36, 54))))
             if (Dock == DockStyle.Right) g.DrawLine(line, 0, 0, 0, Height); else g.DrawLine(line, 0, 0, Width, 0);
         if (_frame is not { } frame) return;
+        if (_stale)
+        {
+            // Drawn for another size: shown at the size the next one will have, for at most SizingGapMs.
+            var (now, size) = (Zoom(), _panel.Size(_card));
+            if (now <= 0) return;
+            var want = new Size(Math.Max(1, (int)Math.Ceiling(size.Width * now)), Math.Max(1, (int)Math.Ceiling(size.Height * now)));
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+            g.DrawImage(frame, new Rectangle(Origin(want), want));
+            return;
+        }
         var origin = Origin(frame);
         g.DrawImageUnscaled(frame, origin.X, origin.Y);
         if (_dragging && _dragId is not null && Zoom() is > 0 and var zoom)
@@ -3343,7 +3664,8 @@ internal sealed class CentralScene : Control
         _panel.CardBounds?.Invoke(id) is { IsEmpty: false } r ? new RectangleF(origin.X + r.X * zoom, origin.Y + r.Y * zoom, r.Width * zoom, r.Height * zoom) : RectangleF.Empty;
 
     /// <summary>Where the picture goes: centred; in the column on the right, centred in the height it has with the address row.</summary>
-    private Point Origin(Bitmap frame) => new((Width - frame.Width) / 2,
+    private Point Origin(Bitmap frame) => Origin(frame.Size);
+    private Point Origin(Size frame) => new((Width - frame.Width) / 2,
         Dock == DockStyle.Right ? Math.Max(0, MissingHeight() + (Height - MissingHeight() - frame.Height) / 2) : (Height - frame.Height) / 2);
 
     /// <summary>A point of this control as a point of the picture, in the panel's own units.</summary>
@@ -3510,8 +3832,9 @@ internal sealed class CentralScene : Control
         if (disposing)
         {
             if (_resizeParent is not null) { _resizeParent.Resize -= ParentResized; _resizeParent = null; }
+            WatchSizing(null);
             CardCatalog.Changed -= CardsChanged;
-            _timer.Dispose(); _tip.Dispose(); _info?.Dispose(); _frame?.Dispose(); _frame = null;
+            _timer.Dispose(); _settle?.Dispose(); _tip.Dispose(); _info?.Dispose(); _frame?.Dispose(); _frame = null;
         }
         base.Dispose(disposing);
     }
@@ -3527,7 +3850,7 @@ internal sealed partial class CentralStrip : Control
     private readonly TextBox _address = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Skin(Color.FromArgb(16, 20, 34)), ForeColor = Theme.Text, TabStop = false };
     private readonly ToolTip _tips = new() { InitialDelay = 350, ReshowDelay = 100, AutoPopDelay = 12000 };
     private string? _hover, _lastTip;
-    private ContextMenuStrip? _screens, _addTabs, _allTabs, _tabMenu, _soundMenu, _quick;
+    private ContextMenuStrip? _screens, _allTabs, _tabMenu, _soundMenu, _quick, _bookmarksMenu, _historyMenu;
     private long _quickClickedAway = long.MinValue / 2;   // when a click outside closed the gear's menu
     internal bool QuickOpenForTests => _quick is { Visible: true };
     internal void CloseQuickAsClickForTests() => _quick?.Close(ToolStripDropDownCloseReason.AppClicked);
@@ -3629,7 +3952,7 @@ internal sealed partial class CentralStrip : Control
     }
 
     /// <summary>
-    /// each style shows only what it has. Moderno: one switch for the footer's cards and the music. Escritório:
+    /// Each style shows only what it has. Moderno: one switch for the footer's cards and the music. Escritório:
     /// the footer's three choices, the cast (with the rooms on) and the sound with the characters' effects.
     /// </summary>
     internal ContextMenuStrip BuildQuickSettings()
@@ -3690,6 +4013,14 @@ internal sealed partial class CentralStrip : Control
         menu.Items.Add(creative);
         menu.Items.Add(AppMenu.Separator());
         menu.Items.Add(AppMenu.Heading(menu, "Navegador"));
+        var navLib = AppMenu.Submenu(menu, "Favoritos, histórico e senhas");
+        navLib.DropDownItems.Add(AppMenu.Item(navLib.DropDown, "Gerenciar favoritos… (Ctrl+Shift+B)", () => BeginInvoke(() => _form.OpenBrowserLibrary(history: false))));
+        navLib.DropDownItems.Add(AppMenu.Item(navLib.DropDown, "Abrir histórico… (Ctrl+H)", () => BeginInvoke(() => _form.OpenBrowserLibrary(history: true))));
+        navLib.DropDownItems.Add(AppMenu.Separator());
+        navLib.DropDownItems.Add(AppMenu.Check(navLib.DropDown, "Salvar e preencher senhas (WebView segura)", _form.BrowserSavePasswords,
+            () => { _form.ToggleBrowserSavePasswords(); Invalidate(); },
+            "Usa o cofre criptografado da WebView2 só nas abas normais; a IA nunca tem acesso e abas da IA ficam bloqueadas"));
+        menu.Items.Add(navLib);
         menu.Items.Add(AppMenu.Check(menu, "A IA pode controlar este site", _form.CurrentSiteAllowed, () => { _form.ToggleSite(); Invalidate(); },
             CentralForm.SiteOriginOf(_form.Current) is { } at ? "Vale só para " + new Uri(at).Host + (_form.AiFree ? ": a IA lê, escreve e clica; pagamento e senha são seus" : ": a IA lê e preenche; quem clica em Gerar é você") : "Abra um site para ligar a chave dele"));
         menu.Items.Add(AppMenu.Check(menu, "Controle livre (menos pagamento)", _form.AiFree, () => { _form.ToggleFree(); Invalidate(); }, "A IA também clica em Gerar, Enviar e nos links. Publicar, apagar e dar acesso perguntam; pagar e senha são seus"));
@@ -3704,29 +4035,12 @@ internal sealed partial class CentralStrip : Control
         return menu;
     }
 
-    private void ShowAddTabs()
-    {
-        var available = _form.AvailableTabs().Where(c => !CreditChoice.All.Contains(c.Id) || CreditChoice.InCentral(c.Id)).ToArray();
-        if (available.Length == 0) { _form.AddTab(null); return; }
-        _addTabs?.Dispose();
-        var menu = DarkMenu();
-        menu.Items.Add("Nova aba", null, (_, _) => _form.AddTab(null));
-        menu.Items.Add(new ToolStripSeparator());
-        foreach (var choice in available)
-        {
-            var title = choice.Title.Length <= 52 ? choice.Title : choice.Title[..51] + "…";
-            var item = new ToolStripMenuItem(title.Replace("&", "&&", StringComparison.Ordinal)) { ToolTipText = choice.Url ?? choice.Title };
-            item.Click += (_, _) => _form.Select(choice.Id);
-            menu.Items.Add(item);
-        }
-        _addTabs = menu;
-        var r = PlusRect;
-        menu.Show(this, new Point((int)(r.Left * S), (int)((r.Bottom + 4) * S)));
-    }
+    /// <summary>"+" is a new browser tab, with no question. Hidden saved sites come back in Configurações.</summary>
+    internal void ShowAddTabs() => _form.AddTab(null);
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _addTabs?.Dispose(); _allTabs?.Dispose(); _tabMenu?.Dispose(); _screens?.Dispose(); _soundMenu?.Dispose(); _mixer?.Dispose(); _quick?.Dispose(); _turn?.Dispose(); _tips.Dispose(); }
+        if (disposing) { _allTabs?.Dispose(); _tabMenu?.Dispose(); _screens?.Dispose(); _soundMenu?.Dispose(); _mixer?.Dispose(); _quick?.Dispose(); _bookmarksMenu?.Dispose(); _historyMenu?.Dispose(); _turn?.Dispose(); _tips.Dispose(); }
         base.Dispose(disposing);
     }
 
@@ -3770,7 +4084,7 @@ internal sealed partial class CentralStrip : Control
     private float S => _form.UiScale;
     /// <summary>How much taller this row would be with the address under the tabs (0 while it is showing).</summary>
     internal int AddressRoom => Math.Max(0, (int)Math.Round((TabsH + AddressH) * S) - Height);
-    private bool Browsing => !_form.Current.IsChat && !_form.Current.IsArsenal && !_form.Current.IsT3 && !_form.Current.IsHabblaud && _form.Current.Preview is null && _form.Current.DiffJson is null;
+    private bool Browsing => !_form.Current.IsChat && !_form.Current.IsArsenal && !_form.Current.IsT3 && !_form.Current.IsOrca && !_form.Current.IsHabblaud && _form.Current.Preview is null && _form.Current.DiffJson is null;
     public bool AddressFocused => _address.Focused;
     public void FocusAddress() { if (Browsing) { _address.Focus(); _address.SelectAll(); } }
     public void ShowAddress() { if (!_address.Focused || _address.Text.Length == 0) _address.Text = _form.Current.Address; Invalidate(); }
@@ -3782,7 +4096,7 @@ internal sealed partial class CentralStrip : Control
         _address.Font = Theme.Font("mono", 13.5f * S);
         var box = AddressBox;
         var h = _address.PreferredHeight;
-        _address.SetBounds((int)((box.X + 12) * S), (int)((box.Y + box.Height / 2) * S - h / 2f), (int)((box.Width - 24) * S), h);
+        _address.SetBounds((int)((box.X + 12) * S), (int)((box.Y + box.Height / 2) * S - h / 2f), Math.Max(16, (int)((box.Width - 24) * S)), h);
         if (Browsing) _address.Text = _form.Current.Address;
         Invalidate();
     }
@@ -3856,6 +4170,11 @@ internal sealed partial class CentralStrip : Control
         {
             menu.Items.Add(AppMenu.Item(menu, "Selecionar aba", () => { if (_form.Tabs.Contains(tab)) _form.Select(tab); }));
         }
+        if (CentralForm.IsTopAgentId(tab.Id))
+        {
+            menu.Items.Add(AppMenu.Item(menu, "Ocultar aba (manter sessão)", () => { if (_form.Tabs.Contains(tab)) _form.SetAgentVisible(tab.Id, false); },
+                "Remove a aba da fileira sem encerrar a sessão em segundo plano"));
+        }
         if (_form.CanClose(tab))
         {
             menu.Items.Add(AppMenu.Item(menu, "Fechar", () => { if (_form.Tabs.Contains(tab)) _form.CloseTab(tab); }));
@@ -3870,6 +4189,7 @@ internal sealed partial class CentralStrip : Control
         if (i < 0 || i >= _form.Tabs.Count) return;
         var menu = BuildTabMenu(i);
         if (menu.Items.Count > 0) menu.Show(this, clientLocation);
+        else { _tabMenu = null; menu.Dispose(); }
     }
     private RectangleF MoreRect
     {
@@ -3942,9 +4262,16 @@ internal sealed partial class CentralStrip : Control
     private static Color ActiveTone => Theme.Modern ? Theme.ModernText : Theme.Cyan;
     private RectangleF NavRect(int i) => new(12 + i * 34, TabsH + 5, 30, 28);
     private RectangleF OutRect => new(W - 44, TabsH + 5, 32, 28);
-    private RectangleF AddressBox => new(12 + 3 * 34 + 6, TabsH + 5, W - (12 + 3 * 34 + 6) - 52 - (AiRect.IsEmpty ? 0 : AiRect.Width + 8), 28);
-    // The AI's browser: the switch that lets Claude and Codex drive it, next to the address.
-    private RectangleF AiRect => CentralForm.IsSite(_form.Current) ? new(W - 44 - 8 - 196, TabsH + 5, 196, 28) : RectangleF.Empty;
+    private RectangleF HistoryRect => new(OutRect.Left - 34, TabsH + 5, 30, 28);
+    private RectangleF BookmarksRect => new(HistoryRect.Left - 34, TabsH + 5, 30, 28);
+    private RectangleF FavRect => new(BookmarksRect.Left - 34, TabsH + 5, 30, 28);
+    private RectangleF AddressBox => new(12 + 3 * 34 + 6, TabsH + 5, Math.Max(80, (AiRect.IsEmpty ? FavRect.Left : AiRect.Left) - 8 - (12 + 3 * 34 + 6)), 28);
+    // The AI's browser: the switch that lets Claude and Codex drive it, next to the bookmark star.
+    private RectangleF AiRect => CentralForm.IsSite(_form.Current) ? new(FavRect.Left - 8 - 196, TabsH + 5, 196, 28) : RectangleF.Empty;
+
+    internal bool HasNavPartForTests(string id) => Parts().Any(p => p.Id == id && !p.Rect.IsEmpty);
+    internal ContextMenuStrip BuildBookmarksMenuForTests() => BuildBookmarksMenu();
+    internal ContextMenuStrip BuildHistoryMenuForTests() => BuildHistoryMenu();
 
     // The buttons answer over the whole height of the row and up to their neighbour: the drawing is 32x26
     // inside 40, and a click a few pixels off it was taken as dragging the window, so nothing seemed to happen.
@@ -3969,6 +4296,9 @@ internal sealed partial class CentralStrip : Control
         if (NavRect(0).Contains(p)) return "back";
         if (NavRect(1).Contains(p)) return "forward";
         if (NavRect(2).Contains(p)) return "reload";
+        if (FavRect.Contains(p)) return "fav";
+        if (BookmarksRect.Contains(p)) return "bookmarks";
+        if (HistoryRect.Contains(p)) return "history";
         if (OutRect.Contains(p)) return "out";
         if (AiRect.Contains(p)) return "ai";
         return null;
@@ -4011,6 +4341,10 @@ internal sealed partial class CentralStrip : Control
             },
             "back" => "Voltar", "forward" => "Avançar",
             "reload" => _form.Current.Loading ? "Parar de carregar" : "Recarregar",
+            "fav" => !CentralForm.AllowedUrl(_form.Current.Address) ? "Abra um site http(s) para salvar nos favoritos"
+                : _form.CurrentTabBookmarked ? "Remover dos favoritos (Ctrl+D)" : "Salvar nos favoritos (Ctrl+D)",
+            "bookmarks" => "Favoritos (Ctrl+Shift+B)",
+            "history" => "Histórico recente (Ctrl+H)",
             "out" => "Abrir esta página no seu navegador padrão",
             "ai" => CentralForm.SiteOriginOf(_form.Current) is not { } site ? "Abra um site para ligar a chave dele"
                 : _form.SiteAllowed(site) ? $"A IA só age quando você pede no chat, com o seu login daqui. " + (_form.AiFree ? "Pagamento e senha são seus." : "Quem clica em Gerar ou Enviar é você.") + $" Clique para desligar em {new Uri(site).Host}."
@@ -4070,7 +4404,7 @@ internal sealed partial class CentralStrip : Control
     private void Act(string hit)
     {
         // These change what is on screen: the tip still open (or waiting) goes away; the next move shows the new one.
-        if (hit is "scene" or "ai" or "sound" or "gear" or "refresh") DropTip();
+        if (hit is "scene" or "ai" or "sound" or "gear" or "refresh" or "fav" or "bookmarks" or "history") DropTip();
         switch (hit)
         {
             case "plus": ShowAddTabs(); break;
@@ -4082,6 +4416,9 @@ internal sealed partial class CentralStrip : Control
             case "back": _form.Back(); break;
             case "forward": _form.Forward(); break;
             case "reload": _form.Reload(); break;
+            case "fav": _form.ToggleCurrentBookmark(); break;
+            case "bookmarks": ShowBookmarksMenu(); break;
+            case "history": ShowHistoryMenu(); break;
             case "out": _form.OpenOutside(); break;
             case "ai": _form.ToggleSite(); break;
             default:
@@ -4264,6 +4601,9 @@ internal sealed partial class CentralStrip : Control
         Nav(g, NavRect(0), "back", current2.CanBack);
         Nav(g, NavRect(1), "forward", current2.CanForward);
         Nav(g, NavRect(2), "reload", true);
+        Nav(g, FavRect, "fav", CentralForm.AllowedUrl(current2.Address));
+        Nav(g, BookmarksRect, "bookmarks", true);
+        Nav(g, HistoryRect, "history", true);
         Nav(g, OutRect, "out", current2.Address.StartsWith("http", StringComparison.OrdinalIgnoreCase));
         using (var box = Theme.Rounded(AddressBox, 8))
         {
@@ -4345,7 +4685,122 @@ internal sealed partial class CentralStrip : Control
                 g.DrawLine(pen, c.X, c.Y, c.X + 6.5f, c.Y - 6.5f);
                 g.DrawLines(pen, [new PointF(c.X + 2, c.Y - 6.5f), new PointF(c.X + 6.5f, c.Y - 6.5f), new PointF(c.X + 6.5f, c.Y - 2)]);
                 break;
+            case "fav":
+            {
+                var pts = new PointF[10];
+                for (var k = 0; k < 10; k++)
+                {
+                    var rad = (k % 2 == 0) ? 6.6f : 2.8f;
+                    var a = -MathF.PI / 2f + k * MathF.PI / 5f;
+                    pts[k] = new PointF(c.X + rad * MathF.Cos(a), c.Y + rad * MathF.Sin(a));
+                }
+                if (_form.CurrentTabBookmarked && enabled)
+                {
+                    using var starFill = new SolidBrush(Theme.Amber);
+                    using var starEdge = new Pen(Theme.Amber, 1.3f) { LineJoin = LineJoin.Round };
+                    g.FillPolygon(starFill, pts);
+                    g.DrawPolygon(starEdge, pts);
+                }
+                else
+                {
+                    using var starEdge = new Pen(pen.Color, 1.5f) { LineJoin = LineJoin.Round };
+                    g.DrawPolygon(starEdge, pts);
+                }
+                break;
+            }
+            case "bookmarks":
+                g.DrawPolygon(pen, [
+                    new PointF(c.X - 4.5f, c.Y - 6f),
+                    new PointF(c.X + 4.5f, c.Y - 6f),
+                    new PointF(c.X + 4.5f, c.Y + 6f),
+                    new PointF(c.X, c.Y + 2.5f),
+                    new PointF(c.X - 4.5f, c.Y + 6f),
+                ]);
+                break;
+            case "history":
+                if (!Icons.Draw(g, "clock", c.X, c.Y, 15, pen.Color))
+                {
+                    g.DrawEllipse(pen, c.X - 6f, c.Y - 6f, 12f, 12f);
+                    g.DrawLines(pen, [new PointF(c.X, c.Y - 3.5f), new PointF(c.X, c.Y), new PointF(c.X + 2.8f, c.Y + 1.5f)]);
+                }
+                break;
         }
+    }
+
+    private ContextMenuStrip BuildBookmarksMenu()
+    {
+        _bookmarksMenu?.Dispose();
+        var menu = DarkMenu();
+        menu.Items.Add(AppMenu.Heading(menu, "Favoritos"));
+        if (CentralForm.AllowedUrl(_form.Current.Address))
+        {
+            var marked = _form.CurrentTabBookmarked;
+            menu.Items.Add(AppMenu.Item(menu, marked ? "Remover página atual dos favoritos" : "Salvar página atual nos favoritos (Ctrl+D)", () => _form.ToggleCurrentBookmark()));
+            menu.Items.Add(AppMenu.Separator());
+        }
+        var items = _form.BrowserStoreForTests.Bookmarks.Take(15).ToArray();
+        if (items.Length == 0)
+        {
+            var empty = AppMenu.Item(menu, "Nenhum favorito salvo ainda", null, dim: true);
+            empty.Enabled = false;
+            menu.Items.Add(empty);
+        }
+        else
+        {
+            foreach (var bm in items)
+            {
+                var targetUrl = bm.Url;
+                var label = bm.Title.Length <= 46 ? bm.Title : bm.Title[..45] + "…";
+                menu.Items.Add(AppMenu.Item(menu, label, () => _form.OpenUrlInTab(targetUrl, newTab: false), targetUrl));
+            }
+        }
+        menu.Items.Add(AppMenu.Separator());
+        menu.Items.Add(AppMenu.Item(menu, "Gerenciar favoritos… (Ctrl+Shift+B)", () => BeginInvoke(() => _form.OpenBrowserLibrary(history: false))));
+        _bookmarksMenu = menu;
+        return menu;
+    }
+
+    private void ShowBookmarksMenu()
+    {
+        var menu = BuildBookmarksMenu();
+        var r = BookmarksRect;
+        menu.Show(this, new Point((int)Math.Max(8 * S, r.Right * S - menu.PreferredSize.Width), (int)((r.Bottom + 4) * S)));
+    }
+
+    private ContextMenuStrip BuildHistoryMenu()
+    {
+        _historyMenu?.Dispose();
+        var menu = DarkMenu();
+        menu.Items.Add(AppMenu.Heading(menu, "Histórico recente"));
+        var entries = _form.BrowserStoreForTests.History.Take(15).ToArray();
+        if (entries.Length == 0)
+        {
+            var empty = AppMenu.Item(menu, "Nenhuma página visitada ainda", null, dim: true);
+            empty.Enabled = false;
+            menu.Items.Add(empty);
+        }
+        else
+        {
+            foreach (var entry in entries)
+            {
+                var targetUrl = entry.Url;
+                var label = entry.Title.Length <= 46 ? entry.Title : entry.Title[..45] + "…";
+                menu.Items.Add(AppMenu.Item(menu, label, () => _form.OpenUrlInTab(targetUrl, newTab: false), targetUrl));
+            }
+        }
+        menu.Items.Add(AppMenu.Separator());
+        menu.Items.Add(AppMenu.Item(menu, "Abrir histórico completo… (Ctrl+H)", () => BeginInvoke(() => _form.OpenBrowserLibrary(history: true))));
+        if (_form.BrowserStoreForTests.History.Count > 0)
+            menu.Items.Add(AppMenu.Item(menu, "Limpar histórico", () => _form.BrowserStoreForTests.ClearHistory(), dim: true));
+        _historyMenu = menu;
+        return menu;
+    }
+
+    private void ShowHistoryMenu()
+    {
+        var menu = BuildHistoryMenu();
+        var r = HistoryRect;
+        menu.Show(this, new Point((int)Math.Max(8 * S, r.Right * S - menu.PreferredSize.Width), (int)((r.Bottom + 4) * S)));
     }
 
     private static GraphicsPath TopRounded(RectangleF r, float radius)
@@ -4361,7 +4816,7 @@ internal sealed partial class CentralStrip : Control
 
     private static void PaintIcon(Graphics g, CentralTab tab, RectangleF box)
     {
-        // Known creative sites first: the official icon, before any older drawn tile (Codex review 11).
+        // Known creative sites first: the official icon, before any older drawn tile.
         if (CreativeLogos.Get(tab.Id) is { } official)
         {
             CreativeLogos.DrawRounded(g, official, box, 5);
@@ -4370,7 +4825,10 @@ internal sealed partial class CentralStrip : Control
         switch (tab.Id)
         {
             case "claude": case "codex": MonitorForm.PaintLogoTile(g, tab.Id, box, 5, 2.5f); return;
-            case CentralForm.T3Id: CentralT3Host.PaintIcon(g, box); return;
+            case CentralForm.T3Id: case CentralForm.T3MacId: CentralT3Host.PaintIcon(g, box); return;
+            case CentralForm.ClaudeWebId: MonitorForm.PaintLogoTile(g, "claude", box, 5, 2.5f); return;
+            case CentralForm.ChatGptId: MonitorForm.PaintLogoTile(g, "codex", box, 5, 2.5f); return;
+            case CentralForm.OrcaId: CentralOrcaHost.PaintIcon(g, box); return;
             case CentralForm.HabblaudId: HabblaudButton.PaintTab(g, box); return;
             case CentralForm.BrowserId:
             {

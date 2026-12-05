@@ -10,13 +10,13 @@ internal static class AntigravityChecks
         void Check(bool passed, string label) { if (!passed) throw new InvalidOperationException(label); checks.Add("OK: " + label); }
         using var data = JsonDocument.Parse("""
             {"userStatus":{"cascadeModelConfigData":{"clientModelConfigs":[
-              {"label":"Gemini teste","quotaInfo":{"remainingFraction":0.75,"resetTime":"2026-10-01T02:00:00Z"}},
+              {"label":"Gemini teste","quotaInfo":{"remainingFraction":0.75,"resetTime":"2000-01-01T00:00:00Z"}},
               {"label":"Nulo","quotaInfo":{"remainingFraction":null}},
               {"label":"Inválido","quotaInfo":{"remainingFraction":1.1}},null]}}}
             """);
         var windows = AntigravityAgent.ParseQuota(data.RootElement);
         Check(windows.Count == 1 && windows[0].UsedPercent == 25 && windows[0].RemainingPercent == 75, "fração restante convertida em uso; amostras inválidas descartadas");
-        Check(windows[0].ResetsAt == DateTimeOffset.Parse("2026-10-01T02:00:00Z"), "renovação UTC preservada");
+        Check(windows[0].ResetsAt == DateTimeOffset.Parse("2000-01-01T00:00:00Z"), "renovação UTC preservada");
         using var missing = JsonDocument.Parse("{\"userStatus\":null}");
         Check(AntigravityAgent.ParseQuota(missing.RootElement).Count == 0, "ausência de cota não vira zero artificial");
         ActivityState State(string json) { using var document = JsonDocument.Parse(json); return AntigravityAgent.ParseActivity(document.RootElement); }
@@ -25,17 +25,17 @@ internal static class AntigravityChecks
         Check(State("{\"updates\":{\"a\":{\"status\":2,\"waitingSteps\":[{}]}}}") == ActivityState.Waiting, "pedido de interação permanece aguardando");
         Check(State("{\"updates\":{\"a\":{\"status\":1}}}") == ActivityState.Idle, "estado numérico ocioso do Hub");
         Check(State("{\"updates\":{\"a\":{\"status\":\"NOVO_ESTADO\"}}}") == ActivityState.Unknown, "estado desconhecido não simula trabalho");
-        var old = new ProviderSnapshot("Antigravity", windows, DateTimeOffset.Parse("2026-09-30T02:00:00Z"));
-        var expired = old.WithRenewals(DateTimeOffset.Parse("2026-10-02T02:00:00Z"));
+        var old = new ProviderSnapshot("Antigravity", windows, DateTimeOffset.Parse("1999-12-31T00:00:00Z"));
+        var expired = old.WithRenewals(DateTimeOffset.Parse("2000-01-02T00:00:00Z"));
         Check(expired.Stale && expired.Windows[0].UsedPercent == 25, "renovação expirada conserva a última porcentagem até confirmação");
 
         using var summary = JsonDocument.Parse("""
             {"response":{"groups":[
               {"displayName":"Gemini Models","buckets":[
-                {"window":"weekly","remainingFraction":0.97,"resetTime":"2026-10-24T05:08:35Z"},
-                {"window":"5h","remainingFraction":1,"resetTime":"2026-10-19T07:42:00Z"}]},
+                {"window":"weekly","remainingFraction":0.75,"resetTime":"2000-01-08T00:00:00Z"},
+                {"window":"5h","remainingFraction":1,"resetTime":"2000-01-01T05:00:00Z"}]},
               {"displayName":"Claude and GPT models","buckets":[
-                {"window":"weekly","remainingFraction":0.49},{"window":"5h","remainingAmount":"12"}]},
+                {"window":"weekly","remainingFraction":0.5},{"window":"5h","remainingAmount":"12"}]},
               {"displayName":"Gemini 4 Argon","buckets":[{"window":"weekly","remainingFraction":0.8}]},
               {"displayName":"Quebrado","buckets":[{"window":"5h","remainingFraction":2}]}]}}
             """);
@@ -43,10 +43,10 @@ internal static class AntigravityChecks
         Check(grouped.Count == 4 && grouped.Select(w => w.Group).Distinct().SequenceEqual(["Gemini", "Claude e GPT", "Gemini 4 Argon"]),
             "grupos lidos e nomeados; fração inválida e quantidade sem fração descartadas");
         var gemini = grouped.Where(w => w.Group == "Gemini").ToList();
-        Check(gemini.Any(w => w.Kind == WindowKind.FiveHour && w.UsedRounded == 0) && gemini.Any(w => w.Kind == WindowKind.Weekly && w.UsedRounded == 3),
+        Check(gemini.Any(w => w.Kind == WindowKind.FiveHour && w.UsedRounded == 0) && gemini.Any(w => w.Kind == WindowKind.Weekly && w.UsedRounded == 25),
             "grupo traz janela de 5 horas e semanal separadas");
         Check(AntigravityAgent.ModelFamily("Orchestrator (Neon)") == "Gemini" && AntigravityAgent.ModelFamily("Gemini 4 Hydrogen (High)") == "Gemini" &&
-            AntigravityAgent.ModelFamily("GPT-OSS 120B (Medium)") == "Claude e GPT", "modelos de 23/11 (Neon, Carbon, Hydrogen, Orchestrator) caem no grupo certo");
+            AntigravityAgent.ModelFamily("GPT-OSS 120B (Medium)") == "Claude e GPT", "modelos (Neon, Carbon, Hydrogen, Orchestrator) caem no grupo certo");
 
         // Antigravity 2.34: the token comes from daemon\hub_<port>.json, only for a live language_server.
         var daemon = Path.Combine(Path.GetTempPath(), "quotadesk-daemon-" + Environment.ProcessId);
@@ -70,7 +70,7 @@ internal static class AntigravityChecks
         Check(CodexAgent.LogLimits("sem limites aqui") is null, "Codex: log sem rate_limits não muda nada");
         ModelChoice.Selected = "Claude e GPT";
         var narrowed = ModelChoice.Narrow(grouped);
-        Check(narrowed.Count == 1 && narrowed[0].Kind == WindowKind.Weekly && narrowed[0].UsedRounded == 51 && ModelChoice.Options.Count == 3,
+        Check(narrowed.Count == 1 && narrowed[0].Kind == WindowKind.Weekly && narrowed[0].UsedRounded == 50 && ModelChoice.Options.Count == 3,
             "card mostra só o grupo escolhido");
         ModelChoice.Selected = "Grupo que sumiu";
         Check(ModelChoice.Narrow(grouped).All(w => w.Group == "Gemini"), "grupo salvo que não existe mais volta ao primeiro");
@@ -80,7 +80,7 @@ internal static class AntigravityChecks
         Check(!AntigravityAgent.ProcessAlive(4, "language_server"), "processo protegido com outro nome não lança acesso negado");
         Check(AntigravityAgent.ProcessAlive(Environment.ProcessId, self) && !AntigravityAgent.ProcessAlive(Environment.ProcessId, "language_server"),
             "PID vivo só conta com o nome esperado (PID reaproveitado)");
-        // the real answer with the weekly quota at zero (5-hour bucket "disabled" and full).
+        // Sample answer with the weekly quota at zero (5-hour bucket "disabled" and full).
         using var spent = JsonDocument.Parse("""
             {"response":{"groups":[
               {"displayName":"Gemini Models","buckets":[{"window":"weekly","remainingFraction":0},{"window":"5h","remainingFraction":1,"disabled":true}]},
@@ -119,7 +119,7 @@ internal static class AntigravityChecks
         using var none = JsonDocument.Parse("{\"response\":{}}");
         Check(AntigravityAgent.ParseQuotaSummary(none.RootElement).Count == 0, "versão sem grupos cai na leitura por modelo");
 
-        // Item 12 (retest) + Item 25: manual group override survives suggestion, Costs/History follow ModelChoice immediately, legacy points stay separate.
+        // Manual group override survives suggestion, Costs/History follow ModelChoice immediately, legacy points stay separate.
         var now = DateTimeOffset.UtcNow;
         var w5h = new LimitWindow("5 horas", 60, now.AddHours(2), WindowKind.FiveHour) { Group = "Gemini" };
         var w7d = new LimitWindow("Semanal", 40, now.AddDays(4), WindowKind.Weekly) { Group = "Claude e GPT" };
@@ -142,11 +142,66 @@ internal static class AntigravityChecks
         var legacySeries = UsageHistory.AntigravitySeries([], pts.TakeLast(1));
         ModelChoice.Selected = null;
         Check(geminiLine.Unused is { } gu && Math.Abs(gu - 0.2) < 0.001 && geminiLine.Note.Contains("janela de 5 h"),
-            "item 25: grupo 5h em Custos usa série selecionada e legenda da janela real");
+            "Grupo 5h em Custos usa série selecionada e legenda da janela real");
         Check(claudeLine.Unused is { } cu && Math.Abs(cu - 0.5) < 0.001 && claudeLine.Note.Contains("semana"),
-            "item 25: trocar grupo atualiza Custos imediatamente sem nova gravação");
+            "Trocar grupo atualiza Custos imediatamente sem nova gravação");
         Check(legacySeries == UsageHistory.LegacyGroup && UsageHistory.FilterAntigravitySeries(pts, legacySeries).Count == 2,
-            "item 25: pontos legados sem grupo ficam isolados como série própria");
+            "Pontos legados sem grupo ficam isolados como série própria");
+
+        // the panel is told only when what the Antigravity card shows changed.
+        var shown = new ProviderSnapshot("Antigravity", grouped, DateTimeOffset.Parse("2000-01-01T00:00:00Z"), Source: "Antigravity · servidor local");
+        (ActivityState, string, ProviderSnapshot)? told = (ActivityState.Idle, "parado", shown);
+        var closed = shown with { Stale = true, Error = "Antigravity fechado. Abra o aplicativo para atualizar a cota." };
+        Check(AntigravityAgent.Differs(null, ActivityState.Idle, "parado", shown) && !AntigravityAgent.Differs(told, ActivityState.Idle, "parado", shown with { Stale = false }) &&
+            !AntigravityAgent.Differs((ActivityState.Unknown, "fechado", closed), ActivityState.Unknown, "fechado", shown with { Stale = true, Error = closed.Error }),
+            "Antigravity: olhada que achou tudo igual (ou o app ainda fechado) não avisa o painel");
+        Check(AntigravityAgent.Differs(told, ActivityState.Working, "parado", shown) && AntigravityAgent.Differs(told, ActivityState.Idle, "outro", shown) &&
+            AntigravityAgent.Differs(told, ActivityState.Idle, "parado", closed) &&
+            AntigravityAgent.Differs(told, ActivityState.Idle, "parado", shown with { UpdatedAt = shown.UpdatedAt!.Value.AddSeconds(12) }) &&
+            AntigravityAgent.Differs(told, ActivityState.Idle, "parado", shown with { Windows = grouped.ToList() }),
+            "Antigravity: estado, detalhe, erro, hora ou leitura nova avisam o painel");
+
+        // the Codex log is searched as bytes; the app server is not started when the log already says it.
+        var asBytes = CodexAgent.LogLimits(System.Text.Encoding.UTF8.GetBytes("caf\u00e9 \u201cx\u201d \u00e7\n" + codexLog).AsMemory());
+        Check(asBytes is { Windows: [{ Kind: WindowKind.Weekly, UsedRounded: 23 }] } inBytes && inBytes.At == fromLog!.Value.At && CodexAgent.LogLimits(ReadOnlyMemory<byte>.Empty) is null,
+            "Codex: fim do log lido direto em bytes dá o mesmo resultado, com acentos antes");
+        var renews = at.AddDays(3);
+        var answered = new ProviderSnapshot("Codex", [new LimitWindow("Semanal", 9, renews, WindowKind.Weekly)], at.AddMinutes(-2), Source: "codex app-server · account/rateLimits/read") { Plan = "prolite" };
+        ProviderSnapshot Logged(double used, DateTimeOffset read, string plan = "prolite") => CodexAgent.FromLog(answered, ([new LimitWindow("Semanal", used, renews, WindowKind.Weekly)], read, plan), at);
+        var recent = at.AddSeconds(-20);
+        Check(CodexAgent.LogCovers(Logged(10, recent), answered, at) && CodexAgent.LogCovers(Logged(9, recent), answered, at),
+            "Codex: log de menos de um minuto, mesmo plano e uso que só subiu dispensa abrir o app-server");
+        Check(!CodexAgent.LogCovers(Logged(10, at.AddSeconds(-90)), answered, at) && !CodexAgent.LogCovers(Logged(2, recent), answered, at) &&
+            !CodexAgent.LogCovers(Logged(10, recent), answered with { UpdatedAt = at.AddMinutes(-6) }, at) && !CodexAgent.LogCovers(Logged(10, recent), null, at) &&
+            !CodexAgent.LogCovers(answered, answered, at) && !CodexAgent.LogCovers(Logged(10, recent, "plus"), answered, at) &&
+            !CodexAgent.LogCovers(Logged(10, recent), answered with { Windows = [.. answered.Windows, new LimitWindow("GPT-5.3-Codex-Spark · 5 horas", 1, null)] }, at) &&
+            !CodexAgent.LogCovers(Logged(10, recent), answered, renews.AddSeconds(1)),
+            "Codex: log velho, uso que caiu, plano diferente, limite por modelo ou resposta de mais de 5 min continuam consultando o app-server");
+
+        // the history adds lines to the end of the month's file instead of writing it whole again.
+        var historyDir = Path.Combine(Path.GetTempPath(), "quotadesk-history-append-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var kept = new UsageHistory(historyDir);
+            var h0 = new DateTimeOffset(2026, 11, 10, 12, 0, 0, TimeSpan.FromHours(-3));
+            UsageHistory.Point Hp(int minutes, double used, string key = "codex:weekly") => new(h0.AddMinutes(minutes), key, used, ResetsAt: h0.AddDays(3));
+            var wrote = kept.Record([Hp(0, 10), Hp(0, 5, "claude:weekly")]) + kept.Record([Hp(10, 20)]) + kept.Record([Hp(20, 30)]);
+            var monthFile = Path.Combine(historyDir, "usage-2026-11.jsonl");
+            var lines = File.ReadAllText(monthFile);
+            Check(wrote == 4 && kept.MonthReads == 1 && lines.EndsWith(Environment.NewLine, StringComparison.Ordinal) &&
+                lines.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries) is { Length: 4 } each && each.All(l => l.StartsWith("{\"t\":", StringComparison.Ordinal)),
+                "histórico: cada amostra vai para o fim do arquivo do mês, lido uma vez só");
+            File.AppendAllText(monthFile, "{\"t\":\"2026-11-10T1");   // a line cut by a power loss
+            var reopened = new UsageHistory(historyDir);
+            var added = reopened.Record([Hp(20, 30), Hp(30, 40)]);
+            Check(added == 1 && reopened.Load(h0.AddMinutes(-1), h0.AddHours(1)).Count == 5 &&
+                File.ReadAllText(monthFile).Contains("{\"t\":\"2026-11-10T1" + Environment.NewLine + "{", StringComparison.Ordinal),
+                "histórico: ponto já gravado não entra de novo, e linha cortada não engole a seguinte");
+        }
+        finally
+        {
+            try { Directory.Delete(historyDir, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
         return string.Join(Environment.NewLine, checks);
     }
 }

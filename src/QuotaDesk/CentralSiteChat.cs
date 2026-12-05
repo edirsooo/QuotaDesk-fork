@@ -48,7 +48,7 @@ internal sealed partial class CentralForm
 
     /// <summary>An ordinary web page: the Navegador, the creative sites and the tabs of "+". Never a sign-in window.</summary>
     internal static bool IsSite(CentralTab tab) =>
-        !tab.IsChat && !tab.IsT3 && !tab.IsHabblaud && !tab.IsArsenal && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null;
+        !tab.IsChat && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && !tab.IsArsenal && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null;
 
     /// <summary>scheme://host:port in one spelling, or null when the address is not an ordinary web page.</summary>
     internal static string? OriginOf(string? address) =>

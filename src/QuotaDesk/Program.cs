@@ -26,43 +26,10 @@ internal static class Program
         // Render scripts report progress here; the running QuotaDesk picks the file up on its next reading:
         //   --render-status <id> <0..1 | 42% | done | failed> [title] [etaSeconds]
         if (args.Length >= 3 && args[0] == "--render-status") return RenderStatus.Write(args);
+        // Self-tests see the same tabs on every computer: Orca's tab only where a check asks for it.
+        if (args.Length > 0 && args[0].StartsWith("--selftest", StringComparison.Ordinal)) { CentralSettings.OrcaInstalled = () => false; CentralSettings.HabblaudInstalled = () => false; }
         // The UI watchdog's helper: --write-dump <pid> <file.dmp> writes a dump of a frozen QuotaDesk.
         if (args.Length == 3 && args[0] == "--write-dump") return UiWatchdog.WriteDump(args[1], args[2]);
-#if PRO || SALE
-        // Licence checks of the official Pro edition (runs against a local test server):
-        //   --selftest-licenca <file> <email> <transaction>   activates, reads the pass, checks renewal & expiry
-        //   --licenca-foto <file.png>                          the supporter/activation window, as a picture
-        if (args.Length == 4 && args[0] == "--selftest-licenca")
-        {
-            var log = new System.Text.StringBuilder();
-            var (token, error) = License.AskAsync("ativar", args[2], args[3]).GetAwaiter().GetResult();
-            log.AppendLine($"ativar: {(token is null ? "erro " + error : License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow).ToString())}");
-            (token, error) = License.AskAsync("conferir", args[2], args[3]).GetAwaiter().GetResult();
-            log.AppendLine($"conferir: {(token is null ? "erro " + error : License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow).ToString())}");
-            if (token is not null)
-            {
-                var forged = token[..5] + (token[5] == 'A' ? 'B' : 'A') + token[6..];
-                log.AppendLine("passe alterado: " + License.Judge(License.Read(forged), License.Machine, DateTimeOffset.UtcNow));
-                log.AppendLine("outro computador: " + License.Judge(License.Read(token), "0000", DateTimeOffset.UtcNow));
-                log.AppendLine("2 dias depois: " + License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow.AddDays(2)));
-                log.AppendLine("20 dias depois: " + License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow.AddDays(20)));
-                log.AppendLine("40 dias depois: " + License.Judge(License.Read(token), License.Machine, DateTimeOffset.UtcNow.AddDays(40)));
-            }
-            File.WriteAllText(args[1], log.ToString());
-            return 0;
-        }
-        if (args.Length == 2 && args[0] == "--licenca-foto")
-        {
-            ApplicationConfiguration.Initialize();
-            using var form = new SupporterDialog(withActivation: true, initialEmail: "voce@exemplo.com") { Opacity = 0, ShowInTaskbar = false };
-            form.Show();
-            Application.DoEvents();
-            using var shot = new Bitmap(form.Width, form.Height);
-            form.DrawToBitmap(shot, new Rectangle(Point.Empty, form.Size));
-            shot.Save(args[1], System.Drawing.Imaging.ImageFormat.Png);
-            return 0;
-        }
-#endif
         // Routine from the command line (scripts, other programs): see TodoCommand.
         if (args.Length >= 3 && args[0] == "--todo") return TodoCommand.Run(args);
         // The other process of --selftest-todo, always on the scratch file it is given (see TodoChecks.Other).
@@ -74,9 +41,11 @@ internal static class Program
             return report.Contains("FAIL") ? 1 : 0;
         }
 #if WITH_CENTRAL
+        if (args.Length == 2 && args[0] == "--selftest-orca-sync-live")
+            return CentralOrcaChecks.RunLiveSyncCheck(Path.GetFullPath(args[1]));
         if (args.Length is 2 or 3 && args[0] == "--central-shot")
             return CentralChecks.Shoot(args[1], only: args.Length == 3 ? args[2] : null);
-        if (args.Length is 2 or 3 && args[0] == "--central-live") return CentralChecks.Shoot(args[1], live: true, only: args.Length == 3 ? args[2] : null);
+        if (args.Length is 2 or 3 && args[0] == "--central-diagnostic") return CentralChecks.Shoot(args[1], live: true, only: args.Length == 3 ? args[2] : null);
         // The sidebar lists as the Central would show them now, one conversation per line (to compare with the apps).
         if (args.Length == 2 && args[0] == "--central-list")
         {
@@ -111,8 +80,7 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             return CentralBrowserChecks.Run(args[1], args.Length == 3 && args[2] == "live");
         }
-#if !PRO && !SALE
-        // T3 Code in the Central, phase 0: the proof window and a read-only diagnosis, personal build only.
+        // T3 Code in the Central, phase 0: the proof window and a read-only diagnosis.
         if (args.Length == 1 && args[0] == "--t3-probe")
         {
             ApplicationConfiguration.Initialize();
@@ -136,7 +104,6 @@ internal static class Program
             File.WriteAllText(args[1], $"estado={found.State}\nversao={found.ServerVersion}\nprotocolo={found.Protocol}\nmesmo_ambiente={(found.State == CentralT3Discovery.T3State.Ready ? "sim" : "nao")}\n");
             return found.State == CentralT3Discovery.T3State.Ready ? 0 : 1;
         }
-#endif
         if (args.Length is 2 or 3 && args[0] == "--selftest-voz")
         {
             ApplicationConfiguration.Initialize();
@@ -149,6 +116,27 @@ internal static class Program
             var report = PcChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
             File.WriteAllText(args[1], report);
             return report.Contains("FAIL") ? 1 : 0;
+        }
+        // --selftest-mac <arquivo.txt> [live]: the Mac's card.
+        if (args.Length is 2 or 3 && args[0] == "--selftest-mac")
+        {
+            ApplicationConfiguration.Initialize();
+            return MacChecks.Run(args[1], args.Length == 3 && args[2] == "live");
+        }
+        // --mac-action <tela|terminal|arquivos|t3>: runs one of the card's buttons for real, as a click does.
+        if (args.Length == 2 && args[0] == "--mac-action")
+        {
+            ApplicationConfiguration.Initialize();
+            // The card's own windows run here on their own until closed.
+            if (args[1] is "processos" or "limpar")
+            {
+                Form window = args[1] == "processos" ? MacProcessesForm.Create() : MacCleanupForm.Create();
+                Application.Run(window);
+                return 0;
+            }
+            var problem = MacActions.Run(args[1]);
+            if (problem is not null) MessageBox.Show(problem, "QuotaDesk · " + MacConfig.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return problem is null ? 0 : 2;
         }
         // --preview-windows <folder>: the dialogs exactly as the running app builds them (on the UI thread, at this
         // screen's scale), photographed off-screen. Used to check margins and alignment; deletes and changes nothing.
@@ -190,7 +178,7 @@ internal static class Program
                     sample.AddProgress(goal.Id, 2500, today);
                     var pages = sample.Add("Ler 12 livros no ano", null, target: 12);
                     sample.AddProgress(pages.Id, 12, today);
-                    sample.Add("Organizar o estúdio", null);
+                    sample.Add("Organizar arquivos", null);
                     sample.Add("Gravar o vídeo de quinta", today.AddDays(2), new TimeOnly(14, 30));
                     sample.Add("Enviar proposta", today.AddDays(1));
                     var water = sample.Add("Beber água", today, new TimeOnly(9, 0), "daily");
@@ -234,6 +222,13 @@ internal static class Program
                     using var settings = new SettingsForm(host);
                     settings.ShowTab(tab);
                     Shoot(settings, screen, args[1], "config-" + tab, 4);
+                }
+                // The end of the PC tab too (the Mac rows, where there is one).
+                using (var settings = new SettingsForm(host))
+                {
+                    settings.ShowTab("PC");
+                    settings.Shown += (_, _) => settings.BeginInvoke(settings.ScrollToEnd);
+                    Shoot(settings, screen, args[1], "config-PC-fim", 4);
                 }
                 // Aparência has different rows in each style: the other one too (nothing is saved).
                 var style = saved.PanelStyle;
@@ -507,6 +502,19 @@ internal static class Program
             File.WriteAllText(args[1], AntigravityChecks.Run());
             return 0;
         }
+#if WITH_CENTRAL
+        if (args.Length == 2 && args[0] == "--preview-approval")
+        {
+            ApplicationConfiguration.Initialize();
+            return ApprovalBarChecks.Shoot(args[1]);
+        }
+        // A wait read through T3's page: proves the sign-in and the protocol without answering anybody.
+        if (args.Length == 2 && args[0] == "--t3-answer-check")
+        {
+            ApplicationConfiguration.Initialize();
+            return T3ApprovalsChecks.Live(args[1]);
+        }
+#endif
         if (args.Length == 2 && args[0] == "--preview-notice")
         {
             ApplicationConfiguration.Initialize();
@@ -570,12 +578,13 @@ internal static class Program
             return Preview.RenderReal(args[1]).GetAwaiter().GetResult();
         }
 
+        // an unknown self-test or wrong number of arguments must not fall through and start the app.
+        if (args.Length > 0 && args[0].StartsWith("--selftest", StringComparison.Ordinal)) return 2;
+
         // Started from inside another app's process group (e.g. a terminal in Claude, Codex or an IDE)? Then that app
         // closing or updating would take QuotaDesk down with it. Relaunch outside the group when Windows allows it.
         if (!args.Contains("--detached") && Detach.TryRelaunchOutsideJob(args)) return 0;
 
-        // The Monitor always opens for free in every edition (Community, Pro and Personal).
-        // In the Pro edition, the Supporter subscription gate runs only when the user opens Central/Mesa/Arsenal.
         // --test-instance: a review build can run next to the installed one (own lock and show signal; the hook
         // port stays with the installed instance, so the test one reports Claude's state as unavailable).
         var test = args.Contains("--test-instance");
@@ -791,7 +800,7 @@ internal static class Preview
     }
 
     /// <summary>
-    /// the cards with every countdown
+    /// Renders the cards with every countdown
     /// shape (hours+minutes, whole hour, minutes, days, estimated), every date shape (Hoje, Amanhã, weekday) and the word
     /// states (renovada, sem dados, cheia), in the 3-column grid and in the row, at 100% and 150%.
     /// </summary>
@@ -888,6 +897,8 @@ internal static class Preview
         }
         form.CardsOnly = false;
         form.ShowData(scenarios[0].Agents);
+        using (var narrow = form.Snapshot(12, new Size(380, 720)))
+            narrow.Save(Path.Combine(folder, "a-print-estreita.png"), ImageFormat.Png);
         foreach (var (dpi, sc) in new[] { ("100", 1f), ("150", 1.5f) })
         {
             using var bmp = form.Snapshot(12, sc);
@@ -938,7 +949,7 @@ internal static class Preview
         AgentStatus Ag(ActivityState state, string group = "Gemini") => new("antigravity", "Antigravity", state, false, "Estado de teste", "Simulação visual",
             new ProviderSnapshot("Antigravity", groups.Where(w => w.Group == group).ToArray(), now)) { AllWindows = groups };
         for (var i = 0; i < cases.Length; i++) cases[i].Agents = [..cases[i].Agents, Ag(i == 3 ? ActivityState.Unknown : cases[i].Agents[1].State)];
-        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55052, Longitude = -46.63331 };
+        var settings = new AppSettings { City = "Cidade Exemplo", Latitude = 0, Longitude = 0 };
         (int Hour, int Minute, Weather Weather)[] skies = [(14, 30, Weather.Clear), (18, 5, Weather.PartlyCloudy), (22, 0, Weather.Clear), (12, 0, Weather.Rain)];
         using var form = new MonitorForm();
         for (var c = 0; c < cases.Length; c++)
@@ -1184,7 +1195,7 @@ internal static class Preview
     {
         Directory.CreateDirectory(folder);
         var now = DateTimeOffset.Now;
-        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55, Longitude = -46.63 };
+        var settings = new AppSettings { City = "Cidade Exemplo", Latitude = 0, Longitude = 0 };
         var defaults = new AppSettings();
         var limits = new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb);
         AgentStatus[] Agents(double k, ActivityState idle)
@@ -1313,7 +1324,7 @@ internal static class Preview
     public static int RenderTechVideo(string folder)
     {
         Directory.CreateDirectory(folder);
-        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55, Longitude = -46.63 };
+        var settings = new AppSettings { City = "Cidade Exemplo", Latitude = 0, Longitude = 0 };
         var defaults = new AppSettings();
         var limits = new PcLimits(defaults.PcGpuTempLimit, defaults.PcCpuTempLimit, defaults.PcRamLimit, defaults.PcDiskFreeGb);
         var sky = SkyService.Compute(DateTime.Today.AddHours(19.6), settings, null, Weather.PartlyCloudy);
@@ -1375,6 +1386,7 @@ internal static class Preview
         var pcSettings = AppSettings.Load();
         using var pcMonitor = pcSettings.PcMonitor ? new PcMonitor(pcSettings) { Foreground = true } : null;
         var pcLimits = new PcLimits(pcSettings.PcGpuTempLimit, pcSettings.PcCpuTempLimit, pcSettings.PcRamLimit, pcSettings.PcDiskFreeGb);
+        using var macMonitor = MacConfig.Present(pcSettings) ? new MacMonitor { Foreground = true } : null;
         try
         {
             await Task.WhenAll(sources.Select(s => s.RefreshQuotaAsync(true)));
@@ -1390,6 +1402,23 @@ internal static class Preview
             var todoView = todoStore is null ? null : TodoView.From(todoStore, DateTime.Now, 0);
             form.ShowTodo(todoStore is not null, todoView ?? TodoView.Empty);
             form.ShowPc(pcMonitor is not null, pc, pcHistory, pcLimits);
+            if (macMonitor is not null)
+            {
+                for (var wait = 0; wait < 40 && macMonitor.Current.Online is null; wait++) await Task.Delay(500);
+                form.ShowMac(true, macMonitor.Current);
+                foreach (var scale in new[] { 1f, 1.5f })
+                {
+                    using var pair = new Bitmap((int)(584 * scale), (int)(312 * scale));
+                    using var graphics = Graphics.FromImage(pair);
+                    graphics.Clear(Theme.Modern ? Theme.ModernBg : Color.FromArgb(5, 10, 16));
+                    graphics.ScaleTransform(scale, scale);
+                    graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    PcPaint.Card(graphics, new RectangleF(8, 8, 276, 296), pc, pcLimits, false, 0, form.PcName);
+                    PcPaint.MacCard(graphics, new RectangleF(300, 8, 276, 296), macMonitor.Current, false, 0);
+                    pair.Save(Path.ChangeExtension(file, null) + $"-localPc-mac-{scale * 100:0}.png", ImageFormat.Png);
+                }
+                File.WriteAllText(Path.ChangeExtension(file, null) + "-mac.txt", MacMonitor.Describe(macMonitor.Current));
+            }
             using var bmp = form.Snapshot(0);
             bmp.Save(file, ImageFormat.Png);
             // A large render of the same panel (single row, about 2.2x), for presentations and close-ups.
@@ -1489,7 +1518,7 @@ internal static class Preview
             A("codex", "Codex e Work", ActivityState.Working), A("claude", "Claude Code", ActivityState.Working),
             A("antigravity", "Antigravity", ActivityState.Idle), A("creative", "Criativos", ActivityState.Idle)
         };
-        var settings = new AppSettings { City = "São Paulo, SP", Latitude = -23.55052, Longitude = -46.63331 };
+        var settings = new AppSettings { City = "Cidade Exemplo", Latitude = 0, Longitude = 0 };
         var defaults = new AppSettings();
         using var form = new MonitorForm();
         form.ShowData(agents);

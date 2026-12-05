@@ -6,7 +6,7 @@ using Microsoft.Web.WebView2.Core;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// the limit resets
+/// Reads the limit resets
 /// the Claude account holds. They exist only on claude.ai (the usage page asks
 /// <c>/api/organizations/{org}/usage?cedar_ember=1</c>; "cedar_ember" is the site's internal name and may change); no
 /// local file has them. So the Claude.ai tab of the Central, already signed in, reads that same page every 10 minutes

@@ -21,12 +21,11 @@ internal static class ClaudeQuota
         get
         {
             const string file = "plan-usage-history.json";
-            var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var candidates = new List<string>
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude", file),
-                Path.Combine(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude", file)
-            };
+            var local = HostSystem.LocalData;
+            // %APPDATA%\Claude on Windows; ~/Library/Application Support/Claude on macOS; ~/.config/Claude on Linux.
+            var candidates = new List<string> { Path.Combine(HostSystem.RoamingData, "Claude", file) };
+            if (!OperatingSystem.IsWindows()) return candidates[0];
+            candidates.Add(Path.Combine(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude", file));
             // Since 2.42304 (Oct 2026) the Store app keeps its user data in %LOCALAPPDATA%\Claude-Data\<package>.
             try
             {
@@ -65,7 +64,9 @@ internal static class ClaudeQuota
 
     private static ProviderSnapshot ReadCurrent(DateTimeOffset now)
     {
-        var statusLine = T3Usage.Newest(ReadStatusLine(now), T3Usage.ReadClaude(now), now);
+        // the T3 Code of the Mac (MacQuota's copy) counts as one more exact source; the newest wins.
+        var statusLine = T3Usage.Newest(T3Usage.Newest(ReadStatusLine(now), T3Usage.ReadClaude(now), now),
+            File.Exists(MacQuota.ClaudeMirror) ? T3Usage.ReadClaude(now, MacQuota.ClaudeMirror) : null, now);
         var desktop = ReadDesktopHistory(now);
 
         var confirmation = ReadConfirmedWeeklyReset();
@@ -78,6 +79,8 @@ internal static class ClaudeQuota
             if (restart is { } r && confirmedAt < r)
             {
                 var merged = MergeSources(statusLine, desktop, now, null);
+                // An exact renewal from the source (T3 Code, statusLine) already shows the new cycle: nothing to inform.
+                if (merged.Find(WindowKind.Weekly) is { ResetsAt: not null, ResetEstimated: false }) return merged;
                 var hint = $"ciclo recomeçou {r.LocalDateTime:dd/MM HH:mm} (plano mudou)";
                 return merged with
                 {
@@ -123,6 +126,8 @@ internal static class ClaudeQuota
         var usedConfirmed = false;
         var windows = selected.Windows.Select(w =>
         {
+            // A model's own limit only comes from the exact source and keeps its own reset.
+            if (w.Model is not null) return w;
             // The date of the sample that gave this window's percentage, not of the whole set.
             var sampledAt = w.SampledAt ?? selected.UpdatedAt;
             // Its exact renewal passed: waits for a new reading (WithRenewals), unless the app's history already has one.
@@ -154,6 +159,11 @@ internal static class ClaudeQuota
             }
             return w;
         }).ToArray();
+        // The app's history has no per-model limits: when it is the newer source, those of the exact source stay, with
+        // their own reading time, while their reset is still ahead.
+        if (!ReferenceEquals(selected, statusLine) && statusLine is not null)
+            windows = windows.Concat(statusLine.Windows.Where(w => w.Model is not null && w.ResetsAt > now)
+                .Select(w => w with { SampledAt = w.SampledAt ?? statusLine.UpdatedAt })).ToArray();
         return selected with { Windows = windows, Note = usedConfirmed
             ? (selected.Note + (repeatWeekly ? " Renovação semanal recorrente: horário informado pelo usuário."
                 : " Renovação semanal: horário informado pelo usuário para este ciclo.")).Trim()
@@ -185,7 +195,7 @@ internal static class ClaudeQuota
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return (null, false, null); }
     }
-    private static ProviderSnapshot? ReadStatusLine(DateTimeOffset now)
+    internal static ProviderSnapshot? ReadStatusLine(DateTimeOffset now)
     {
         try
         {
@@ -202,8 +212,8 @@ internal static class ClaudeQuota
                 var window = LimitParsing.ParseWindow(value, label, "used_percentage", kind);
                 if (window is not null) windows.Add(window);
             }
-            // Windows whose resets all passed no longer describe current usage; one expired beside a valid one stays
-            //, so it waits for a new reading instead of looking like a plan without it.
+            // Windows whose resets all passed no longer describe current usage; one expired beside a valid one stays,
+            // so it waits for a new reading instead of looking like a plan without it.
             if (windows.All(w => w.ResetsAt <= now)) windows.Clear();
             return new ProviderSnapshot(Name, windows, updated, windows.Count == 0 ? "Dados do statusLine vencidos." : null,
                 "statusLine do Claude Code (exato)", now - updated > StatusLineFreshFor,

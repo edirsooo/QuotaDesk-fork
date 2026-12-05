@@ -451,11 +451,15 @@ internal sealed class CreativeCreditsAgent : IAgentSource
         lock (_sync)
         {
             var selected = Quota(CreditChoice.Selected, now);
+            // each service is worked out once per call (it was once for the card's list and again for the
+            // full one, every 5 s); the card's list takes its entries from the full one.
+            (string Id, ProviderSnapshot Snapshot, bool Connected) One(string id) => (id, id == CreditChoice.Selected ? selected : Quota(id, now), IsConnected(id));
+            var all = CreditChoice.All.Select(One).ToList();
             return new(Id, "Criativos", selected.Stale || selected.UpdatedAt is null ? ActivityState.Unknown : ActivityState.Idle,
                 false, "Monitor de créditos: não informa atividade de geração.", "Consulta de saldo via MCP", selected)
                 {
-                    Services = CreditChoice.Options.Select(id => (id, id == CreditChoice.Selected ? selected : Quota(id, now), IsConnected(id))).ToList(),
-                    AllServices = CreditChoice.All.Select(id => (id, id == CreditChoice.Selected ? selected : Quota(id, now), IsConnected(id))).ToList(),
+                    Services = CreditChoice.Options.Select(id => all.FindIndex(s => s.Id == id) is var i and >= 0 ? all[i] : One(id)).ToList(),
+                    AllServices = all,
                 };
         }
     }

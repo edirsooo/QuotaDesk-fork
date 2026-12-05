@@ -91,7 +91,7 @@ internal sealed partial class CentralForm
                 using var message = JsonDocument.Parse(e.WebMessageAsJson);
                 if (ResponseFile.Text(message.RootElement, "t") != "ready") return;
                 tab.PageReady = true;
-                Post(tab, json);
+                PostDirect(tab, json);   // this page never has lines waiting
             }
             catch (JsonException) { }
         };

@@ -27,7 +27,7 @@ internal sealed record AppArrangement(string Source, IReadOnlyList<AppGroup> Gro
 }
 
 /// <summary>
-/// the Central's sidebar follows the arrangement of the Claude and Codex apps.
+/// The Central's sidebar follows the arrangement of the Claude and Codex apps.
 /// Read only: both apps keep it in internal files that they hold in memory and write back whole (the Claude app in
 /// claude_desktop_config.json › preferences › epitaxyPrefs; the Codex app in .codex-global-state.json and a SQLite
 /// database). Neither format is documented, and a write from outside would be lost on the app's next save or would

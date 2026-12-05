@@ -60,7 +60,7 @@ internal sealed partial class MonitorForm
         : Math.Max(_gridCellWide, Math.Max(GridCard, (TitleMinWidth - 2 * Margin - (_grid - 1) * CardGap) / Math.Max(1, _grid)));
 
     /// <summary>
-    /// the cards
+    /// The cards
     /// widen to the window instead of stopping at their own width and being centred. Standalone: set by FitLayout.
     /// </summary>
     private float _gridCellWide;

@@ -25,75 +25,91 @@ internal static class CentralChecks
         var screens = Screen.AllScreens;
         var screen = screens.FirstOrDefault(s => s.Bounds.Height > s.Bounds.Width) ?? Screen.PrimaryScreen!;
         var settings = new CentralSettings { Volatile = true, Maximized = false, LastTab = "claude" };
-        if (only is "t3" or "habblaud") settings.AdoptT3();   // the T3 tab in front, as on a computer with T3
-        if (live)
+        var beforeOrca = CentralSettings.OrcaInstalled;
+        var beforeHabblaud = CentralSettings.HabblaudInstalled;
+        try
         {
-            settings.ClaudeCwd = Directory.CreateDirectory(Path.Combine(folder, "caixa-claude")).FullName;
-            settings.CodexCwd = Directory.CreateDirectory(Path.Combine(folder, "caixa-codex")).FullName;
-            settings.MesaCwd = Directory.CreateDirectory(Path.Combine(folder, "caixa-mesa")).FullName;
-        }
-        // Chromium stops painting a window nothing can see; the picture needs it painted.
-        // The footer needs a panel to draw the rooms: one that is never shown, with whatever it has at start.
-        using var panel = live ? null : new MonitorForm();
-        if (panel is not null)
-        {
-            var now = DateTimeOffset.Now;
-            // Plausible figures, so the pictures look like a day of use (the presentation video uses them).
-            AgentStatus Sample(string id, string name, ActivityState state, string window, double used, TimeSpan reset, WindowKind kind) =>
-                new(id, name, state, false, "Estado de teste", "Simulação visual", new ProviderSnapshot(name, [new LimitWindow(window, used, now + reset, kind)], now));
-            panel.ShowData([Sample("codex", "Codex", ActivityState.Working, "Semanal", 34, TimeSpan.FromDays(4.2), WindowKind.Weekly),
-                Sample("claude", "Claude Code", ActivityState.Working, "Semanal", 48, TimeSpan.FromDays(5.6), WindowKind.Weekly),
-                Sample("antigravity", "Antigravity", ActivityState.Idle, "Gemini 3.1 Pro (High)", 22, TimeSpan.FromHours(3.5), WindowKind.Other),
-                Sample("creative", "Criativos", ActivityState.Idle, "Mensal", 61, TimeSpan.FromDays(16), WindowKind.Monthly)]);
-            // The six rooms of the real panel: the routine and the computer too, so the footer has its two rows of three.
-            panel.ShowTodo(true, TodoView.Empty);
-            panel.ShowPc(true, null, [], new PcLimits(85, 97, 90, 50));
-        }
-        var scene = panel is null ? null : new PanelScene(panel.SceneStripSizeOf, card => panel.FooterCard = card, (zoom, tick) => panel.SceneStrip(zoom, tick), () => panel.SceneInterval, panel.FooterClick, panel.FooterWheel, panel.FooterHot)
-        {
-            Items = () => panel.CardCount, Rooms = () => panel.FooterHasRooms, CardAt = panel.FooterCardAt, CardBounds = panel.FooterCardBounds,
-        };
-        if (only == "cartoes") settings.AdoptT3();
-        if (panel is not null)
-        {
-            // The footer's points: over a card a click does something, over a room it does not.
-            var size = panel.SceneStripSize;
-            log.AppendLine((panel.FooterHot(new PointF(size.Width * 0.1f, size.Height * 0.8f)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o primeiro cartão é clicável");
-            if (!panel.Modern) log.AppendLine((!panel.FooterHot(new PointF(size.Width * 0.1f, 40)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o escritório não é");
-        }
-        using var form = new CentralForm(settings, Path.Combine(folder, "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
-        // As the app wires it (MonitorContext): only the cards with that setting or in the modern panel.
-        if (panel is not null) form.CardsOnlyGet = () => panel.CardsOnly || panel.Modern;
-        form.T3ProfileRoot = Path.Combine(folder, "perfil-t3");   // never the user's paired profile
-        // The panel's actions, as MonitorContext wires them.
-        var refreshed = 0;
-        form.RefreshQuotas = () => refreshed++;
-        form.RefreshedForTests = () => refreshed;
-        form.OpenRoutine = form.OpenCreditsWindow = form.OpenHistoryWindow = form.OpenCleanupWindow = form.OpenTrashWindow = () => { };
-        form.Shown += async (_, _) =>
-        {
-            // The shape of the portrait monitor (1080 × 1920 at 100%), parked below the screen.
-            form.Bounds = new Rectangle(screen.Bounds.X, screen.Bounds.Bottom + 3000, 1080, 1880);
-            try
+            if (only is "t3" or "habblaud" or "nav") settings.AdoptT3();   // the T3 tab in front, as on a computer with T3
+            if (only == "nav")
             {
-                if (live) await LiveAsync(form, folder, log, only);
-                else if (only == "arsenal") await CheckArsenalVideoAsync(form, folder, log);
-                else if (only == "composer") await CheckComposerAsync(form, folder, log);
-                else if (only == "menus") await CheckSidebarMenusAsync(form, folder, log);
-                else if (only == "projetos") await CheckSidebarProjectsAsync(form, folder, log);
-                else if (only == "ajustes" && panel is not null) await CheckQuickSettingsAsync(form, panel, folder, log);
-                else if (only == "recarga") await CheckReloadAsync(form, folder, log);
-                else if (only == "habblaud") await CheckHabblaudAsync(form, folder, log);
-                else if (only == "t3") await CheckT3TabAsync(form, folder, log);
-                else if (only == "cartoes" && panel is not null) await CheckCardPlacesAsync(form, panel, folder, log);
-                else await RunAsync(form, folder, log);
+                CentralSettings.OrcaInstalled = () => true;
+                CentralSettings.HabblaudInstalled = () => true;
             }
-            catch (Exception ex) { log.AppendLine("FAIL " + ex); }
-            File.WriteAllText(Path.Combine(folder, live ? "central-live.txt" : "central-shot.txt"), log.ToString());
-            form.Close();
-        };
-        Application.Run(form);
-        return log.ToString().Contains("FAIL") ? 1 : 0;
+            if (live)
+            {
+                settings.ClaudeCwd = Directory.CreateDirectory(Path.Combine(folder, "caixa-claude")).FullName;
+                settings.CodexCwd = Directory.CreateDirectory(Path.Combine(folder, "caixa-codex")).FullName;
+                settings.MesaCwd = Directory.CreateDirectory(Path.Combine(folder, "caixa-mesa")).FullName;
+            }
+            // Chromium stops painting a window nothing can see; the picture needs it painted.
+            // The footer needs a panel to draw the rooms: one that is never shown, with whatever it has at start.
+            using var panel = live ? null : new MonitorForm();
+            if (panel is not null)
+            {
+                var now = DateTimeOffset.Now;
+                // Plausible figures, so the pictures look like a day of use (the presentation video uses them).
+                AgentStatus Sample(string id, string name, ActivityState state, string window, double used, TimeSpan reset, WindowKind kind) =>
+                    new(id, name, state, false, "Estado de teste", "Simulação visual", new ProviderSnapshot(name, [new LimitWindow(window, used, now + reset, kind)], now));
+                panel.ShowData([Sample("codex", "Codex", ActivityState.Working, "Semanal", 34, TimeSpan.FromDays(4.2), WindowKind.Weekly),
+                    Sample("claude", "Claude Code", ActivityState.Working, "Semanal", 48, TimeSpan.FromDays(5.6), WindowKind.Weekly),
+                    Sample("antigravity", "Antigravity", ActivityState.Idle, "Gemini 3.1 Pro (High)", 22, TimeSpan.FromHours(3.5), WindowKind.Other),
+                    Sample("creative", "Criativos", ActivityState.Idle, "Mensal", 61, TimeSpan.FromDays(16), WindowKind.Monthly)]);
+                // The six rooms of the real panel: the routine and the computer too, so the footer has its two rows of three.
+                panel.ShowTodo(true, TodoView.Empty);
+                panel.ShowPc(true, null, [], new PcLimits(85, 97, 90, 50));
+            }
+            var scene = panel is null ? null : new PanelScene(panel.SceneStripSizeOf, card => panel.FooterCard = card, (zoom, tick) => panel.SceneStrip(zoom, tick), () => panel.SceneInterval, panel.FooterClick, panel.FooterWheel, panel.FooterHot)
+            {
+                Items = () => panel.CardCount, Rooms = () => panel.FooterHasRooms, CardAt = panel.FooterCardAt, CardBounds = panel.FooterCardBounds,
+            };
+            if (only == "cartoes") settings.AdoptT3();
+            if (panel is not null)
+            {
+                // The footer's points: over a card a click does something, over a room it does not.
+                var size = panel.SceneStripSize;
+                log.AppendLine((panel.FooterHot(new PointF(size.Width * 0.1f, size.Height * 0.8f)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o primeiro cartão é clicável");
+                if (!panel.Modern) log.AppendLine((!panel.FooterHot(new PointF(size.Width * 0.1f, 40)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o escritório não é");
+            }
+            using var form = new CentralForm(settings, Path.Combine(folder, "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
+            // As the app wires it (MonitorContext): only the cards with that setting or in the modern panel.
+            if (panel is not null) form.CardsOnlyGet = () => panel.CardsOnly || panel.Modern;
+            form.T3ProfileRoot = Path.Combine(folder, "perfil-t3");   // never the user's paired profile
+            // The panel's actions, as MonitorContext wires them.
+            var refreshed = 0;
+            form.RefreshQuotas = () => refreshed++;
+            form.RefreshedForTests = () => refreshed;
+            form.OpenRoutine = form.OpenCreditsWindow = form.OpenHistoryWindow = form.OpenCleanupWindow = form.OpenTrashWindow = () => { };
+            form.Shown += async (_, _) =>
+            {
+                // The shape of the portrait monitor (1080 × 1920 at 100%), parked below the screen.
+                form.Bounds = new Rectangle(screen.Bounds.X, screen.Bounds.Bottom + 3000, 1080, 1880);
+                try
+                {
+                    if (live) await LiveAsync(form, folder, log, only);
+                    else if (only == "arsenal") await CheckArsenalVideoAsync(form, folder, log);
+                    else if (only == "composer") await CheckComposerAsync(form, folder, log);
+                    else if (only == "menus") await CheckSidebarMenusAsync(form, folder, log);
+                    else if (only == "projetos") await CheckSidebarProjectsAsync(form, folder, log);
+                    else if (only == "ajustes" && panel is not null) await CheckQuickSettingsAsync(form, panel, folder, log);
+                    else if (only == "recarga") await CheckReloadAsync(form, folder, log);
+                    else if (only == "habblaud") await CheckHabblaudAsync(form, folder, log);
+                    else if (only == "t3") await CheckT3TabAsync(form, folder, log);
+                    else if (only == "nav") await CheckCentralNavAsync(form, folder, log);
+                    else if (only == "cartoes" && panel is not null) await CheckCardPlacesAsync(form, panel, folder, log);
+                    else await RunAsync(form, folder, log);
+                }
+                catch (Exception ex) { log.AppendLine("FAIL " + ex); }
+                File.WriteAllText(Path.Combine(folder, live ? "central-diagnostic.txt" : "central-shot.txt"), log.ToString());
+                form.Close();
+            };
+            Application.Run(form);
+            return log.ToString().Contains("FAIL") ? 1 : 0;
+        }
+        finally
+        {
+            CentralSettings.OrcaInstalled = beforeOrca;
+            CentralSettings.HabblaudInstalled = beforeHabblaud;
+        }
     }
 
     /// <summary>
@@ -136,35 +152,37 @@ internal static class CentralChecks
         form.ToggleHabblaud();
         Check("Habblaud: página real abriu", await Until(() => form.HabblaudPanel is { HasPage: true }, 250));
         await Task.Delay(5000);
-        Check("Habblaud: aberto com o T3", form.HabblaudPlaced && form.FindPage(CentralForm.HabblaudId) is { View: null } && form.Tabs.ToList().FindIndex(t => t.IsHabblaud) == form.Tabs.ToList().FindIndex(t => t.IsT3) + 1);
+        Check("Habblaud: aberto com o T3", form.HabblaudPlaced && form.FindPage(CentralForm.HabblaudId) is { View: null } &&
+            form.Tabs.ToList().FindIndex(t => t.IsHabblaud) == Math.Max(form.Tabs.ToList().FindIndex(t => t.IsT3), form.Tabs.ToList().FindIndex(t => t.IsOrca)) + 1);
         await Alive("ao abrir");
         await form.ReadHabblaudAsync(force: true);
         Save("habblaud-aberto-grande");
         form.ToggleHabblaud();
         await Task.Delay(900);
-        Check("Habblaud: segundo clique volta ao T3 e a aba fica", !form.HabblaudShown && form.Current.IsT3 && form.FindPage(CentralForm.HabblaudId) is not null);
-        await Alive("ao fechar");
+        Check("Habblaud: segundo clique oculta a aba, volta ao T3 e mantém a sessão viva", !form.HabblaudShown && form.Current.IsT3 && form.FindPage(CentralForm.HabblaudId) is null && form.HabblaudPanel!.HasPage);
+        await Alive("ao ocultar");
         var page = form.HabblaudPanel!.PageForTests;
         form.ToggleHabblaud();
         await Task.Delay(1200);
-        Check("Habblaud: reabriu a mesma página, sem recarregar", form.HabblaudShown && ReferenceEquals(page, form.HabblaudPanel.PageForTests) && form.HabblaudPanel.HasPage);
-        form.ShowClassic();
+        Check("Habblaud: reabriu a mesma página na fileira, sem recarregar", form.HabblaudShown && form.FindPage(CentralForm.HabblaudId) is not null && ReferenceEquals(page, form.HabblaudPanel.PageForTests) && form.HabblaudPanel.HasPage);
+        var besideHabblaud = form.AddTab("about:blank");
         await Task.Delay(2500);
         Check("Habblaud: nas outras abas o painel sai da frente", !form.HabblaudShown);
         form.Select(CentralForm.T3Id);
         await Task.Delay(900);
         Check("Habblaud: o T3 abre inteiro", !form.HabblaudShown && form.Current.IsT3);
-        Check("Habblaud: continua ao lado do T3 depois da clássica", form.Tabs.ToList().FindIndex(t => t.IsHabblaud) == form.Tabs.ToList().FindIndex(t => t.IsT3) + 1);
+        Check("Habblaud: continua ao lado do T3 depois de outra aba",
+            form.Tabs.ToList().FindIndex(t => t.IsHabblaud) == Math.Max(form.Tabs.ToList().FindIndex(t => t.IsT3), form.Tabs.ToList().FindIndex(t => t.IsOrca)) + 1);
         await Alive("trocando de aba");
 
         form.Bounds = new Rectangle(big.X, big.Y, 1080, 900);
         await Task.Delay(1500);
-        form.ToggleHabblaud();
+        form.OpenHabblaud();
         await Task.Delay(1200);
         Check("Habblaud: 1080 px, aba inteira", form.HabblaudPlaced && form.HabblaudInRow);
         form.OpenArsenal();
         await Task.Delay(800);
-        form.ToggleHabblaud();
+        form.OpenHabblaud();
         await Task.Delay(500);
         form.ToggleHabblaud();
         Check("Habblaud: depois do Arsenal, o segundo clique volta ao T3", form.Current.IsT3);
@@ -240,7 +258,7 @@ internal static class CentralChecks
                 var path = call.Request.Url!.AbsolutePath;
                 var text = !asHabblaud ? """{"ok":true,"app":"outro"}"""
                     : path == "/api/health" ? """{"ok":true,"version":"1.0.3","codexEvents":true,"sources":[],"accounts":[]}"""
-                    : path == "/api/snapshot" ? snapshotBroken ? "[]" : """{"agents":[{"name":"Paulo","status":"waiting","waitingFor":"aprovar uma permissão"},{"name":"Aline","status":"idle"}]}"""
+                    : path == "/api/snapshot" ? snapshotBroken ? "[]" : """{"agents":[{"name":"Agente A","status":"waiting","waitingFor":"aprovar uma permissão"},{"name":"Agente B","status":"idle"}]}"""
                     : "<!doctype html><meta charset=utf-8><body style='background:#12151d;color:#fff;font:24px sans-serif'>Servidor de teste</body>";
                 call.Response.ContentType = path.StartsWith("/api") ? "application/json" : "text/html";
                 try { await call.Response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes(text)); call.Response.Close(); } catch (Exception) { }
@@ -302,9 +320,8 @@ internal static class CentralChecks
             form.Strip.ShowMixer();
             Check("mesa de som: o segundo clique fecha", form.Strip.Mixer is null);
         }
-        form.CloseTab(form.FindPage(CentralForm.HabblaudId)!);
-        Check("Habblaud avisos: desligar e fechar a aba vale", await Until(() => !switches[^1], 40) && await Until(() => form.HabblaudPanel.PageForTests is null, 40));
-        Check("Habblaud som: com a página fechada sai da mesa", !HabblaudSound.Known);
+        form.ToggleHabblaud();
+        Check("Habblaud: ocultar pelo topo preserva a página e os avisos desligados", !form.HabblaudShown && !switches[^1] && form.HabblaudPanel.HasPage);
         form.HabblaudNoticesSwitch = null;
         form.OpenHabblaud();
         Check("Habblaud avisos: reabre depois", await Until(() => form.HabblaudPanel.HasPage, 250));
@@ -379,12 +396,12 @@ internal static class CentralChecks
             Save($"habblaud-escala-{form.UiScale * 100:0}");
         }
         await Alive("trocando de monitor");
-        form.CloseTab(form.FindPage(CentralForm.HabblaudId)!);
+        form.ToggleHabblaud();
         await Task.Delay(800);
-        Check("Habblaud: fechar a aba solta a página e volta ao T3", form.Current.IsT3 && form.FindPage(CentralForm.HabblaudId) is null && form.HabblaudPanel!.PageForTests is null);
+        Check("Habblaud: ocultar pelo topo volta ao T3 com a página preservada", form.Current.IsT3 && form.FindPage(CentralForm.HabblaudId) is null && form.HabblaudPanel!.HasPage);
         await Alive("fechando a aba");
         form.ToggleHabblaud();
-        form.CloseTab(form.FindPage(CentralForm.HabblaudId)!);
+        form.ToggleHabblaud();
         form.ToggleHabblaud();
         Check("Habblaud: fechar e reabrir no meio da abertura", await Until(() => form.HabblaudPanel is { HasPage: true }, 250) && form.HabblaudPlaced);
         Check("Habblaud: o teclado nunca cai num botão do título", form.ActiveControl is not Button { Parent: var up } || !ReferenceEquals(up, form.HabblaudTile.Parent));
@@ -394,7 +411,7 @@ internal static class CentralChecks
     /// <summary>
     /// --central-shot &lt;pasta&gt; t3: the Central opens on the T3 tab with Mesa, Claude and Codex hidden; the
     /// T3 host shows its state screen or T3's own page (with a throwaway profile: T3 asks for pairing, nothing personal);
-    /// "Usar Central clássica" brings the three tabs back right after T3, and the T3 tab is shown again afterwards.
+    /// nothing brings Mesa, Claude or Codex back, and "+" opens a browser tab.
     /// </summary>
     private static async Task CheckT3TabAsync(CentralForm form, string folder, StringBuilder log)
     {
@@ -408,14 +425,20 @@ internal static class CentralChecks
         form.Bounds = new Rectangle(form.Bounds.X, form.Bounds.Y, 1920, 1040);
         await Task.Delay(1500);
         Save("t3-paisagem");
-        form.ShowClassic();
-        await Task.Delay(2500);
-        Check("T3: Central clássica volta logo depois do T3",
-            form.Tabs.Select(t => t.Id).Take(4).SequenceEqual([CentralForm.T3Id, "mesa", "claude", "codex"]) && form.Current.Id == "mesa");
-        Save("t3-classica");
+        Check("T3: nada oferece Mesa, Claude ou Codex", form.AvailableTabs().All(t => !CentralSettings.ClassicIds.Contains(t.Id)));
+        foreach (var id in CentralSettings.ClassicIds) form.Select(id);
+        Check("T3: nem pedindo pelo nome eles abrem", form.Current.IsT3 && form.Tabs.All(t => !CentralSettings.ClassicIds.Contains(t.Id)));
+        var tabsBefore = form.Tabs.Count;
+        form.Strip.ShowAddTabs();
+        await Task.Delay(1500);
+        log.AppendLine($"     \"+\" abriu: {form.Current.Id} \"{form.Current.Title}\", abas {tabsBefore} > {form.Tabs.Count}, X {form.CanClose(form.Current)}");
+        Check("T3: \"+\" abre direto uma aba do navegador, com X", form.Tabs.Count == tabsBefore + 1 && form.Current is { Closable: true, IsT3: false, IsChat: false } && form.CanClose(form.Current));
+        Save("t3-mais");
+        form.CloseTab(form.Current);
+        Check("T3: o X fecha e volta", form.Tabs.Count == tabsBefore);
         form.Select(CentralForm.T3Id);
         await Task.Delay(1500);
-        Check("T3: voltar ao T3 depois da clássica", form.Current.IsT3);
+        Check("T3: voltar ao T3", form.Current.IsT3);
         Save("t3-de-volta");
 
         // going from T3 to a site and back, on every monitor (each with its own scale), the top of the
@@ -440,8 +463,10 @@ internal static class CentralChecks
             await Task.Delay(900);
             var scale = form.DeviceDpi / 96f;
             var tag = $"{(area.Width < area.Height ? "vertical" : "horizontal")}-{form.DeviceDpi * 100 / 96}";
-            var letters = bar.Controls.OfType<Button>().Where(b => b.Text is "Navegador" or "Arsenal").Select(b => b.Font.Size).ToList();
-            Check($"topo {tag}: letra de Navegador e Arsenal na escala da tela ({string.Join("/", letters)})", letters.Count == 2 && letters.All(s => Math.Abs(s - Theme.Font("mono", 14f * scale, FontStyle.Bold).Size) < 0.6f));
+            var hasBrowserBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Navegador");
+            var letters = bar.Controls.OfType<Button>().Where(b => b.Text == "Arsenal").Select(b => b.Font.Size).ToList();
+            Check($"topo {tag}: sem botão Navegador e Arsenal na escala da tela ({string.Join("/", letters)})",
+                !hasBrowserBtn && letters.Count == 1 && letters.All(s => Math.Abs(s - Theme.Font("mono", 14f * scale, FontStyle.Bold).Size) < 0.6f));
             form.Select(CentralForm.T3Id);
             await Task.Delay(900);
             var onT3 = Top();
@@ -950,7 +975,7 @@ internal static class CentralChecks
             "{ id: 'm2', title: 'Criar a página de captura', cwd: 'C:\\\\Windows', file: 'x', when: 'hoje 09:40', ts: Date.now() - 72e5 }," +
             "{ id: 'm3', title: 'Ajustar o build do instalador', cwd: 'C:\\\\Users', file: 'x', when: 'ontem 22:10', ts: Date.now() - 9e7 }," +
             "{ id: 'm4', title: 'Testar a fila de mensagens', cwd: 'C:\\\\Users', file: 'x', when: '15/11', ts: Date.now() - 6e8 }," +
-            "{ id: 'm5', title: 'Roteiro do vídeo de Black Friday', cwd: 'C:\\\\ProgramData', file: 'x', when: '02/10', ts: Date.now() - 4.3e9 }] });";
+            "{ id: 'm5', title: 'Revisar documento', cwd: 'C:\\\\ProgramData', file: 'x', when: '02/10', ts: Date.now() - 4.3e9 }] });";
         const string helpers = "window.rc = (sel, dx) => { const b = document.querySelector(sel); const r = b.getBoundingClientRect(); b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + (dx || 60), clientY: r.top + 10 })); };" +
             "window.key = k => document.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));" +
             "window.labels = sel => [...document.querySelectorAll(sel)].map(b => b.querySelector('.lab').textContent);";
@@ -1019,7 +1044,7 @@ internal static class CentralChecks
         await Js("setLayout(null); saveLayout(); renderSessions();");
         Save("menus-depois");
 
-        // Item 29: narrow tab geometry, active tab 48-51 px without overlap, 22 px selection-only,
+        // Narrow tab geometry, active tab 48-51 px without overlap, 22 px selection-only,
         // overflow, screen reader alignment, and "Fechar" in context menu without overflow.
         var strip = form.Strip;
         var extraTabs = Enumerable.Range(0, 8).Select(_ => form.AddTab("https://example.com", select: false)).ToList();
@@ -1042,7 +1067,7 @@ internal static class CentralChecks
             var menu49 = strip.BuildTabMenu(activeIdx);
             var hasCloseMenu49 = menu49.Items.Cast<ToolStripItem>().Any(it => it.Text == "Fechar");
             var hit49Right = strip.HitForTests(new PointF(r49.Right - 4, r49.Y + r49.Height / 2));
-            Check("item 29: aba ativa 48-51 px omite X, seleciona em toda a largura e tem Fechar no menu sem overflow",
+            Check("Aba ativa 48-51 px omite X, seleciona em toda a largura e tem Fechar no menu sem overflow",
                 width49 is not null && !strip.TabLayoutForTests().Overflow && c49.IsEmpty && hit49Right == "tab" + activeIdx && hasCloseMenu49 &&
                 !strip.Parts().Any(p => p.Id == "close" + activeIdx));
 
@@ -1058,7 +1083,7 @@ internal static class CentralChecks
             var c58 = strip.CloseRectForTests(activeIdx);
             var i58 = strip.IconRectForTests(activeIdx);
             var partClose58 = strip.Parts().FirstOrDefault(p => p.Id == "close" + activeIdx);
-            Check("item 29: aba >= 56 px mantém folga positiva entre ícone e X e mesma geometria no leitor",
+            Check("Aba >= 56 px mantém folga positiva entre ícone e X e mesma geometria no leitor",
                 width58 is not null && !c58.IsEmpty && c58.Left > i58.Right && partClose58.Rect == c58);
 
             // Narrow logical width (22 px per tab & overflow): no X overlap, overflow menu shown, full tab selects.
@@ -1076,7 +1101,7 @@ internal static class CentralChecks
             var ov = strip.TabLayoutForTests().Overflow;
             var morePart = strip.Parts().Any(p => p.Id == "more");
             var narrowCloseEmpty = Enumerable.Range(0, form.Tabs.Count).All(i => strip.TabRectForTests(i).Width >= 56 || strip.CloseRectForTests(i).IsEmpty);
-            Check("item 29: 22 px e overflow omitem X, mantêm seleção inteira e expõem 'more'",
+            Check("22 px e overflow omitem X, mantêm seleção inteira e expõem 'more'",
                 width22 is not null && strip.CloseRectForTests(activeIdx).IsEmpty && hit22 == "tab" + activeIdx &&
                 ov && morePart && narrowCloseEmpty);
 
@@ -1084,7 +1109,7 @@ internal static class CentralChecks
             if (width49 is { } w49b) strip.LogicalWidthOverrideForTests = w49b;
             var countBeforeClose = form.Tabs.Count;
             strip.BuildTabMenu(activeIdx).Items.Cast<ToolStripItem>().First(it => it.Text == "Fechar").PerformClick();
-            Check("item 29: Fechar pelo menu de contexto sem overflow fecha a aba", form.Tabs.Count == countBeforeClose - 1 && !form.Tabs.Contains(activeExtra));
+            Check("Fechar pelo menu de contexto sem overflow fecha a aba", form.Tabs.Count == countBeforeClose - 1 && !form.Tabs.Contains(activeExtra));
         }
         finally
         {
@@ -1134,19 +1159,19 @@ internal static class CentralChecks
             "{ id: 'cg-b', name: 'Projeto Exemplo', sort: 'alpha', collapsed: false, cwd: 'C:\\\\Windows' }," +
             "{ id: 'cg-e', name: 'Outro Projeto', sort: 'recency', collapsed: false, cwd: null }," +
             "{ id: 'cg-s', name: 'Terceiro Projeto', sort: 'recency', collapsed: false, cwd: 'C:\\\\Users' }] }, items: [" +
-            "{ id: 'p1', title: 'Zeta: capa do Reels', cwd: 'C:\\\\Windows', file: 'x', when: 'hoje 10:12', ts: Date.now() - 36e5, grp: 'cg-b' }," +
+            "{ id: 'p1', title: 'Zeta: relatório mensal', cwd: 'C:\\\\Windows', file: 'x', when: 'hoje 10:12', ts: Date.now() - 36e5, grp: 'cg-b' }," +
             "{ id: 'p2', title: 'Alfa: roteiro da semana', cwd: 'C:\\\\Windows', file: 'x', when: 'hoje 09:40', ts: Date.now() - 72e5, grp: 'cg-b' }," +
             "{ id: 'p3', title: 'QuotaDesk: lateral', cwd: 'C:\\\\Users', file: 'x', when: 'hoje 09:00', ts: Date.now() - 9e6, grp: moved ? 'cg-b' : 'cg-s', apin: false }," +
             "{ id: 'p4', title: 'Conversa fixada no app', cwd: 'C:\\\\Users', file: 'x', when: 'hoje 08:00', ts: Date.now() - 1e7, apin: true }," +
             "{ id: 'p5', title: 'Pergunta solta', cwd: 'C:\\\\ProgramData', file: 'x', when: 'ontem 22:10', ts: Date.now() - 9e7 }," +
-            "{ id: 'p6', title: 'Tarefa do assistente', cwd: 'E:\\\\Assistente\\\\tarefas\\\\2030-01-02_0900_01_tarefa', file: 'x', when: 'ontem 20:00', ts: Date.now() - 9.5e7 }," +
-            "{ id: 'p7', title: 'Entrega automática', cwd: 'E:\\\\Assistente\\\\entregas\\\\2030-01-03_0900_02_tarefa', file: 'x', when: '17/11', ts: Date.now() - 4e8 }," +
+            "{ id: 'p6', title: 'Tarefa do assistente', cwd: 'D:\\\\Exemplo\\\\tarefas\\\\2030-01-02_0900_01_tarefa', file: 'x', when: 'ontem 20:00', ts: Date.now() - 9.5e7 }," +
+            "{ id: 'p7', title: 'Entrega automática', cwd: 'D:\\\\Exemplo\\\\entregas\\\\2030-01-03_0900_02_tarefa', file: 'x', when: '17/11', ts: Date.now() - 4e8 }," +
             "{ id: 'p8', title: 'Pasta do Codex', cwd: '\\\\\\\\?\\\\C:\\\\Exemplo\\\\2030-01-04\\\\teste', file: 'x', when: '19/11', ts: Date.now() - 2e8 }," +
             "{ id: 'p9', title: 'Projeto antigo', cwd: 'C:\\\\PerfLogs', file: 'x', when: '02/10', ts: Date.now() - 4.3e9 }] });";
         await Js("closeMenu(); setPicking(false); setLayout(null); saveLayout(); S.flat = false; S.allProj = false; $('find').value = ''; S.cwd = 'C:\\\\Windows';" + block + fixture + "fx(false);");
         await Task.Delay(400);
         Check("projetos: pastas automáticas reconhecidas (data no nome, Codex com \\\\?\\) e pastas reais não",
-            await Js("isAuto('E:\\\\Assistente\\\\tarefas\\\\2030-01-02_0900_01_x') && isAuto('\\\\\\\\?\\\\C:\\\\Exemplo\\\\2030-01-04\\\\teste') && isAuto('C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\Temp\\\\y') && !isAuto('E:\\\\.PASTA\\\\02.01.30 - Exemplo') && !isAuto('E:\\\\Pasta & Nome\\\\QuotaDesk')") == "true");
+            await Js("isAuto('D:\\\\Exemplo\\\\tarefas\\\\2030-01-02_0900_01_x') && isAuto('\\\\\\\\?\\\\C:\\\\Exemplo\\\\2030-01-04\\\\teste') && isAuto('C:\\\\Users\\\\x\\\\AppData\\\\Local\\\\Temp\\\\y') && !isAuto('D:\\\\.Exemplo\\\\02.01.30 - Amostra') && !isAuto('D:\\\\Exemplo & Teste\\\\QuotaDesk')") == "true");
         Check("projetos: PROJETOS mostra só as pastas em uso (sem as automáticas nem a antiga)",
             await Js("[...document.querySelectorAll('.grp .grpname b')].map(b => b.textContent).join()") == "\"Windows,Users,ProgramData\"");
         Check("projetos: 'Ver todas as pastas' leva às outras", await Js("[...document.querySelectorAll('.morerow')].some(b => b.textContent === 'Ver todas as pastas (7)')") == "true");
@@ -1217,7 +1242,7 @@ internal static class CentralChecks
                     !$('ctxCounts').hidden && $('ctx').title.includes('227.100');
                 })()
                 """));
-            // (Lote 2): #talk fica imediatamente à esquerda de #mic, após os controles do compositor.
+            // #talk fica imediatamente à esquerda de #mic, após os controles do compositor.
             Check($"{id}: opções entre o anexo e o microfone", await Eval("""
                 $('clip').nextElementSibling === $('composerTools') &&
                 ($('composerTools').nextElementSibling === $('mic') ||
@@ -1240,7 +1265,7 @@ internal static class CentralChecks
                 """));
             if (id == "codex")
             {
-                // Item 16: compactRefused ID correlation across active turn, post-turn refusal, and stale refusal during a new request.
+                // CompactRefused ID correlation across active turn, post-turn refusal, and stale refusal during a new request.
                 Check("codex: compactRefused preserva turno ativo e ignora recusa antiga durante novo pedido", await Eval("""
                     (() => {
                       S.session = 's-cmp-test'; S.opening = false; S.compactId = null; S.compactingId = null;
@@ -1263,7 +1288,7 @@ internal static class CentralChecks
                       return ok;
                     })()
                     """));
-                // Item 6: sendAck refusal keeps queued/draft content and restores text + images intact.
+                // SendAck refusal keeps queued/draft content and restores text + images intact.
                 Check("codex: recusa de envio devolve texto e anexos ao rascunho sem marcar rodando", await Eval("""
                     (() => {
                       S.queue = [{ id: 'q1', text: 'na fila', images: [] }]; S.paused = false;
@@ -1365,7 +1390,7 @@ internal static class CentralChecks
                 items.some(i => i.titulo === 'Item Concorrente 1') &&
                 items.some(i => i.titulo === 'Item Concorrente 2')
                 """) == "true";
-            Check("Arsenal (item 24): duas adições concorrentes com sync preservam ACK e catálogo", concOk);
+            Check("Arsenal: duas adições concorrentes com sync preservam ACK e catálogo", concOk);
         }
         finally { CentralArsenal.LocalPathOverrideForTests = null; }
     }
@@ -1404,13 +1429,13 @@ internal static class CentralChecks
             "S.models = [{id:'haiku',label:'Haiku 5.5',efforts:['low','medium','high']},{id:'sonnet',label:'Sonnet 5.5',efforts:['low','medium','high','xhigh','max']}," +
             "{id:'opus',label:'Opus 5.5',efforts:['low','medium','high','xhigh','max']},{id:'fable',label:'Fable 5.2',efforts:['low','medium','high','xhigh','max']}];" +
             "fill($('model'), S.models, 'sonnet'); syncEfforts(); S.auto = true; S.session = null; const out = [];" +
-            "for (const p of ['Edite o vídeo do Reels com cortes e legendas', 'Renomeie os arquivos da pasta por data', 'Escreva a copy de uma narração', 'Tenho uma loja de vídeo e site: quais horários são melhores?', '/video-exemplo edite a gravação da pasta brutos'])" +
+            "for (const p of ['Edite o vídeo', 'Renomeie os arquivos da pasta por data', 'Escreva a copy de uma narração', 'Tenho uma loja de vídeo e site: quais horários são melhores?', 'Investigue a segurança do servidor'])" +
             "{ const c = autoChoice(p); out.push(($('model').value) + '/' + S.effort); }" +
             "S.session = 'x'; autoChoice('Renomeie os arquivos'); out.push('meio da conversa: ' + $('model').value + '/' + S.effort);" +
             "S.models = keep[0]; $('model').innerHTML = keep[1]; $('model').value = keep[2]; S.effort = keep[3]; S.session = keep[4]; S.auto = keep[5]; syncEfforts(); return out.join(' | '); })()");
         log.AppendLine("automático: " + auto);
-        var autoOk = auto.Contains("opus/medium | haiku/low | sonnet/medium | sonnet/low | opus/medium | meio da conversa: opus/medium", StringComparison.Ordinal);
-        log.AppendLine((autoOk ? "ok   " : "FAIL ") + "automático: vídeo no Opus médio, tarefa mecânica no Haiku baixo, copy no Sonnet médio, vídeo só citado no Sonnet, skill de vídeo no Opus, sem baixar no meio da conversa");
+        var autoOk = auto.Contains("sonnet/low | haiku/low | sonnet/medium | sonnet/low | opus/medium | meio da conversa: opus/medium", StringComparison.Ordinal);
+        log.AppendLine((autoOk ? "ok   " : "FAIL ") + "automático: pedido curto no Sonnet baixo, tarefa mecânica no Haiku baixo, texto no Sonnet médio, pergunta no Sonnet baixo, análise do servidor no Opus, sem baixar no meio da conversa");
         var sessions = await form.EvalAsync("claude", "document.querySelectorAll('.session').length");
         log.AppendLine("conversas do Claude listadas: " + sessions);
 
@@ -1427,8 +1452,8 @@ internal static class CentralChecks
         // The list's own actions: a list drawn from a recorded one, a conversation answered by an app,
         // the menu of a conversation, renaming in place, several picked at once and the archived view.
         const string lista = "onHost({ t: 'sessions', items: [" +
-            "{ id: 'l1', title: 'Revisar o relatório de vendas de novembro', cwd: 'E:\\\\Projetos\\\\Vendas', file: 'x', project: 'Vendas', when: 'hoje 10:12', live: true }," +
-            "{ id: 'l2', title: 'Criar a página de captura', cwd: 'E:\\\\Projetos\\\\Vendas', file: 'x', project: 'Vendas', when: 'hoje 09:40' }," +
+            "{ id: 'l1', title: 'Revisar o relatório de vendas de novembro', cwd: 'D:\\\\Projetos\\\\Vendas', file: 'x', project: 'Vendas', when: 'hoje 10:12', live: true }," +
+            "{ id: 'l2', title: 'Criar a página de captura', cwd: 'D:\\\\Projetos\\\\Vendas', file: 'x', project: 'Vendas', when: 'hoje 09:40' }," +
             "{ id: 'l3', title: 'Ajustar o build do instalador', cwd: 'C:\\\\Temp\\\\a\\\\scratchpad', file: 'x', project: 'scratchpad', when: 'ontem 22:10' }," +
             "{ id: 'l4', title: 'Testar a fila de mensagens', cwd: 'C:\\\\Temp\\\\b\\\\scratchpad', file: 'x', project: 'scratchpad', when: 'ontem 21:03' }] });";
         // "Projetos" starts closed and shows only folders in use in the last 14 days: the
@@ -1464,7 +1489,7 @@ internal static class CentralChecks
             "S.models = [{id:'haiku',label:'Haiku 5.5',efforts:['low','medium','high']},{id:'sonnet',label:'Sonnet 5.5',efforts:['low','medium','high','xhigh','max']}," +
             "{id:'opus',label:'Opus 5.5',efforts:['low','medium','high','xhigh','max']},{id:'fable',label:'Fable 5.2',efforts:['low','medium','high','xhigh','max']}];" +
             "fill($('model'), S.models, 'sonnet'); syncEfforts(); S.session = null; S.running = false;" +
-            "const t = 'Edite o vídeo do Reels: corte as pausas, coloque legendas e transições.'; const a = autoChoice(t); userBubble(t);" +
+            "const t = 'Analise a arquitetura do aplicativo.'; const a = autoChoice(t); userBubble(t);" +
             "note(`automático: ${$('model').selectedOptions[0].textContent} · ${EFFORT[S.effort]} (${a.why})`); dots(true); return $('model').value + '/' + S.effort; })()"));
         await Task.Delay(800);
         Save("claude-auto");
@@ -1533,7 +1558,7 @@ internal static class CentralChecks
         if (diffReady)
         {
             Save("codex-mudancas");
-            // Item 34: >301 distinct hunks reuse summary rowsOf(part) parse without re-parsing on expand.
+            // >301 distinct hunks reuse summary rowsOf(part) parse without re-parsing on expand.
             var reuseOk = await form.EvalAsync(changesTab!.Id, """
                 (() => {
                   const manyParts = Array.from({ length: 305 }, (_, i) => ({ label: 'Trecho ' + (i + 1), diff: '@@ -1 +1 @@\n+linha_' + i, clipped: false }));
@@ -1553,10 +1578,10 @@ internal static class CentralChecks
                   } finally { parseRows = origParse; }
                 })()
                 """) == "true";
-            Check("mudanças (item 34): >301 trechos reutilizam o parse de rowsOf sem reparsear ao abrir", reuseOk);
+            Check("mudanças: >301 trechos reutilizam o parse de rowsOf sem reparsear ao abrir", reuseOk);
         }
 
-        // Item 32 + Item 35 JS checks: literal vs URI, empty clipped list banner, and copy confirmation.
+        // Literal vs URI, empty clipped list banner, and copy confirmation.
         form.Select("claude");
         var item32JsOk = await form.EvalAsync("claude", """
             (() => {
@@ -1574,7 +1599,7 @@ internal static class CentralChecks
               return literalOk && dedupOk && hasClipBanner;
             })()
             """) == "true";
-        Check("arquivos (item 32): caminhos literais (%20), URI (%2520), duplicatas e banner clipped com lista vazia", item32JsOk);
+        Check("arquivos: caminhos literais (%20), URI (%2520), duplicatas e banner clipped com lista vazia", item32JsOk);
 
         var item35JsOk = await form.EvalAsync("claude", """
             (() => {
@@ -1586,7 +1611,7 @@ internal static class CentralChecks
               return resOk === true && resFail === false;
             })()
             """) == "true";
-        Check("cópia (item 35/1): confirmação distingue ok=true de ok=false", item35JsOk);
+        Check("cópia: confirmação distingue ok=true de ok=false", item35JsOk);
 
         // The team table: both agents in one timeline, a crossing, and the card where the next one is written.
         form.Select("mesa");
@@ -1614,7 +1639,7 @@ internal static class CentralChecks
         log.AppendLine((mesaOk == "true" ? "ok   " : "FAIL ") + "mesa: Claude e Codex na mesma linha do tempo, passagem registrada e revisão pronta");
         log.AppendLine("mesa, estouros de largura: " + await form.EvalAsync("mesa", "[...document.querySelectorAll('#under > *, #bar > *, #thread > *')].filter(e => e.scrollWidth > e.clientWidth + 1 && !e.hidden).map(e => e.id || e.className).join(', ')"));
 
-        // Item 14 JS checks: late fsChanges sends saidUpdate, timeout sets unavailable, reset cancels waiters.
+        // Late fsChanges sends saidUpdate, timeout sets unavailable, reset cancels waiters.
         var item14JsOk = await form.EvalAsync("mesa", """
             (() => {
               const sentMsgs = [];
@@ -1632,7 +1657,7 @@ internal static class CentralChecks
               return cancelledOk && !!e2.note;
             })()
             """) == "true";
-        Check("mesa (item 14): troca de conversa invalida callback e comparação indisponível marca nota", item14JsOk);
+        Check("mesa: troca de conversa invalida callback e comparação indisponível marca nota", item14JsOk);
 
         // Arsenal tab: renders cards, filters by type, and injects a chosen prompt straight into Claude's input box.
         form.Select("arsenal");
@@ -1698,12 +1723,12 @@ internal static class CentralChecks
             "S.models = [{id:'haiku',label:'Haiku 5.5',efforts:['low','medium','high']},{id:'sonnet',label:'Sonnet 5.5',efforts:['low','medium','high','xhigh','max']}," +
             "{id:'opus',label:'Opus 5.5',efforts:['low','medium','high','xhigh','max']},{id:'fable',label:'Fable 5.2',efforts:['low','medium','high','xhigh','max']}];" +
             "fill($('model'), S.models, 'sonnet'); syncEfforts(); S.session = null; S.running = false;" +
-            "S.cwd = 'C:\\\\Users\\\\Ana\\\\Documentos\\\\Loja Aurora'; const pb = $('project'); pb.querySelector('b').textContent = 'Loja Aurora'; pb.querySelector('span').textContent = '…\\\\Documentos\\\\Loja Aurora'; $('cwdChip').querySelector('b').textContent = 'Loja Aurora';" +
+            "S.cwd = 'C:\\\\Exemplo\\\\Projeto A'; const pb = $('project'); pb.querySelector('b').textContent = 'Projeto A'; pb.querySelector('span').textContent = '…\\\\Exemplo\\\\Projeto A'; $('cwdChip').querySelector('b').textContent = 'Projeto A';" +
             "const cwd = S.cwd; const mk = (id, title, when) => ({ id, title, when, cwd, file: '' });" +
             "S.sessions = [mk('a','Calendário de posts de dezembro','agora'), mk('b','Legendas da coleção de verão','hoje 10:12'), mk('c','Planilha de estoque por tamanho','ontem 18:40')," +
-            "mk('d','Roteiro do Reels de lançamento','ontem 15:05'), mk('e','Respostas para avaliações do site','qua 09:30'), mk('f','Ideias de nome para a promoção','ter 16:22')," +
+            "mk('d','Relatório de lançamento','ontem 15:05'), mk('e','Respostas para avaliações do site','qua 09:30'), mk('f','Ideias de nome para a promoção','ter 16:22')," +
             "mk('g','Organizar fotos dos produtos','seg 11:48')]; $('fAll').click(); renderSessions();" +
-            "const t = 'Monte o calendário de posts de dezembro da Loja Aurora numa planilha, com tema e legenda curta para cada semana.';" +
+            "const t = 'Monte o calendário de posts de dezembro do Projeto A numa planilha, com tema e legenda curta para cada semana.';" +
             "const a = autoChoice(t); userBubble(t); note(`automático: ${$('model').selectedOptions[0].textContent} · ${EFFORT[S.effort]} (${a.why})`);" +
             "showTitle('Calendário de posts de dezembro'); return 1; })()");
         await form.ReplayAsync("claude", "", VitrineSample());
@@ -1715,7 +1740,7 @@ internal static class CentralChecks
             whole.Save(Path.Combine(folder, "vitrine-paisagem.png"), ImageFormat.Png);
             log.AppendLine("ok vitrine-paisagem");
         }
-        log.AppendLine((await form.EvalAsync("claude", "S.sessions.length === 7 && S.sessions.every(s => s.cwd.endsWith('Loja Aurora')) && [...document.querySelectorAll('.session[data-id]')].every(b => 'abcdefg'.includes(b.dataset.id))") == "true" ? "ok   " : "FAIL ") + "vitrine: só as conversas fictícias");
+        log.AppendLine((await form.EvalAsync("claude", "S.sessions.length === 7 && S.sessions.every(s => s.cwd.endsWith('Projeto A')) && [...document.querySelectorAll('.session[data-id]')].every(b => 'abcdefg'.includes(b.dataset.id))") == "true" ? "ok   " : "FAIL ") + "vitrine: só as conversas fictícias");
         await form.EvalAsync("claude", "onHost = window.__vitrine; 1");
         await CheckMesaReopenAsync(form, folder, log);
     }
@@ -1831,14 +1856,14 @@ internal static class CentralChecks
         await Task.Delay(300);
     }
 
-    /// <summary>A recorded table for the pictures: Claude writes, the crossing goes to Codex, Codex reviews with diff.</summary>
+    /// <summary>A recorded table for the pictures: Claude writes, the crossing goes to Codex, Codex checks the diff.</summary>
     private static async Task MesaSampleAsync(CentralForm form)
     {
         const string task = "Crie o arquivo soma.py com uma função soma(a, b) e revise o resultado.";
         await form.EvalAsync("mesa", "as('claude', () => { userBubble(" + J(task) + "); showTitle('Função soma com revisão'); setRunning(true); })");
         await form.ReplayAsync("mesa", "", [
             J(new { type = "system", subtype = "init", session_id = "mesa-amostra-1" }),
-            J(new { type = "assistant", message = new { id = "a1", content = new object[] { new { type = "tool_use", id = "w1", name = "Write", input = new { file_path = @"E:\Projeto\soma.py", content = "def soma(a, b):\n    return a - b\n" } } } } }),
+            J(new { type = "assistant", message = new { id = "a1", content = new object[] { new { type = "tool_use", id = "w1", name = "Write", input = new { file_path = @"D:\Projeto\soma.py", content = "def soma(a, b):\n    return a - b\n" } } } } }),
             J(new { type = "user", message = new { role = "user", content = new object[] { new { type = "tool_result", tool_use_id = "w1", content = "File created successfully" } } } }),
             J(new { type = "assistant", message = new { id = "a2", content = new object[] { new { type = "text", text = "Criei **soma.py** com a função `soma(a, b)`, que recebe dois números e devolve o resultado." } } } }),
             J(new { type = "result", subtype = "success", is_error = false, duration_ms = 6400, result = "ok", session_id = "mesa-amostra-1" }),
@@ -1886,7 +1911,7 @@ internal static class CentralChecks
             return answer;
         }
         // Written at every step: if the run is cut short, what was done so far is still on disk.
-        void Flush() { try { File.WriteAllText(Path.Combine(folder, "central-live.txt"), log.ToString()); } catch (IOException) { } }
+        void Flush() { try { File.WriteAllText(Path.Combine(folder, "central-diagnostic.txt"), log.ToString()); } catch (IOException) { } }
         void Check(string name, bool ok) { log.AppendLine((ok ? "ok   " : "FAIL ") + name); Flush(); }
         // A picture made in the page: white card with a number, attached as if pasted.
         const string picture = "(() => { const c = document.createElement('canvas'); c.width = 320; c.height = 160; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 320, 160); g.fillStyle = '#000'; g.font = 'bold 90px Arial'; g.fillText('7391', 40, 115); const url = c.toDataURL('image/png'); S.images.push({ url, name: 'numero.png', mediaType: 'image/png', data: url.split(',')[1] }); })();";
@@ -2410,8 +2435,8 @@ internal static class CentralChecks
             Check("auto: tarefa mecânica foi para o Haiku baixo", first.Contains("automático: Haiku", StringComparison.OrdinalIgnoreCase) && first.Contains("Baixo", StringComparison.Ordinal));
             var model1 = await Ask("claude", "/context");
             Check("auto: o Claude Code respondeu com o Haiku", model1.Contains("haiku", StringComparison.OrdinalIgnoreCase));
-            var second = await Ask("claude", "Edite o vídeo do Reels com cortes. Na verdade não edite nada agora: responda só a palavra certo.");
-            Check("auto: edição de vídeo subiu para o Opus médio", second.Contains("automático: Opus", StringComparison.OrdinalIgnoreCase) && second.Contains("Médio", StringComparison.Ordinal));
+            var second = await Ask("claude", "Analise a arquitetura do sistema. Para este teste, responda só a palavra certo.");
+            Check("auto: análise de arquitetura subiu para o Opus médio", second.Contains("automático: Opus", StringComparison.OrdinalIgnoreCase) && second.Contains("Médio", StringComparison.Ordinal));
             var model2 = await Ask("claude", "/context");
             Check("auto: o Claude Code respondeu com o Opus", model2.Contains("opus", StringComparison.OrdinalIgnoreCase));
             Check("auto: a conversa seguiu (respostas certas)", first.Contains("ok", StringComparison.OrdinalIgnoreCase) && second.Contains("certo", StringComparison.OrdinalIgnoreCase));
@@ -2816,8 +2841,8 @@ internal static class CentralChecks
     {
         yield return J(new { type = "system", subtype = "init", session_id = "amostra-0001" });
         yield return J(new { type = "assistant", message = new { id = "m1", content = new object[] { new { type = "text", text = "Vou criar o arquivo e conferir o resultado." } } } });
-        yield return J(new { type = "assistant", message = new { id = "m1", content = new object[] { new { type = "tool_use", id = "t1", name = "Write", input = new { file_path = @"E:\Projeto\ola.txt", content = "oi" } } } } });
-        yield return J(new { type = "user", message = new { role = "user", content = new object[] { new { type = "tool_result", tool_use_id = "t1", content = "File created successfully at: E:\\Projeto\\ola.txt" } } } });
+        yield return J(new { type = "assistant", message = new { id = "m1", content = new object[] { new { type = "tool_use", id = "t1", name = "Write", input = new { file_path = @"D:\Projeto\ola.txt", content = "oi" } } } } });
+        yield return J(new { type = "user", message = new { role = "user", content = new object[] { new { type = "tool_result", tool_use_id = "t1", content = "File created successfully at: D:\\Projeto\\ola.txt" } } } });
         yield return J(new { type = "assistant", message = new { id = "m2", content = new object[] { new { type = "tool_use", id = "t2", name = "Bash", input = new { command = "type ola.txt", description = "Mostra o arquivo" } } } } });
         yield return J(new { type = "user", message = new { role = "user", content = new object[] { new { type = "tool_result", tool_use_id = "t2", is_error = true, content = "O sistema não pode encontrar o arquivo especificado." } } } });
         yield return J(new
@@ -2836,7 +2861,7 @@ internal static class CentralChecks
     {
         yield return J(new { type = "system", subtype = "init", session_id = "vitrine-0001" });
         yield return J(new { type = "assistant", message = new { id = "v1", content = new object[] { new { type = "text", text = "Vou montar a planilha com uma linha por semana." } } } });
-        yield return J(new { type = "assistant", message = new { id = "v1", content = new object[] { new { type = "tool_use", id = "w1", name = "Write", input = new { file_path = @"C:\Users\Ana\Documentos\Loja Aurora\calendario-dezembro.csv", content = "semana;tema;legenda" } } } } });
+        yield return J(new { type = "assistant", message = new { id = "v1", content = new object[] { new { type = "tool_use", id = "w1", name = "Write", input = new { file_path = @"C:\Exemplo\Projeto A\amostra.csv", content = "semana;tema;legenda" } } } } });
         yield return J(new { type = "user", message = new { role = "user", content = new object[] { new { type = "tool_result", tool_use_id = "w1", content = "File created successfully" } } } });
         yield return J(new
         {
@@ -2844,7 +2869,7 @@ internal static class CentralChecks
             message = new
             {
                 id = "v2",
-                content = new object[] { new { type = "text", text = "## Calendário pronto\n\nSalvei **calendario-dezembro.csv** na pasta da loja.\n\n| Semana | Tema | Legenda |\n|---|---|---|\n| 1 | Abertura do Natal | A vitrine ganhou brilho ✨ |\n| 2 | Presentes até R$ 100 | Mimos que cabem no bolso 🎁 |\n| 3 | Bastidores da loja | Um dia com a nossa equipe |\n| 4 | Última chamada | Ainda dá tempo de presentear! |\n\nQuer que eu escreva as legendas completas de cada post?" } }
+                content = new object[] { new { type = "text", text = "## Calendário pronto\n\nSalvei **amostra.csv** na pasta da loja.\n\n| Semana | Tema | Legenda |\n|---|---|---|\n| 1 | Abertura do Natal | A vitrine ganhou brilho ✨ |\n| 2 | Presentes até R$ 100 | Mimos que cabem no bolso 🎁 |\n| 3 | Bastidores da loja | Um dia com a nossa equipe |\n| 4 | Última chamada | Ainda dá tempo de presentear! |\n\nQuer que eu escreva as legendas completas de cada post?" } }
             }
         });
         yield return J(new { type = "result", subtype = "success", is_error = false, result = "ok", session_id = "vitrine-0001" });
@@ -2859,7 +2884,7 @@ internal static class CentralChecks
         yield return J(new { type = "item.completed", item = new { id = "i2", type = "agent_message", text = "Vou criar o arquivo solicitado." } });
         yield return J(new { type = "item.started", item = new { id = "i3", type = "command_execution", command = "powershell -Command \"Set-Content ola.txt oi\"", status = "in_progress" } });
         yield return J(new { type = "item.completed", item = new { id = "i3", type = "command_execution", command = "powershell -Command \"Set-Content ola.txt oi\"", aggregated_output = "", exit_code = 0, status = "completed" } });
-        yield return J(new { type = "item.completed", item = new { id = "i4", type = "file_change", status = "completed", changes = new[] { new { path = @"E:\Projeto\ola.txt", kind = "add", diff = "@@ -0,0 +1 @@\n+oi\n" } } } });
+        yield return J(new { type = "item.completed", item = new { id = "i4", type = "file_change", status = "completed", changes = new[] { new { path = @"D:\Projeto\ola.txt", kind = "add", diff = "@@ -0,0 +1 @@\n+oi\n" } } } });
         yield return J(new { type = "item.completed", item = new { id = "i5", type = "agent_message", text = "Feito: **ola.txt** criado com o texto `oi`." } });
         yield return J(new { type = "turn.completed", usage = new { input_tokens = 100, output_tokens = 20 } });
     }
@@ -2872,6 +2897,7 @@ internal static class CentralChecks
         void Check(string name, bool ok) { total++; if (!ok) failed++; report.AppendLine((ok ? "ok   " : "FAIL ") + name); }
 
         foreach (var (name, ok) in CentralT3Checks.Run()) Check(name, ok);   // T3 Code discovery, phase 0
+        foreach (var (name, ok) in CentralOrcaChecks.Run()) Check(name, ok);   // Orca's tab
         var cards = new StringBuilder();
         CardsChecks.Run(cards);   // card order, hiding, dragging, position and the corner button
         foreach (var line in cards.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -2885,6 +2911,8 @@ internal static class CentralChecks
             extras.Length == 2 && extras[0].Id != extras[1].Id && old.StartupTabs().Select(tab => tab.Id).SequenceEqual(originalIds.Concat(extras.Select(tab => tab.Id))));
         Check("Abas: página do Navegador da IA salva por engano não volta como site",
             CentralSettings.FromJson("{\"ExtraTabs\":[\"https://a.test/\",\"https://b.test/\"],\"ExtraTabIds\":[\"navegador\",\"extra-1\"]}").SavedTabs() is [{ Id: "extra-1", Url: "https://b.test/" }]);
+        var t3Tabs = new CentralSettings { Volatile = true, T3Adopted = true };
+        Check("Abas: com o T3, Mesa, Claude e Codex não aparecem nem nas Configurações", t3Tabs.OrderedTabs().All(t => !CentralSettings.ClassicIds.Contains(t.Id)) && t3Tabs.StartupTabs().Any(t => t.Id == CentralForm.T3Id));
         Check("Abas: somente Mesa, Claude e Codex abrem por padrão",
             new CentralSettings { Volatile = true }.StartupTabs().Select(tab => tab.Id).SequenceEqual(originalIds));
 
@@ -2911,16 +2939,16 @@ internal static class CentralChecks
         Check("App Claude: grupos na ordem das seções do app (desligada e de chat ficam fora)", claudeApp.Groups.Select(g => g.Id).SequenceEqual(["cg-b", "cg-r"]));
         Check("App Claude: ordenação por nome e recolhida vêm do app", claudeApp.Groups[0].Sort == "alpha" && !claudeApp.Groups[0].Collapsed && claudeApp.Groups[1].Collapsed);
         Check("App Claude: cada conversa no seu grupo pelo id local, fixadas pela estrela",
-            claudeApp.GroupFor("local_1", @"E:\x") == "cg-b" && claudeApp.GroupFor("local_2", @"E:\x") == "cg-r" && claudeApp.GroupFor("local_3", @"E:\x") is null && claudeApp.Pinned.SetEquals(["local_2"]));
+            claudeApp.GroupFor("local_1", @"D:\x") == "cg-b" && claudeApp.GroupFor("local_2", @"D:\x") == "cg-r" && claudeApp.GroupFor("local_3", @"D:\x") is null && claudeApp.Pinned.SetEquals(["local_2"]));
         Check("App Claude: arquivo sem arrumação ou corrompido não quebra", AppSidebar.ParseClaude("""{"preferences":{}}""").Groups.Count == 0 && AppSidebar.ParseClaude("{oops").Groups.Count == 0);
         var codexApp = AppSidebar.ParseCodex("""
-            {"local-projects":{"p1":{"id":"p1","name":"Projeto Exemplo","rootPaths":["E:\\Clientes\\Exemplo"]},"p2":{"id":"p2","name":"Roteiros","rootPaths":["C:\\r"]}},
+            {"local-projects":{"p1":{"id":"p1","name":"Projeto Exemplo","rootPaths":["D:\\Amostras\\Exemplo"]},"p2":{"id":"p2","name":"Roteiros","rootPaths":["C:\\r"]}},
              "project-order":["p2","p1"],"thread-project-assignments":{"t9":{"projectKind":"local","projectId":"p1"}},"pinned-thread-ids":["t1"]}
             """);
         Check("App Codex: projetos na ordem do app", codexApp.Groups.Select(g => g.Name).SequenceEqual(["Roteiros", "Projeto Exemplo"]));
         Check("App Codex: conversa entra no projeto pela pasta (com ou sem \\\\?\\) ou pela atribuição do app",
-            codexApp.GroupFor("t1", @"\\?\E:\Clientes\Exemplo\1 - Projetos") == "p1" && codexApp.GroupFor("t2", @"E:\Clientes\Exemplo") == "p1" &&
-            codexApp.GroupFor("t3", @"E:\Clientes\ExemploNovo") is null && codexApp.GroupFor("t9", @"D:\outra") == "p1" && codexApp.Pinned.Contains("t1"));
+            codexApp.GroupFor("t1", @"\\?\D:\Amostras\Exemplo\Projeto A") == "p1" && codexApp.GroupFor("t2", @"D:\Amostras\Exemplo") == "p1" &&
+            codexApp.GroupFor("t3", @"D:\Amostras\ExemploNovo") is null && codexApp.GroupFor("t9", @"D:\outra") == "p1" && codexApp.Pinned.Contains("t1"));
         var watched = Path.Combine(folder, "app-config-" + Guid.NewGuid().ToString("N")[..8] + ".json");
         File.WriteAllText(watched, "{}");
         AppSidebar.Watch(watched);
@@ -2940,7 +2968,7 @@ internal static class CentralChecks
         Check("Bifurcar: a conversa original fica igual", File.ReadAllText(original) == originalText);
         Check("Bifurcar: nunca escreve por cima de outro arquivo", !ChatSessions.ForkFile(original, oldId, newId, copy) && !ChatSessions.ForkFile(original, oldId, newId, original));
         Check("Bifurcar: id que não é de conversa é recusado", ChatSessions.Fork("claude", "../../x", null) is null && ChatSessions.Fork("mesa", oldId, original) is null);
-        // Item 2: ForkOldId rejects arbitrary UUIDs not linked to the conversation, ForkFrom enforces canonical root & FileIdentity.
+        // ForkOldId rejects arbitrary UUIDs not linked to the conversation, ForkFrom enforces canonical root & FileIdentity.
         var foreignId = Guid.NewGuid().ToString();
         Check("Bifurcar: UUID solto sem vínculo de continuação é recusado pelo ForkOldId",
             ChatSessions.ForkOldId("claude", oldId, Path.Combine(forkDir, foreignId + ".jsonl")) is null &&
@@ -2995,29 +3023,62 @@ internal static class CentralChecks
         restored.HiddenTabs = restored.OrderedTabs().Select(tab => tab.Id).ToList();
         Check("Abas: nunca abre sem abas mesmo se o arquivo ocultar todas", restored.StartupTabs() is [var one] && one.Id == extras[1].Id);
 
-        const string cwd = @"E:\Projeto com espaço";
+        // bookmarks, history redaction/dedupe and secure WebView password preference
+        {
+            var navDir = Path.Combine(folder, "nav-store-" + Guid.NewGuid().ToString("N")[..6]);
+            Directory.CreateDirectory(navDir);
+            var store = new CentralBrowserStore(navDir, persist: true);
+            Check("Navegador (favoritos): adiciona, evita duplicidade e pesquisa",
+                store.AddOrUpdateBookmark("https://example.com/docs", "Documentação", "Trabalho") &&
+                !store.ToggleBookmark("https://EXAMPLE.COM:443/docs", "Documentação") &&
+                store.AddOrUpdateBookmark("https://example.com/docs", "Documentação Atualizada", "Trabalho") &&
+                store.Bookmarks.Count == 1 &&
+                store.SearchBookmarks("trabalho").Count == 1 &&
+                store.UpdateBookmark("https://example.com/docs", "https://example.org/guia", "Guia", "Estudo") &&
+                store.SearchBookmarks("guia", "Estudo").Count == 1 &&
+                store.IsBookmarked("https://example.org/guia"));
+            store.RecordVisit("https://app.test/callback?q=exemplo&token=SEGREDO&code=123#access_token=abc", "Callback");
+            store.RecordVisit("https://app.test/callback?q=exemplo", "Painel Atualizado");
+            Check("Navegador (histórico): limpa parâmetros sensíveis, consolida visitas e persiste no disco",
+                store.History.Count == 1 &&
+                store.History[0].VisitCount == 2 &&
+                !store.History[0].Url.Contains("SEGREDO", StringComparison.Ordinal) &&
+                !store.History[0].Url.Contains("123", StringComparison.Ordinal) &&
+                !store.History[0].Url.Contains("access_token", StringComparison.Ordinal) &&
+                store.History[0].Title == "Painel Atualizado");
+            var reopened = new CentralBrowserStore(navDir, persist: true);
+            Check("Navegador (store): favoritos e histórico sobrevivem à reabertura",
+                reopened.IsBookmarked("https://example.org/guia") && reopened.History.Count == 1);
+            reopened.ClearHistory();
+            Check("Navegador (histórico): limpar esvazia e salva", reopened.History.Count == 0 && new CentralBrowserStore(navDir, persist: true).History.Count == 0);
+            var pwdSettings = CentralSettings.FromJson("""{"BrowserSavePasswords":false}""");
+            Check("Navegador (senhas): preferência padrão ligada e deserializável",
+                new CentralSettings().BrowserSavePasswords && !pwdSettings.BrowserSavePasswords);
+        }
+
+        const string cwd = @"D:\Projeto com espaço";
         Check("Links: caminho absoluto entre sinais preserva espaços, acentos e parênteses",
-            CentralPath.Resolve(@"<E:\Produção\Vídeo (versão final)>", cwd) is { Path: @"E:\Produção\Vídeo (versão final)", Line: null });
+            CentralPath.Resolve(@"<D:\Produção\Vídeo (versão final)>", cwd) is { Path: @"D:\Produção\Vídeo (versão final)", Line: null });
         Check("Links: caminho absoluto aceita barra normal e linha",
-            CentralPath.Resolve("E:/Material/roteiro.md:42", "") is { Path: @"E:\Material\roteiro.md", Line: 42 });
+            CentralPath.Resolve("D:/Material/roteiro.md:42", "") is { Path: @"D:\Material\roteiro.md", Line: 42 });
         Check("Links: caminho relativo usa a pasta da conversa",
-            CentralPath.Resolve("./docs/../roteiro final.md:42", cwd) is { Path: @"E:\Projeto com espaço\roteiro final.md", Line: 42, Markdown: true });
+            CentralPath.Resolve("./docs/../roteiro final.md:42", cwd) is { Path: @"D:\Projeto com espaço\roteiro final.md", Line: 42, Markdown: true });
         Check("Links: URI local decodifica nome e preserva a linha",
-            CentralPath.Resolve("file:///E:/Produ%C3%A7%C3%A3o/anota%C3%A7%C3%B5es%20%231.md:7", cwd)
-                is { Path: @"E:\Produção\anotações #1.md", Line: 7 });
-        // Item 32: literal "%20" vs explicit URI single-decode (%2520 => %20, %20 => space).
-        Check("Links (item 32): caminho literal e <...> mantêm %20 e URI decodifica uma vez só",
-            CentralPath.Resolve("docs/100%20.md", cwd)?.Path == @"E:\Projeto com espaço\docs\100%20.md" &&
-            CentralPath.Resolve("<docs/100%20.md>", cwd)?.Path == @"E:\Projeto com espaço\docs\100%20.md" &&
-            CentralPath.Resolve(@"E:\Projeto\100%20.md", "")?.Path == @"E:\Projeto\100%20.md" &&
-            CentralPath.Resolve("file:///E:/Projeto/100%2520%20x.md", "")?.Path == @"E:\Projeto\100%20 x.md");
-        Check("Links: raiz de disco preserva o separador", CentralPath.Resolve(@"E:\", cwd)?.Path == @"E:\");
+            CentralPath.Resolve("file:///D:/Produ%C3%A7%C3%A3o/anota%C3%A7%C3%B5es%20%231.md:7", cwd)
+                is { Path: @"D:\Produção\anotações #1.md", Line: 7 });
+        // Literal "%20" vs explicit URI single-decode (%2520 => %20, %20 => space).
+        Check("Links: caminho literal e <...> mantêm %20 e URI decodifica uma vez só",
+            CentralPath.Resolve("docs/100%20.md", cwd)?.Path == @"D:\Projeto com espaço\docs\100%20.md" &&
+            CentralPath.Resolve("<docs/100%20.md>", cwd)?.Path == @"D:\Projeto com espaço\docs\100%20.md" &&
+            CentralPath.Resolve(@"D:\Projeto\100%20.md", "")?.Path == @"D:\Projeto\100%20.md" &&
+            CentralPath.Resolve("file:///D:/Projeto/100%2520%20x.md", "")?.Path == @"D:\Projeto\100%20 x.md");
+        Check("Links: raiz de disco preserva o separador", CentralPath.Resolve(@"D:\", cwd)?.Path == @"D:\");
         Check("Links: aceitar ausente na resolução e rejeitar relativo sem pasta",
             CentralPath.Resolve("nao-existe.md", cwd) is not null && CentralPath.Resolve("arquivo.md", "") is null);
         Check("Links: recusar rede, dispositivos, esquemas, ADS e caminhos ambíguos",
-            new[] { @"\\servidor\doc.md", @"\\?\E:\doc.md", "file://servidor/doc.md", "file:////servidor/doc.md",
-                "https://exemplo.com/arquivo", "E:arquivo.md", "arquivo.md:outro", "arquivo.md:0", @"\arquivo.md",
-                @"E:\rodar.cmd.\arquivo", @"E:\CON.txt" }
+            new[] { @"\\servidor\doc.md", @"\\?\D:\doc.md", "file://servidor/doc.md", "file:////servidor/doc.md",
+                "https://exemplo.com/arquivo", "D:arquivo.md", "arquivo.md:outro", "arquivo.md:0", @"\arquivo.md",
+                @"D:\rodar.cmd.\arquivo", @"D:\CON.txt" }
                 .All(path => CentralPath.Resolve(path, cwd) is null));
         Check("Links: executáveis e atalhos só podem ser mostrados na pasta",
             new[] { ".EXE", ".bat", ".ps1", ".cmd", ".lnk", ".vbs", ".js", ".url", "" }
@@ -3059,35 +3120,35 @@ internal static class CentralChecks
                 parsed is [{ Path: "doc.md", Parts: [{ Clipped: true, Diff.Length: 48_000 }] }]);
         }
 
-        var now = new DateTimeOffset(new DateTime(2026, 11, 14, 0, 30, 0, DateTimeKind.Local));
-        Check("Flow: '85' é 85 créditos", FlowCredits.ParseAmount("85") == 85);
+        var now = new DateTimeOffset(new DateTime(2000, 1, 7, 0, 0, 0, DateTimeKind.Local));
+        Check("Flow: '250' é 250 créditos", FlowCredits.ParseAmount("250") == 250);
         Check("Flow: '1.250' é 1250 créditos", FlowCredits.ParseAmount("1.250") == 1250);
         Check("Flow: texto sem número não vira saldo", FlowCredits.ParseAmount("créditos") is null);
-        var reset = FlowCredits.ParseReset("20 de nov., 21:30", now);
-        Check("Flow: '20 de nov., 21:30' é 20/11/2026 21:30", reset?.LocalDateTime == new DateTime(2026, 11, 20, 21, 30, 0));
-        Check("Flow: data já passada sem ano vai para o ano seguinte", FlowCredits.ParseReset("3 de jan., 09:00", now)?.LocalDateTime == new DateTime(2027, 1, 3, 9, 0, 0));
-        Check("Flow: 'Nov 20, 9:30 PM' é 20/11 21:30", FlowCredits.ParseReset("Nov 20, 9:30 PM", now)?.LocalDateTime == new DateTime(2026, 11, 20, 21, 30, 0));
-        Check("Flow: '20 de novembro de 2026 às 21:30' com ano", FlowCredits.ParseReset("20 de novembro de 2026 às 21:30", now)?.LocalDateTime == new DateTime(2026, 11, 20, 21, 30, 0));
+        var reset = FlowCredits.ParseReset("10 de jan., 12:00", now);
+        Check("Flow: '10 de jan., 12:00' é 10/01/2000 12:00", reset?.LocalDateTime == new DateTime(2000, 1, 10, 12, 0, 0));
+        Check("Flow: data já passada sem ano vai para o ano seguinte", FlowCredits.ParseReset("3 de jan., 09:00", now)?.LocalDateTime == new DateTime(2001, 1, 3, 9, 0, 0));
+        Check("Flow: 'Jan 10, 12:00 PM' é 10/01 12:00", FlowCredits.ParseReset("Jan 10, 12:00 PM", now)?.LocalDateTime == new DateTime(2000, 1, 10, 12, 0, 0));
+        Check("Flow: '10 de janeiro de 2000 às 12:00' com ano", FlowCredits.ParseReset("10 de janeiro de 2000 às 12:00", now)?.LocalDateTime == new DateTime(2000, 1, 10, 12, 0, 0));
         Check("Flow: texto sem data é ignorado", FlowCredits.ParseReset("em breve", now) is null);
 
         var path = Path.Combine(folder, "flow-teste.json");
         File.Delete(path);
-        FlowCredits.Report(85, "20 de nov., 21:30", now, path);
+        FlowCredits.Report(250, "10 de jan., 12:00", now, path);
         var saved = FlowCredits.Load(path);
-        Check("Flow: leitura salva com saldo e renovação", saved is { Available: 85 } && saved.ResetsAt?.LocalDateTime == new DateTime(2026, 11, 20, 21, 30, 0));
+        Check("Flow: leitura salva com saldo e renovação", saved is { Available: 250 } && saved.ResetsAt?.LocalDateTime == new DateTime(2000, 1, 10, 12, 0, 0));
         FlowCredits.Report(70, null, now.AddMinutes(5), path);
         saved = FlowCredits.Load(path);
-        Check("Flow: saldo novo sem data mantém a renovação conhecida", saved is { Available: 70 } && saved.ResetsAt?.LocalDateTime == new DateTime(2026, 11, 20, 21, 30, 0));
+        Check("Flow: saldo novo sem data mantém a renovação conhecida", saved is { Available: 70 } && saved.ResetsAt?.LocalDateTime == new DateTime(2000, 1, 10, 12, 0, 0));
         FlowCredits.Report(1000, null, now.AddDays(20), path);
         Check("Flow: renovação vencida não é mantida", FlowCredits.Load(path) is { Available: 1000, ResetsAt: null });
         File.Delete(path);
 
-        var snapshot = FlowCredits.Snapshot(new FlowCredits.Reading(85, reset, now), new CreditCycleSettings { Allowance = 1000 }, now.AddHours(2));
-        Check("Flow: cartão mostra 85 disponíveis de 1000", snapshot.Credits is { Available: 85, Allowance: 1000 });
-        Check("Flow: 91,5% usados e renovação em 20/11", snapshot.Windows.Count == 1 && Math.Abs(snapshot.Windows[0].UsedPercent - 91.5) < 0.01 && snapshot.Windows[0].ResetsAt == reset);
+        var snapshot = FlowCredits.Snapshot(new FlowCredits.Reading(250, reset, now), new CreditCycleSettings { Allowance = 1000 }, now.AddHours(2));
+        Check("Flow: cartão mostra 250 disponíveis de 1000", snapshot.Credits is { Available: 250, Allowance: 1000 });
+        Check("Flow: 75% usados e renovação em 10/01", snapshot.Windows.Count == 1 && Math.Abs(snapshot.Windows[0].UsedPercent - 75) < 0.01 && snapshot.Windows[0].ResetsAt == reset);
         Check("Flow: leitura de duas horas atrás não é velha", !snapshot.Stale);
-        Check("Flow: leitura de três dias atrás é velha", FlowCredits.Snapshot(new FlowCredits.Reading(85, reset, now), new CreditCycleSettings { Allowance = 1000 }, now.AddDays(3)).Stale);
-        Check("Flow: sem franquia informada não há barra", FlowCredits.Snapshot(new FlowCredits.Reading(85, reset, now), new CreditCycleSettings(), now).Windows.Count == 0);
+        Check("Flow: leitura de três dias atrás é velha", FlowCredits.Snapshot(new FlowCredits.Reading(250, reset, now), new CreditCycleSettings { Allowance = 1000 }, now.AddDays(3)).Stale);
+        Check("Flow: sem franquia informada não há barra", FlowCredits.Snapshot(new FlowCredits.Reading(250, reset, now), new CreditCycleSettings(), now).Windows.Count == 0);
 
         // Conversation lists: whatever is on this computer must come back well formed.
         var claude = ChatSessions.Claude(10);
@@ -3101,10 +3162,15 @@ internal static class CentralChecks
             Check($"Claude: histórico reduzido é JSON válido ({lines.Count} linhas)", valid);
             Check("Claude: histórico não carrega imagens em base64", lines.All(l => !l.Contains("\"media_type\"", StringComparison.Ordinal)));
         }
-        if (codex.Count > 0)
         {
-            var (turns, _) = ChatSessions.CodexHistory(codex[0].File);
-            Check($"Codex: histórico tem a primeira mensagem do usuário ({turns.Count} falas)", turns.Count > 0 && turns[0].Role == "user");
+            var fixture = Path.Combine(folder, "historico-codex-teste.jsonl");
+            File.WriteAllLines(fixture, [
+                """{"type":"event_msg","payload":{"type":"user_message","message":"Pergunta de teste"}}""",
+                """{"type":"event_msg","payload":{"type":"agent_message","message":"Resposta de teste"}}"""
+            ]);
+            var (turns, _) = ChatSessions.CodexHistory(fixture);
+            Check("Codex: histórico preserva a primeira mensagem e a resposta", turns.Count == 2 &&
+                turns[0].Role == "user" && turns[0].Text == "Pergunta de teste" && turns[1].Role == "assistant");
         }
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var all = ChatSessions.Codex(80);
@@ -3199,11 +3265,11 @@ internal static class CentralChecks
             var moved = CentralLibrary.Trash("claude", "a", [conversa], "Nome novo");
             var day = Path.Combine(library, "lixeira", DateTime.Now.ToString("yyyy-MM-dd"));
             Check("Lista: excluir move o arquivo para a lixeira de revisão", moved && !File.Exists(conversa) && File.Exists(Path.Combine(day, "QuotaDesk-conversas", "claude", "conversa-a.jsonl")));
-            Check("Lista: a lixeira ganha uma linha no '_O QUE ESTÁ AQUI.txt'", File.Exists(Path.Combine(day, "_O QUE ESTÁ AQUI.txt")) && File.ReadAllText(Path.Combine(day, "_O QUE ESTÁ AQUI.txt")).Contains("Nome novo"));
+            Check("Lista: a lixeira ganha uma linha no 'LEIA-ME.txt'", File.Exists(Path.Combine(day, "LEIA-ME.txt")) && File.ReadAllText(Path.Combine(day, "LEIA-ME.txt")).Contains("Nome novo"));
             Check("Lista: excluída não volta nem nas arquivadas", CentralLibrary.Apply("claude", lista, false).Count == 0 && CentralLibrary.Apply("claude", lista, true).All(s => s.Id != "a"));
             Check("Lista: sem arquivo para mover, nada é marcado", !CentralLibrary.Trash("claude", "b", [Path.Combine(library, "nao-existe.jsonl")], "x"));
             // Origin and destination written before the move and confirmed after it, a collision rename included.
-            var nota = Path.Combine(day, "_O QUE ESTÁ AQUI.txt");
+            var nota = Path.Combine(day, "LEIA-ME.txt");
             Check("Lixeira: a linha é gravada como pendente e confirmada depois da movimentação",
                 File.ReadAllText(nota).Contains("[pendente]") && File.ReadAllText(nota).Contains("confirmado: QuotaDesk-conversas\\claude\\conversa-a.jsonl"));
             File.WriteAllText(conversa, "{}\n");
@@ -3211,7 +3277,7 @@ internal static class CentralChecks
             var renamed = Directory.GetFiles(Path.Combine(day, "QuotaDesk-conversas", "claude"), "conversa-a-*.jsonl");
             Check("Lixeira: nome repetido ganha outro nome, registrado com origem e destino",
                 again && again.Unconfirmed == 0 && renamed.Length == 1 && File.ReadAllText(nota).Contains("confirmado: QuotaDesk-conversas\\claude\\" + Path.GetFileName(renamed[0])));
-            // Item 11: missing/locked files, fail-before-move, fail-after-move, and Recycle Bin route journaled.
+            // Missing/locked files, fail-before-move, fail-after-move, and Recycle Bin route journaled.
             var lockedPath = Path.Combine(library, "travada.jsonl");
             var relPath = Path.Combine(library, "relacionada.jsonl");
             var missingPath = Path.Combine(library, "sumiu.jsonl");
@@ -3283,7 +3349,7 @@ internal static class CentralChecks
     {
         const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
 
-        // Launch values (item 10).
+        // Launch values.
         Check("Processos: modo, esforço e modelo conhecidos do Claude passam", ClaudeChat.LaunchProblem("acceptEdits", "high", "claude-opus-5-5[1m]") is null && ClaudeChat.LaunchProblem(null, null, null) is null);
         Check("Processos: modo desconhecido do Claude é recusado com motivo", ClaudeChat.LaunchProblem("--dangerously-skip-permissions", "high", null) is { } m1 && m1.Contains("modo de permissão", StringComparison.Ordinal));
         Check("Processos: esforço desconhecido do Claude é recusado", ClaudeChat.LaunchProblem("plan", "turbo", null) is not null);
@@ -3298,7 +3364,7 @@ internal static class CentralChecks
         Check("Processos: sem lista conhecida, o modelo só precisa de um nome válido", CodexChat.TurnProblem(null, "gpt-novo", null, [], []) is null);
         Check("Processos: texto TOML guarda aspas, quebras e % como escritos", CodexChat.TomlString("a\"b\nc%\\") == "\"a\\\"b\\nc%\\\\\"");
 
-        // Approvals bound to who asked (item 9).
+        // Approvals bound to who asked.
         Check("Processos: pedido de aprovação do Claude é reconhecido pelo request_id",
             ClaudeChat.ApprovalOf("""{"type":"control_request","request_id":"r-1","request":{"subtype":"can_use_tool","tool_name":"Bash"}}""") is ("r-1", true));
         Check("Processos: pedido retirado pelo Claude é reconhecido",
@@ -3314,7 +3380,7 @@ internal static class CentralChecks
                 System.Text.RegularExpressions.Regex.IsMatch(pageId, "^(-?\\d+|\"[\\w.:-]+\")$"));
         }
 
-        // A second message while one is answered (items 3 & 16), and /compact while Codex works (item 16): refused without OnRunning(true), nothing started.
+        // A second message while one is answered, and /compact while Codex works: refused without OnRunning(true), nothing started.
         var claude = new ClaudeChat { Cwd = folder };
         try
         {
@@ -3346,7 +3412,7 @@ internal static class CentralChecks
                     error is { } e2 && e2.Contains("ainda está respondendo", StringComparison.Ordinal) &&
                     info is { } si1 && si1.Contains("\"t\":\"sendRefused\"", StringComparison.Ordinal) && running is null && codex.Busy && !codex.Alive);
             }
-            // (item 16): /compact recusado por ocupação emite apenas compactRefused com ID (sem Error nem Running).
+            // /compact recusado por ocupação emite apenas compactRefused com ID (sem Error nem Running).
             (error, running, info) = (null, null, null);
             codex.Compact("cmp-1");
             Check("Processos: /compact com o Codex ocupado é recusado com aviso e ID e sem mexer no turno",
@@ -3358,7 +3424,7 @@ internal static class CentralChecks
         }
         finally { codex.Dispose(); }
 
-        // Item 10: interactive Terminal target resolution with space & %, quoted/percent arguments, and wrapper refusal.
+        // Interactive Terminal target resolution with space & %, quoted/percent arguments, and wrapper refusal.
         {
             var termExe = new System.Diagnostics.ProcessStartInfo { WorkingDirectory = folder };
             ChatBackend.Target(termExe, @"C:\Pasta 100%\app test\claude.exe", ["--resume", "id\"%TEMP%"], interactive: true);
@@ -3377,7 +3443,7 @@ internal static class CentralChecks
                 wrapperErr is { } we && we.Contains('%') && we.Contains("alteraria", StringComparison.Ordinal));
         }
 
-        // Item 9: barrier tests with mock Node CLI during Warm/initialize and before terminal event.
+        // Barrier tests with mock Node CLI during Warm/initialize and before terminal event.
         var cliDir = Path.Combine(folder, "mock-cli-" + Guid.NewGuid().ToString("N")[..6]);
         Directory.CreateDirectory(cliDir);
         var nodeExe = @"C:\Program Files\nodejs\node.exe";
@@ -3425,7 +3491,7 @@ internal static class CentralChecks
                 c9.Dispose();   // invalidated while initialize is blocked at barrier
                 File.WriteAllText(initBarrier, "go");
                 Thread.Sleep(250);
-                Check("Processos (item 9): Codex descartado durante initialize encerra processo tardio", !c9.Alive && !c9.Busy);
+                Check("Processos: Codex descartado durante initialize encerra processo tardio", !c9.Alive && !c9.Busy);
 
                 // Also test Stop while Claude Send is starting before _turn becomes true (barrier at _startSync/Halt):
                 var c9Claude = new ClaudeChat { Cwd = cliDir, ExecutableOverrideForTests = () => codexCmd };
@@ -3433,7 +3499,7 @@ internal static class CentralChecks
                 bool? cStopRun = null; string? cStopErr = null;
                 c9Claude.Running += on => cStopRun = on; c9Claude.Error += e => cStopErr = e;
                 c9Claude.Stop();
-                Check("Processos (item 9): Stop durante preparação de envio do Claude invalida envio pendente",
+                Check("Processos: Stop durante preparação de envio do Claude invalida envio pendente",
                     cStopRun == false && cStopErr == "Interrompido." && !c9Claude.Alive);
                 c9Claude.Dispose();
             }
@@ -3444,7 +3510,7 @@ internal static class CentralChecks
             }
         }
 
-        // Item 22: CodexStamp changes when file length changes without raising max folder mtime;
+        // CodexStamp changes when file length changes without raising max folder mtime;
         // ClaudeIndex preserves sessions beyond visual slice.
         {
             var stampDir = Path.Combine(folder, "codex-stamp-" + Guid.NewGuid().ToString("N")[..6]);
@@ -3466,12 +3532,77 @@ internal static class CentralChecks
                 File.AppendAllText(fGrow, "\"type\":\"session_meta\"}\n");
                 File.SetLastWriteTimeUtc(fGrow, olderTime);   // newest mtime unchanged, length changed
                 var st2 = ChatSessions.CodexStamp();
-                Check("Índice (item 22): CodexStamp detecta mudança de tamanho mantendo a maior data", st1 != st2 && st1.Length > 0);
+                Check("Índice: CodexStamp detecta mudança de tamanho mantendo a maior data", st1 != st2 && st1.Length > 0);
             }
             finally { Environment.SetEnvironmentVariable("CODEX_HOME", prevHome); }
         }
 
-        // The table's log locked for a moment (item 11): lines wait, bound to their own table, and go once it opens.
+        // the stamp of the look of every two seconds keeps the walk of the folders while Windows reports
+        // nothing new under them; a change, "fresh" and the reserve walk them again; a folder that cannot be watched
+        // is walked every time.
+        {
+            var home = Path.Combine(folder, "codex-vigia-" + Guid.NewGuid().ToString("N")[..6]);
+            var sessions = Path.Combine(home, "sessions", "2026", "12", "01");
+            Directory.CreateDirectory(sessions);
+            var grows = Path.Combine(sessions, "rollout-2026-12-01T10-00-00-" + Guid.NewGuid() + ".jsonl");
+            File.WriteAllText(grows, "{}\n");
+            var prevHome = Environment.GetEnvironmentVariable("CODEX_HOME");
+            var prevReserve = FolderWatch.Reserve;
+            Environment.SetEnvironmentVariable("CODEX_HOME", home);
+            try
+            {
+                FolderWatch.StopAll();
+                // Only the walked part is compared (files:newest:hash); the rest of the stamp is read anew every time.
+                static string Walked3(string stamp) => string.Join(':', stamp.Split(':').Take(3));
+                // What Windows still has to say about the files just written arrives within moments: wait for it.
+                static string Quiet()
+                {
+                    var stamp = ChatSessions.CodexStampWatched();
+                    for (int calm = 0, i = 0; calm < 4 && i < 60; i++)
+                    {
+                        Thread.Sleep(80);
+                        var walkedBefore = FolderWatch.WalksForTests;
+                        stamp = ChatSessions.CodexStampWatched();
+                        calm = FolderWatch.WalksForTests == walkedBefore ? calm + 1 : 0;
+                    }
+                    return stamp;
+                }
+                var first = Quiet();
+                var walks = FolderWatch.WalksForTests;
+                var again = ChatSessions.CodexStampWatched();
+                var third = ChatSessions.CodexStampWatched();
+                var kept = first.StartsWith("1:", StringComparison.Ordinal) && Walked3(first) == Walked3(again) && Walked3(again) == Walked3(third) && FolderWatch.WalksForTests == walks
+                    && Walked3(first) == Walked3(ChatSessions.CodexStamp());
+                File.AppendAllText(grows, "{\"type\":\"session_meta\"}\n");
+                var seen = false;
+                for (var i = 0; i < 60 && !seen; i++) { Thread.Sleep(50); seen = Walked3(ChatSessions.CodexStampWatched()) != Walked3(first); }
+                File.WriteAllText(Path.Combine(sessions, "rollout-2026-12-01T11-00-00-" + Guid.NewGuid() + ".jsonl"), "{}\n");
+                var created = false;
+                for (var i = 0; i < 60 && !created; i++) { Thread.Sleep(50); created = ChatSessions.CodexStampWatched().StartsWith("2:", StringComparison.Ordinal); }
+                var settled = Quiet();
+                walks = FolderWatch.WalksForTests;
+                var same = Walked3(ChatSessions.CodexStampWatched()) == Walked3(settled) && FolderWatch.WalksForTests == walks;
+                var fresh = Walked3(ChatSessions.CodexStampWatched(fresh: true)) == Walked3(settled) && FolderWatch.WalksForTests == walks + 1;
+                FolderWatch.Reserve = TimeSpan.Zero;
+                var reserve = Walked3(ChatSessions.CodexStampWatched()) == Walked3(settled) && FolderWatch.WalksForTests == walks + 2 && Walked3(settled) == Walked3(ChatSessions.CodexStamp());
+                FolderWatch.Reserve = prevReserve;
+                var blind = 0;
+                var missing = Path.Combine(home, "nao-existe");
+                FolderWatch.Walked("teste-cego", [missing], () => { blind++; return "x"; });
+                FolderWatch.Walked("teste-cego", [missing], () => { blind++; return "x"; });
+                Check("Índice: carimbo vigiado não refaz a varredura sem novidade e é igual ao da varredura", kept && same);
+                Check("Índice: carimbo vigiado muda quando um arquivo cresce ou nasce", seen && created);
+                Check("Índice: mudança feita aqui, prazo de reserva e pasta sem vigia varrem de novo", fresh && reserve && blind == 2);
+            }
+            finally
+            {
+                FolderWatch.Reserve = prevReserve;
+                FolderWatch.StopAll();
+                Environment.SetEnvironmentVariable("CODEX_HOME", prevHome);
+            }
+        }
+
+        // The table's log locked for a moment: lines wait, bound to their own table, and go once it opens.
         var logs = Path.Combine(folder, "mesa-trava-" + Guid.NewGuid().ToString("N")[..6]);
         var table = new Mesa(new ClaudeChat { Cwd = folder }, new CodexChat { Cwd = folder }, logs);
         try
@@ -3503,23 +3634,23 @@ internal static class CentralChecks
                 File.ReadAllText(first).Contains("resposta-guardada", StringComparison.Ordinal) && !File.ReadAllText(second).Contains("resposta-guardada", StringComparison.Ordinal) &&
                 table.Unsaved == 0 && !table.LogBlocked);
 
-            // Item 14: late folder comparison appends agente_arquivos and Mesa.Read merges it back into the turn.
+            // Late folder comparison appends agente_arquivos and Mesa.Read merges it back into the turn.
             table.New();
             table.UserSpoke("claude", "com arquivo tardio", 1);
             table.AgentSaid("claude", "feito", [], false, null, 2, 7);
             table.AgentFilesUpdated("claude", 7, [new ResponseFile(Path.Combine(folder, "tardio.txt"), "add", [], false)], true, 3);
             table.Flush();
             var reread = Mesa.Read(table.LogFile);
-            Check("Mesa (item 14): arquivo tardio persistido em agente_arquivos é mesclado no replay",
+            Check("Mesa: arquivo tardio persistido em agente_arquivos é mesclado no replay",
                 reread.Lines.Any(l => l.Contains("\"t\":\"agente\"", StringComparison.Ordinal) && l.Contains("tardio.txt", StringComparison.Ordinal) && l.Contains("\"clipped\":true", StringComparison.Ordinal)));
 
-            // Item 17: ClaudeChat result parsing distinguishes is_error=true, is_error=false, and invalid JSON.
-            Check("Processos (item 17): Claude result parsing distingue erro, sucesso e inválido",
+            // ClaudeChat result parsing distinguishes is_error=true, is_error=false, and invalid JSON.
+            Check("Processos: Claude result parsing distingue erro, sucesso e inválido",
                 ClaudeChat.ParseClaudeResultOutcome("""{"type":"result","is_error":false}""") == true &&
                 ClaudeChat.ParseClaudeResultOutcome("""{"type":"result","is_error":true}""") == false &&
                 ClaudeChat.ParseClaudeResultOutcome("{quebrado") is null);
 
-            // Item 23: CentralArsenal.SaveLocalItem missing, empty file preservation, truncated JSON, locked file, and 2 additions preserving legacy array + unknown keys.
+            // CentralArsenal.SaveLocalItem missing, empty file preservation, truncated JSON, locked file, and 2 additions preserving legacy array + unknown keys.
             var arsenalDir = Directory.CreateDirectory(Path.Combine(folder, "arsenal-item23-" + Guid.NewGuid().ToString("N")[..6])).FullName;
             var arsenalFile = Path.Combine(arsenalDir, "arsenal-local.json");
             CentralArsenal.LocalPathOverrideForTests = arsenalFile;
@@ -3528,7 +3659,7 @@ internal static class CentralChecks
                 var itemA = new ArsenalItem("meu-teste-a", "prompt", "Pessoal", "Teste A", "Res A", "Corpo A", ["meu"]);
                 var itemB = new ArsenalItem("meu-teste-a", "prompt", "Pessoal", "Teste A", "Res B", "Corpo B", ["meu"]);
                 var s1 = CentralArsenal.SaveLocalItem(itemA);
-                Check("Arsenal (item 23): arquivo ausente cria catálogo e grava item", s1 == "meu-teste-a" && File.Exists(arsenalFile));
+                Check("Arsenal: arquivo ausente cria catálogo e grava item", s1 == "meu-teste-a" && File.Exists(arsenalFile));
 
                 // Empty existing file must refuse & stay untouched.
                 var emptyPath = Path.Combine(arsenalDir, "vazio.json");
@@ -3536,7 +3667,7 @@ internal static class CentralChecks
                 CentralArsenal.LocalPathOverrideForTests = emptyPath;
                 bool refusedEmpty = false;
                 try { CentralArsenal.SaveLocalItem(itemA); } catch (IOException) { refusedEmpty = true; }
-                Check("Arsenal (item 23): arquivo existente vazio recusa gravação mantendo original", refusedEmpty && File.ReadAllText(emptyPath) == "   ");
+                Check("Arsenal: arquivo existente vazio recusa gravação mantendo original", refusedEmpty && File.ReadAllText(emptyPath) == "   ");
 
                 // Truncated JSON must refuse & leave backup + original.
                 var truncPath = Path.Combine(arsenalDir, "truncado.json");
@@ -3544,7 +3675,7 @@ internal static class CentralChecks
                 CentralArsenal.LocalPathOverrideForTests = truncPath;
                 bool refusedTrunc = false;
                 try { CentralArsenal.SaveLocalItem(itemA); } catch (IOException) { refusedTrunc = true; }
-                Check("Arsenal (item 23): JSON truncado preserva original e cria backup",
+                Check("Arsenal: JSON truncado preserva original e cria backup",
                     refusedTrunc && File.ReadAllText(truncPath).StartsWith("{\"itens\"") &&
                     Directory.GetFiles(arsenalDir, "arsenal-local.ilegivel-*.json").Length == 1);
 
@@ -3557,7 +3688,7 @@ internal static class CentralChecks
                 {
                     try { CentralArsenal.SaveLocalItem(itemA); } catch (IOException) { refusedLock = true; }
                 }
-                Check("Arsenal (item 23): arquivo bloqueado recusa sem destruir conteúdo", refusedLock && File.ReadAllText(lockPath) == "{\"itens\":[]}");
+                Check("Arsenal: arquivo bloqueado recusa sem destruir conteúdo", refusedLock && File.ReadAllText(lockPath) == "{\"itens\":[]}");
 
                 // Legacy array & unknown properties preservation + 2 additions.
                 var legacyPath = Path.Combine(arsenalDir, "legado.json");
@@ -3567,7 +3698,7 @@ internal static class CentralChecks
                 var l2 = CentralArsenal.SaveLocalItem(itemB);
                 var savedRaw = File.ReadAllText(legacyPath);
                 using var savedDoc = JsonDocument.Parse(savedRaw);
-                Check("Arsenal (item 23): duas adições preservam array legado, grafia e campos desconhecidos",
+                Check("Arsenal: duas adições preservam array legado, grafia e campos desconhecidos",
                     l1 == "meu-teste-a" && l2 == "meu-teste-a-2" && savedDoc.RootElement.ValueKind == JsonValueKind.Array &&
                     savedDoc.RootElement.GetArrayLength() == 3 &&
                     savedDoc.RootElement[0].GetProperty("CampoExtra").GetInt32() == 42 &&
@@ -3616,6 +3747,45 @@ internal static class CentralChecks
             Check("Stream (AUD-P0-03): lote drena em pacotes <= 64 mantendo ordem FIFO", okBatch);
         }
 
+        // (A-001): a direct message sends at most one packet in its own callback and takes its place behind
+        // what still waits; the page gets everything in the same order. A packet also ends at PostChunkChars of text.
+        {
+            var tab = new CentralTab { Id = "claude", Title = "Teste" };
+            for (var k = 1; k <= 150; k++) tab.PostQueue.Add(($"{{\"t\":\"line\",\"seq\":{k}}}", k));
+            var frames = new List<string>();
+            CentralForm.PostInOrder(tab, "{\"t\":\"done\",\"seq\":151}", frames.Add);
+            var oneNow = frames.Count == 1 && tab.PostQueue.Count == 87 && tab.PostQueue[^1].Seq == CentralForm.DirectSeq;
+            for (var guard = 0; guard < 10 && tab.PostQueue.Count > 0; guard++) CentralForm.FlushTabQueue(tab, 64, frames.Add);
+            var order = new List<int>();
+            foreach (var frame in frames)
+            {
+                using var doc = JsonDocument.Parse(frame);
+                if (doc.RootElement.GetProperty("t").GetString() == "batch") order.AddRange(doc.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("seq").GetInt32()));
+                else order.Add(doc.RootElement.GetProperty("seq").GetInt32());
+            }
+            var inOrder = tab.PostQueue.Count == 0 && order.SequenceEqual(Enumerable.Range(1, 151));
+            var direct = new List<string>();
+            CentralForm.PostInOrder(tab, "{\"t\":\"x\"}", direct.Add);   // nothing waits: it goes at once
+            for (var k = 1; k <= 10; k++) tab.PostQueue.Add(("{\"t\":\"line\"}", k));
+            CentralForm.PostInOrder(tab, "{\"t\":\"y\"}", direct.Add);   // what waits fits in one packet: both go now, as before
+            var small = direct.Count == 3 && direct[0] == "{\"t\":\"x\"}" && direct[1].StartsWith("{\"t\":\"batch\"", StringComparison.Ordinal) && direct[2] == "{\"t\":\"y\"}" && tab.PostQueue.Count == 0;
+            Check("Stream (A-001): mensagem direta manda um pacote na hora e espera a vez atrás do resto, na mesma ordem", oneNow && inOrder && small);
+
+            var big = new string('x', 400_000);
+            for (var k = 1; k <= 5; k++) tab.PostQueue.Add(($"{{\"t\":\"line\",\"seq\":{k},\"text\":\"{big}\"}}", k));
+            tab.PostQueue.Add(($"{{\"t\":\"line\",\"seq\":6,\"text\":\"{big}{big}{big}\"}}", 6));
+            var packets = new List<string>();
+            var sizes = new List<int>();
+            for (var guard = 0; guard < 10 && tab.PostQueue.Count > 0; guard++)
+            {
+                var before = tab.PostQueue.Count;
+                CentralForm.FlushTabQueue(tab, 64, packets.Add);
+                sizes.Add(before - tab.PostQueue.Count);
+            }
+            Check("Stream (A-001): pacote também fecha em 1 milhão de caracteres, sem dividir nem reter mensagem",
+                sizes.SequenceEqual([2, 2, 1, 1]) && packets.Count == 4 && packets.All(p => p.Length <= CentralForm.PostChunkChars + 400_100) && packets[3].Contains("\"seq\":6", StringComparison.Ordinal));
+        }
+
         // (AUD-P1-04): CentralScene caches bitmap when idle & revision unchanged, re-rendering on bump.
         {
             long rev = 1;
@@ -3645,6 +3815,414 @@ internal static class CentralChecks
             var rBumped = scene.RenderCountForTests;
             Check("Rodapé (AUD-P1-04): CentralScene reaproveita quadro ocioso e redesenha ao mudar revisão",
                 r1 == 1 && rStill == 1 && rBumped == 2);
+        }
+
+        // while the window's edge is dragged the footer is not drawn at every size (at most every
+        // SizingGapMs); new numbers are drawn at once, and letting go draws the exact picture. Without a drag every
+        // size is drawn, as before.
+        {
+            long rev = 1;
+            var ps = new PanelScene(
+                _ => new SizeF(400, 140),
+                _ => { },
+                (zoom, _) => new Bitmap(Math.Max(1, (int)(400 * zoom)), Math.Max(1, (int)(140 * zoom))),
+                () => 200,
+                (_, _) => { },
+                (_, _) => { },
+                _ => false)
+            {
+                Revision = () => rev,
+                IsAnimated = () => false,
+            };
+            using var host = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000), ShowInTaskbar = false, Width = 800, Height = 500 };
+            using var scene = new CentralScene(ps) { Width = 780, Height = 160, Visible = true };
+            host.Controls.Add(scene);
+            host.Show();
+            scene.TriggerTickForTests(false);
+            var start = scene.RenderCountForTests;
+            for (var i = 1; i <= 3; i++) host.Height = 500 + i * 20;
+            var free = scene.RenderCountForTests - start;
+            start = scene.RenderCountForTests;
+            scene.SizingForTests(true);
+            for (var i = 1; i <= 8; i++) host.Height = 560 + i * 20;
+            var during = scene.RenderCountForTests - start;
+            var stale = scene.StaleForTests;
+            var beforeNews = scene.RenderCountForTests;
+            rev++;
+            scene.InvalidateScene();
+            var news = scene.RenderCountForTests - beforeNews;
+            host.Height = 760;
+            var staleAgain = scene.StaleForTests;
+            var beforeEnd = scene.RenderCountForTests;
+            scene.SizingForTests(false);
+            var atEnd = scene.RenderCountForTests - beforeEnd;
+            Check("Rodapé: arrastar a borda não redesenha a cada tamanho; número novo e soltar desenham na hora",
+                free >= 3 && during < 8 && (stale || during >= 1) && news == 1 && atEnd == (staleAgain ? 1 : 0) && !scene.StaleForTests
+                && CentralScene.HoldWhileSizing(true, true, 50) && !CentralScene.HoldWhileSizing(true, true, CentralScene.SizingGapMs) && !CentralScene.HoldWhileSizing(false, true, 50) && !CentralScene.HoldWhileSizing(true, false, 50)
+                && CentralScene.SameGrid(6 * MonitorForm.FooterGridCode + 250, 6 * MonitorForm.FooterGridCode + 310) && !CentralScene.SameGrid(6 * MonitorForm.FooterGridCode + 250, 3 * MonitorForm.FooterGridCode + 250) && !CentralScene.SameGrid(0, 0));
+        }
+
+        // the page's shot is reduced and turned into JPEG away from the window's thread, by the same steps.
+        {
+            static byte[] Png(int width, int height)
+            {
+                using var picture = new Bitmap(width, height);
+                using (var g = Graphics.FromImage(picture)) g.Clear(Color.SteelBlue);
+                using var stream = new MemoryStream();
+                picture.Save(stream, ImageFormat.Png);
+                return stream.ToArray();
+            }
+            using var wide = Image.FromStream(new MemoryStream(CentralForm.ShrinkToJpeg(new MemoryStream(Png(2560, 800)))));
+            using var narrow = Image.FromStream(new MemoryStream(CentralForm.ShrinkToJpeg(new MemoryStream(Png(640, 400)))));
+            Check("Navegador: print largo vira JPEG de 1280 px; o estreito mantém o tamanho",
+                wide.RawFormat.Equals(ImageFormat.Jpeg) && wide.Size == new Size(1280, 400) && narrow.RawFormat.Equals(ImageFormat.Jpeg) && narrow.Size == new Size(640, 400));
+        }
+    }
+
+    /// <summary>
+    /// --central-shot &lt;pasta&gt; nav: top-left grouped agents (T3/Orca/Habblaud) + divider, no "Navegador" button,
+    /// + Google &amp; AI consent preservation, outside-click &amp; WebView2 menu dismissal, persistent cookies across restart,
+    /// secure WebView2 password autosave &amp; isolation, and bookmarks/history UI.
+    /// </summary>
+    private static async Task CheckCentralNavAsync(CentralForm form, string folder, StringBuilder log)
+    {
+        void Check(string name, bool ok) => log.AppendLine((ok ? "ok   " : "FAIL ") + name);
+        void Save(string name)
+        {
+            static void RefreshTree(Control c) { c.Refresh(); foreach (Control child in c.Controls) RefreshTree(child); }
+            form.Invalidate(true);
+            form.Update();
+            RefreshTree(form);
+            Application.DoEvents();
+            using var shot = form.Capture();
+            shot.Save(Path.Combine(folder, name + ".png"), ImageFormat.Png);
+            log.AppendLine($"ok   {name} {shot.Width}x{shot.Height}");
+        }
+        async Task<bool> Until(Func<bool> done, int tenths = 80)
+        {
+            for (var i = 0; i < tenths; i++)
+            {
+                if (done()) return true;
+                await Task.Delay(100);
+            }
+            return done();
+        }
+        static int FreePort()
+        {
+            var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            l.Start();
+            var p = ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return p;
+        }
+
+        // Local loopback HTTP server for deterministic Habblaud health + cookie/login/history checks without external network.
+        var port = FreePort();
+        var baseUrl = $"http://127.0.0.1:{port}";
+        using var listener = new System.Net.HttpListener();
+        listener.Prefixes.Add(baseUrl + "/");
+        listener.Start();
+        var stopServer = false;
+        _ = Task.Run(async () =>
+        {
+            while (!stopServer)
+            {
+                System.Net.HttpListenerContext ctx;
+                try { ctx = await listener.GetContextAsync(); }
+                catch { break; }
+                var path = ctx.Request.Url?.AbsolutePath ?? "/";
+                var res = ctx.Response;
+                byte[] body;
+                if (path == "/api/health")
+                {
+                    res.ContentType = "application/json; charset=utf-8";
+                    body = Encoding.UTF8.GetBytes("""{"ok":true,"version":"1.0.3","codexEvents":true,"sources":[],"accounts":[]}""");
+                }
+                else if (path == "/set-cookie")
+                {
+                    res.ContentType = "text/html; charset=utf-8";
+                    res.Headers.Add("Set-Cookie", "qd_persist=ok123; Path=/; Max-Age=86400; SameSite=Lax");
+                    body = Encoding.UTF8.GetBytes("<!doctype html><html><head><title>Cookie Gravado</title></head><body><h1>Cookie gravado</h1></body></html>");
+                }
+                else if (path == "/check-cookie")
+                {
+                    res.ContentType = "text/html; charset=utf-8";
+                    var cookieHeader = ctx.Request.Headers["Cookie"] ?? "";
+                    var safe = System.Net.WebUtility.HtmlEncode(cookieHeader);
+                    body = Encoding.UTF8.GetBytes($"<!doctype html><html><head><title>Página de Login</title></head><body><form><input name=\"user\" type=\"text\" value=\"autor\"><input name=\"pass\" type=\"password\" value=\"1234\"></form><div id=\"ck\">{safe}</div></body></html>");
+                }
+                else if (path == "/page2")
+                {
+                    res.ContentType = "text/html; charset=utf-8";
+                    body = Encoding.UTF8.GetBytes("<!doctype html><html><head><title>Página Dois Segura</title></head><body><p>Histórico ok</p></body></html>");
+                }
+                else
+                {
+                    res.ContentType = "text/html; charset=utf-8";
+                    body = Encoding.UTF8.GetBytes("<!doctype html><html><head><title>Habblaud Teste</title></head><body><h1>Habblaud</h1><textarea id=\"hRascunho\">vivo</textarea></body></html>");
+                }
+                res.ContentLength64 = body.Length;
+                await res.OutputStream.WriteAsync(body);
+                res.Close();
+            }
+        });
+
+        try
+        {
+            form.HabblaudOrigin = new Uri(baseUrl + "/");
+            await form.ReadHabblaudAsync(force: true);
+            await Task.Delay(400);
+
+            // 1. Grouped top-left icons (T3 → Orca → Habblaud), divider before creative shelf, no "Navegador" button, Arsenal kept.
+            var bar = (Control)typeof(DarkForm).GetProperty("Bar", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
+            var hasBrowserBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Navegador");
+            var hasArsenalBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Arsenal");
+            var shelf = bar.Controls.OfType<CreativeShelf>().FirstOrDefault();
+            Check("topo: Biblioteca e Arsenal presentes sem botão Navegador", !hasBrowserBtn && hasArsenalBtn
+                && bar.Controls.OfType<Button>().Any(b => b.Text == "Biblioteca"));
+            Check("topo: T3, Orca, Habblaud, divisor e criativos em ordem sem sobreposição",
+                form.T3Tile is { Visible: true } t3Btn &&
+                form.OrcaTile is { Visible: true } orcaBtn &&
+                form.HabblaudTile is { Visible: true } habBtn &&
+                form.AgentDividerForTests is { Visible: true } div &&
+                t3Btn.Right <= orcaBtn.Left &&
+                orcaBtn.Right <= habBtn.Left &&
+                habBtn.Right <= div.Left &&
+                (shelf is not { Visible: true } || div.Right <= shelf.Left) &&
+                form.AgentsGroupInRow);
+            Save("nav-01-topo-agrupado");
+            var previous = form.Current;
+            form.OpenArsenal();
+            Check("Biblioteca abre o catálogo pessoal", form.Current.IsArsenal && form.Current.Title == "Biblioteca");
+            var savedCourse = Environment.GetEnvironmentVariable("QUOTADESK_LINK_URL");
+            try {
+            Environment.SetEnvironmentVariable("QUOTADESK_LINK_URL", null);
+            form.OpenCourse();
+            Check("Link sem URL mantém a biblioteca aberta", form.Current.IsArsenal);
+            Environment.SetEnvironmentVariable("QUOTADESK_LINK_URL", "https://course.example.invalid/");
+            form.OpenCourse();
+            var course = form.Current;
+            form.OpenCourse();
+            Check("Link abre uma aba web e a reutiliza", course.Url == CentralForm.CourseUrl
+                && !course.IsArsenal && ReferenceEquals(form.Current, course));
+            form.CloseTab(course);
+            } finally { Environment.SetEnvironmentVariable("QUOTADESK_LINK_URL", savedCourse); }
+            form.Select(previous.Id);
+
+            // 2. Show/hide T3, Orca & Habblaud preserving sessions & keeping T3 -> Orca -> Habblaud slot order.
+            form.ToggleHabblaud();   // shows Habblaud
+            Check("agentes: Habblaud abriu no servidor local", await Until(() => form.HabblaudPanel is { HasPage: true }, 120));
+            var habPage = form.HabblaudPanel!.PageForTests;
+            var habIndex = form.Tabs.ToList().FindIndex(t => t.IsHabblaud);
+            Check("Habblaud: aba sem X ou comando de fechamento", habIndex >= 0 &&
+                !form.CanClose(form.Tabs[habIndex]) && form.Strip.CloseRectForTests(habIndex).IsEmpty);
+            var t3HostBefore = form.T3HostForTests;
+            var orcaHostBefore = form.OrcaHostForTests;
+
+            form.ToggleAgentTab(CentralForm.T3Id);
+            await Task.Delay(250);
+            form.ToggleAgentTab(CentralForm.OrcaId);
+            await Task.Delay(250);
+            Check("agentes: T3 e Orca ocultados sem perder sessão e ícones atualizados",
+                !form.IsAgentVisible(CentralForm.T3Id) && !form.IsAgentVisible(CentralForm.OrcaId) &&
+                !form.T3Tile!.OpenForTests && !form.OrcaTile!.OpenForTests &&
+                ReferenceEquals(form.T3HostForTests, t3HostBefore) &&
+                ReferenceEquals(form.OrcaHostForTests, orcaHostBefore));
+            Save("nav-02-agentes-ocultos");
+
+            // Hide the last remaining visible agent tab (Habblaud): opens Google fallback so tab strip is never empty, keeping live Habblaud page!
+            form.ToggleHabblaud();
+            await Task.Delay(250);
+            Check("agentes: ocultar Habblaud preserva página viva e garante aba fallback",
+                !form.IsAgentVisible(CentralForm.HabblaudId) &&
+                ReferenceEquals(habPage, form.HabblaudPanel.PageForTests) &&
+                form.HabblaudPanel.HasPage &&
+                form.Tabs.Count >= 1);
+
+            // Unhide in reverse order (Habblaud -> Orca -> T3) and check fixed T3 -> Orca -> Habblaud tab order + preserved sessions!
+            form.SetAgentVisible(CentralForm.HabblaudId, true);
+            form.SetAgentVisible(CentralForm.OrcaId, true);
+            form.SetAgentVisible(CentralForm.T3Id, true);
+            await Task.Delay(300);
+            var idxT3 = form.Tabs.ToList().FindIndex(t => t.Id == CentralForm.T3Id);
+            var idxOrca = form.Tabs.ToList().FindIndex(t => t.Id == CentralForm.OrcaId);
+            var idxHab = form.Tabs.ToList().FindIndex(t => t.Id == CentralForm.HabblaudId);
+            Check("agentes: reexibir em qualquer ordem mantém T3 → Orca → Habblaud e mesma página do Habblaud",
+                idxT3 >= 0 && idxT3 < idxOrca && idxOrca < idxHab &&
+                ReferenceEquals(habPage, form.HabblaudPanel.PageForTests) && form.HabblaudPanel.HasPage);
+
+            // 3. + opens Google, creative site preserves AI consent switch.
+            var plusTab = form.AddTab(null);
+            Check("barra +: nova aba inicia no Google preservado", plusTab.Url == CentralForm.HomeUrl);
+            var webTab = form.AddTab($"{baseUrl}/check-cookie");
+            var expectedOrigin = CentralForm.OriginOf(baseUrl);
+            Check("navegador: a aba de teste chegou ao site local", await Until(() =>
+                CentralForm.SiteOriginOf(webTab) == expectedOrigin && !webTab.Loading, 120));
+            var allowedBefore = form.CurrentSiteAllowed;
+            form.ToggleSite();
+            var allowedAfter = form.CurrentSiteAllowed;
+            form.ToggleSite();
+            Check("consentimento IA: switch visível no endereço alterna permissão do site",
+                CentralForm.IsSite(webTab) && form.Strip.HasNavPartForTests("ai") && allowedAfter != allowedBefore
+                && form.CurrentSiteAllowed == allowedBefore);
+
+            // 4. Tab "Fechar" context menu + outside click + WebView2 focus dismissal + KeepWhileChoosing preserved.
+            Check("navegador: aba de site abre e carrega HTML real", await Until(() => webTab.View?.CoreWebView2 is not null && !webTab.Loading, 120));
+            var webIdx = form.Tabs.ToList().IndexOf(webTab);
+            var tabRect = form.Strip.TabRectForTests(webIdx);
+            var menu = form.Strip.BuildTabMenu(webIdx);
+            var hasCloseItem = menu.Items.OfType<ToolStripMenuItem>().Any(i => i.Text == "Fechar");
+            var menuAnchor = new Point((int)(tabRect.Left * form.UiScale) + 6, (int)(tabRect.Bottom * form.UiScale) + 2);
+            menu.Show(form.Strip, menuAnchor);
+            Application.DoEvents();
+            Check("menu aba: abre com 'Fechar' ativo", hasCloseItem && menu.Visible && AppMenu.HasActiveMenuForTests);
+            using (var menuBmp = new Bitmap(menu.Width, menu.Height))
+            {
+                menu.DrawToBitmap(menuBmp, new Rectangle(Point.Empty, menu.Size));
+                menuBmp.Save(Path.Combine(folder, "nav-03-menu-aba.png"), ImageFormat.Png);
+            }
+            var insideMenuPt = new Point(menu.Bounds.Left + 10, menu.Bounds.Top + 10);
+            var outsidePt = new Point(form.Left + 40, form.Bottom - 40);
+            var insideDismissed = AppMenu.HandleOutsideClickForTests(insideMenuPt);
+            var stillOpenInside = AppMenu.HasActiveMenuForTests;
+            var outsideDismissed = AppMenu.HandleOutsideClickForTests(outsidePt);
+            Check("menu aba: clicar dentro mantém aberto e clicar fora fecha na hora",
+                !insideDismissed && stillOpenInside && outsideDismissed && !AppMenu.HasActiveMenuForTests);
+
+            // Test WebView2 focus dismissal
+            menu = form.Strip.BuildTabMenu(webIdx);
+            menu.Show(form.Strip, menuAnchor);
+            Application.DoEvents();
+            var closedByExternalHwnd = AppMenu.HandleExternalFocusForTests(webTab.View!.Handle);
+            menu = form.Strip.BuildTabMenu(webIdx);
+            menu.Show(form.Strip, menuAnchor);
+            Application.DoEvents();
+            AppMenu.DismissActiveForWebViewFocus();
+            Check("menu aba: foco no WebView2 fecha imediatamente o menu",
+                closedByExternalHwnd && !AppMenu.HasActiveMenuForTests && !menu.Visible);
+
+            // KeepWhileChoosing keeps submenu open when toggling item, then closes on outside click
+            using (var quickMenu = form.Strip.BuildQuickSettings())
+            {
+                quickMenu.Show(form.Strip, menuAnchor);
+                var creativeItem = quickMenu.Items.OfType<ToolStripMenuItem>().First(i => i.Text == "Criativos");
+                creativeItem.ShowDropDown();
+                var topItem = creativeItem.DropDownItems.OfType<ToolStripMenuItem>().First(i => i.Text == "Mostrar no topo da Central");
+                topItem.ShowDropDown();
+                var firstService = topItem.DropDownItems.OfType<ToolStripMenuItem>().First();
+                var wasChecked = firstService.Checked;
+                firstService.PerformClick();
+                Application.DoEvents();
+                var stayedOpen = quickMenu.Visible;
+                firstService.PerformClick();   // restore
+                if (firstService.Checked != wasChecked) firstService.PerformClick();
+                var closedQuickOutside = AppMenu.HandleOutsideClickForTests(outsidePt);
+                Check("menus: submenu KeepWhileChoosing permanece ao alternar e fecha ao clicar fora",
+                    stayedOpen && closedQuickOutside && !AppMenu.HasActiveMenuForTests);
+            }
+
+            // 5. Real persistent cookies across CentralForm restart (closing Form #1 + waiting WebView2 process exit -> Form #2 on same profile).
+            var cookieProfileDir = Path.Combine(folder, "perfil-cookies");
+            Directory.CreateDirectory(cookieProfileDir);
+            var s1 = new CentralSettings { Volatile = true, Maximized = false };
+            using (var form1 = new CentralForm(s1, cookieProfileDir, "--disable-features=CalculateNativeWinOcclusion"))
+            {
+                form1.Shown += (_, _) => form1.Bounds = new Rectangle(form.Left, form.Top, 960, 720);
+                form1.Show();
+                var tab1 = form1.AddTab($"{baseUrl}/set-cookie");
+                Check("cookies: resposta que grava o cookie carregada", await Until(() =>
+                    tab1.View?.CoreWebView2?.DocumentTitle == "Cookie Gravado" && !tab1.Loading, 120));
+                var core1 = tab1.View!.CoreWebView2!;
+                var browserPid = (int)core1.BrowserProcessId;
+                var cookies1 = await core1.CookieManager.GetCookiesAsync(baseUrl + "/");
+                Check("cookies: cookie gravado na primeira sessão", cookies1.Any(c => c.Name == "qd_persist" && c.Value == "ok123"));
+                form1.Close();
+                for (var w = 0; w < 80; w++)
+                {
+                    Application.DoEvents();
+                    try { if (System.Diagnostics.Process.GetProcessById(browserPid).HasExited) break; }
+                    catch (ArgumentException) { break; }
+                    await Task.Delay(100);
+                }
+            }
+            var s2 = new CentralSettings { Volatile = true, Maximized = false };
+            using (var form2 = new CentralForm(s2, cookieProfileDir, "--disable-features=CalculateNativeWinOcclusion"))
+            {
+                form2.Shown += (_, _) => form2.Bounds = new Rectangle(form.Left, form.Top, 960, 720);
+                form2.Show();
+                var tab2 = form2.AddTab($"{baseUrl}/check-cookie");
+                Check("cookies: resposta da segunda sessão carregada", await Until(() =>
+                    tab2.View?.CoreWebView2?.DocumentTitle == "Página de Login" && !tab2.Loading, 120));
+                var core2 = tab2.View!.CoreWebView2!;
+                var ckText = await core2.ExecuteScriptAsync("document.getElementById('ck')?.textContent || ''");
+                Check("cookies: cookie persistente sobrevive à reabertura real da WebView2", ckText.Contains("qd_persist=ok123", StringComparison.Ordinal));
+
+                // 6. WebView2 secure password settings + AI browser isolation
+                Check("senhas WebView2: habilitado nas abas normais e tracking prevention Basic",
+                    form2.BrowserSavePasswords &&
+                    core2.Settings.IsPasswordAutosaveEnabled &&
+                    core2.Settings.IsGeneralAutofillEnabled &&
+                    core2.Profile.PreferredTrackingPreventionLevel == Microsoft.Web.WebView2.Core.CoreWebView2TrackingPreventionLevel.Basic);
+                form2.ToggleBrowserSavePasswords();
+                Check("senhas WebView2: alternar desligado atualiza aba normal em tempo real",
+                    !form2.BrowserSavePasswords && !core2.Settings.IsPasswordAutosaveEnabled && !core2.Settings.IsGeneralAutofillEnabled);
+                form2.ToggleBrowserSavePasswords();
+                form2.OpenBrowserTab();
+                var aiTab = form2.FindPage(CentralForm.BrowserId)!;
+                await Until(() => aiTab.View?.CoreWebView2 is not null, 120);
+                var aiCore = aiTab.View!.CoreWebView2!;
+                Check("senhas WebView2: Navegador da IA permanece sempre isolado com autofill/senhas desligados",
+                    form2.BrowserSavePasswords && !aiCore.Settings.IsPasswordAutosaveEnabled && !aiCore.Settings.IsGeneralAutofillEnabled);
+                form2.Close();
+            }
+
+            // 7. Bookmarks, History & Library UI
+            form.Select(webTab);
+            await Task.Delay(300);
+            form.Navigate($"{baseUrl}/page2?q=busca&token=SEGREDO999&code=XYZ");
+            Check("histórico: navegação com querystring sensível carrega e é higienizada",
+                await Until(() => !webTab.Loading && webTab.Address.Contains("/page2"), 120) &&
+                form.BrowserStoreForTests.History.Any(h => h.Url.Contains("/page2") && !h.Url.Contains("SEGREDO999", StringComparison.Ordinal) && !h.Url.Contains("XYZ", StringComparison.Ordinal)));
+
+            var addedBm = form.ToggleCurrentBookmark();
+            Check("favoritos: botão estrela alterna e salva favorito da aba atual",
+                addedBm && form.CurrentTabBookmarked && form.Strip.HasNavPartForTests("fav") &&
+                form.Strip.HasNavPartForTests("bookmarks") && form.Strip.HasNavPartForTests("history"));
+            Save("nav-04-navegador-barra");
+
+            using (var bmMenu = form.Strip.BuildBookmarksMenuForTests())
+            using (var histMenu = form.Strip.BuildHistoryMenuForTests())
+            {
+                Check("favoritos/histórico: menus da barra listam itens salvos e atalhos da biblioteca",
+                    bmMenu.Items.Cast<ToolStripItem>().Any(i => i.Text?.Contains("Gerenciar favoritos") == true) &&
+                    histMenu.Items.Cast<ToolStripItem>().Any(i => i.Text?.Contains("Abrir histórico") == true));
+            }
+
+            form.OpenBrowserLibrary(history: false);
+            Application.DoEvents();
+            var lib = form.LibraryForTests!;
+            var favCount = lib.VisibleCountForTests;
+            lib.SearchTextForTests = "nao-existe-xyz";
+            var filteredZero = lib.VisibleCountForTests;
+            lib.SearchTextForTests = "";
+            lib.SwitchModeForTests(true);
+            Application.DoEvents();
+            var histCount = lib.VisibleCountForTests;
+            using (var libBmp = new Bitmap(lib.Width, lib.Height))
+            {
+                lib.DrawToBitmap(libBmp, new Rectangle(Point.Empty, lib.Size));
+                libBmp.Save(Path.Combine(folder, "nav-05-biblioteca.png"), ImageFormat.Png);
+            }
+            lib.Close();
+            Check("biblioteca: lista favoritos, filtra busca e alterna para histórico", favCount >= 1 && filteredZero == 0 && histCount >= 1);
+
+            form.CloseTab(plusTab);
+            form.CloseTab(webTab);
+        }
+        finally
+        {
+            stopServer = true;
+            try { listener.Stop(); listener.Close(); } catch { }
         }
     }
 }

@@ -36,6 +36,9 @@ internal sealed partial class CentralStrip
             list.Add(new("forward", "Avançar", NavRect(1), AccessibleRole.PushButton));
             list.Add(new("reload", _form.Current.Loading ? "Parar de carregar" : "Recarregar", NavRect(2), AccessibleRole.PushButton));
             if (!AiRect.IsEmpty) list.Add(new("ai", "A IA pode controlar este site", AiRect, AccessibleRole.CheckButton));
+            list.Add(new("fav", _form.CurrentTabBookmarked ? "Remover dos favoritos" : "Salvar nos favoritos", FavRect, AccessibleRole.CheckButton));
+            list.Add(new("bookmarks", "Favoritos", BookmarksRect, AccessibleRole.ButtonMenu));
+            list.Add(new("history", "Histórico recente", HistoryRect, AccessibleRole.ButtonMenu));
             list.Add(new("out", "Abrir no seu navegador padrão", OutRect, AccessibleRole.PushButton));
         }
         if (_form.HasScene)
@@ -151,6 +154,8 @@ internal sealed partial class CentralStrip
                 if (part.Role == AccessibleRole.PageTab && int.TryParse(part.Id.AsSpan(3), out var t) && t < row._form.Tabs.Count && ReferenceEquals(row._form.Tabs[t], row._form.Current))
                     state |= AccessibleStates.Selected;
                 if (part.Id == "ai" && row._form.CurrentSiteAllowed) state |= AccessibleStates.Checked;
+                if (part.Id == "fav" && row._form.CurrentTabBookmarked) state |= AccessibleStates.Checked;
+                if (part.Id == "fav" && !CentralForm.AllowedUrl(row._form.Current.Address)) state |= AccessibleStates.Unavailable;
                 if (part.Id == "back" && !row._form.Current.CanBack || part.Id == "forward" && !row._form.Current.CanForward) state |= AccessibleStates.Unavailable;
                 return state;
             }

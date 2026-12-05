@@ -17,10 +17,10 @@ internal sealed partial class MonitorForm : Form
     private bool HasCreative => _agents.Any(a => a.Id == "creative");
     // The tools' part keeps its width; the computer (when monitored) adds a fifth column on the right.
     private int AgentsWidth => HasCreative ? 1176 : _agents.Count > 2 ? 888 : 600;
-    private const int PcWidth = 290, OrgWidth = 290;
+    private const int PcWidth = 290, OrgWidth = 290, MacWidth = 290;
     private int LogicalWidth => _grid > 0 ? GridWidth : _side > 0 && _cells ? CellsWidth
         : _side > 0 ? (int)Math.Ceiling(2 * Margin + _side * SideCell + (_side - 1) * CardGap)
-        : _columns == 0 ? AgentsWidth + (ShowsTodo ? OrgWidth : 0) + (ShowsPc ? PcWidth : 0)
+        : _columns == 0 ? AgentsWidth + (ShowsTodo ? OrgWidth : 0) + (ShowsPc ? PcWidth : 0) + (ShowsMac ? MacWidth : 0)
         : (int)(2 * Margin + _columns * GridCardNow + (_columns - 1) * CardGap);
 
     // Side-by-side arrangement: every character's room with its own card to the right of it, in this many columns
@@ -80,20 +80,21 @@ internal sealed partial class MonitorForm : Form
     // Which cards are on screen and in which order (CardCatalog). A slot is a place; what sits in it is a tool (its
     // index in _agents), the routine (TodoItem) or the computer (PcItem). Untouched, the slots are the data's own
     // order and every layout below is the same as before.
-    private const int TodoItem = -1, PcItem = -2;
+    private const int TodoItem = -1, PcItem = -2, MacItem = -3;
     private int[] _slots = [];
     private bool _custom;
-    private (int Version, object? Agents, bool Todo, bool Pc) _slotsKey = (-1, null, false, false);
+    private (int Version, object? Agents, bool Todo, bool Pc, bool Mac) _slotsKey = (-1, null, false, false, false);
 
     private int[] Slots
     {
         get
         {
-            var key = (CardCatalog.Version, (object?)_agents, _todoEnabled, _pcEnabled);
+            var key = (CardCatalog.Version, (object?)_agents, _todoEnabled, _pcEnabled, _macEnabled);
             if (key == _slotsKey) return _slots;
             var all = Enumerable.Range(0, _agents.Count).ToList();
             if (_todoEnabled) all.Add(TodoItem);
             if (_pcEnabled) all.Add(PcItem);
+            if (_macEnabled) all.Add(MacItem);
             var shown = all.Where(item => !CardCatalog.IsHidden(ItemId(item))).ToList();
             if (shown.Count == 0) shown = all.ToList();
             if (CardCatalog.OrderSetting is { } order)
@@ -107,15 +108,17 @@ internal sealed partial class MonitorForm : Form
 
     /// <summary>The cards are not the plain default ones in the default order.</summary>
     private bool Custom => Slots is not null && _custom;
-    private string ItemId(int item) => item == TodoItem ? "todo" : item == PcItem ? "pc" : _agents[item].Id;
+    private string ItemId(int item) => item == TodoItem ? "todo" : item == PcItem ? "pc" : item == MacItem ? "mac" : _agents[item].Id;
     private int SlotOf(int item) => Array.IndexOf(Slots, item);
     private bool ShowsTodo => SlotOf(TodoItem) >= 0;
     private bool ShowsPc => SlotOf(PcItem) >= 0;
+    private bool ShowsMac => SlotOf(MacItem) >= 0;
     private IEnumerable<int> VisibleAgents() => Slots.Where(item => item >= 0);
 
     // Positions in the default order (the stacked arrangement, used only then).
     private int OrgIndex => _agents.Count;
     private int PcIndex => _agents.Count + (_todoEnabled ? 1 : 0);
+    private int MacIndex => _agents.Count + (_todoEnabled ? 1 : 0) + (_pcEnabled ? 1 : 0);
     private int ItemCount => Slots.Length;
 
     /// <summary>
@@ -133,7 +136,7 @@ internal sealed partial class MonitorForm : Form
     {
         var grid = GridCardNow;
         var wide = grid > GridCard;     // the Central's footer: the rooms fill the columns instead of stopping at their own size
-        var key = $"{_columns}|{grid}|{string.Join(',', _agents.Select(a => a.Id))}|{_todoEnabled}|{_pcEnabled}";
+        var key = $"{_columns}|{grid}|{string.Join(',', _agents.Select(a => a.Id))}|{_todoEnabled}|{_pcEnabled}|{_macEnabled}";
         if (_plan is not null && key == _planKey) return _plan;
         var columns = Math.Max(1, _columns);
         var inner = 2 * 0 + columns * grid + (columns - 1) * CardGap;
@@ -143,6 +146,7 @@ internal sealed partial class MonitorForm : Form
         for (var i = 0; i < _agents.Count; i++) (_agents[i].Id == "creative" ? second : first).Add(i);
         if (_todoEnabled) second.Add(OrgIndex);
         if (_pcEnabled) second.Add(PcIndex);
+        if (_macEnabled) second.Add(MacIndex);
 
         float Rows(List<int> items, float top)
         {
@@ -164,7 +168,7 @@ internal sealed partial class MonitorForm : Form
         y = officeBox.Bottom + 14;
         if (first.Count > 0) y = Rows(first, y) + 14;
 
-        var native = (HasCreative ? CreativeWidth : 0) + (_todoEnabled ? OrgWidth : 0) + (_pcEnabled ? PcWidth : 0);
+        var native = (HasCreative ? CreativeWidth : 0) + (_todoEnabled ? OrgWidth : 0) + (_pcEnabled ? PcWidth : 0) + (_macEnabled ? MacWidth : 0);
         var (sideBox, side, sideScale) = (RectangleF.Empty, RectangleF.Empty, 0f);
         if (native > 0)
         {
@@ -201,6 +205,8 @@ internal sealed partial class MonitorForm : Form
 
     private RectangleF OrgSceneRect => !ShowsTodo || _grid > 0 ? RectangleF.Empty : _side > 0 ? SideSlot(SlotOf(TodoItem)).Room : SidePart(0, OrgWidth);
     private RectangleF PcSceneRect => !ShowsPc || _grid > 0 ? RectangleF.Empty : _side > 0 ? SideSlot(SlotOf(PcItem)).Room : SidePart(ShowsTodo ? OrgWidth : 0, PcWidth);
+    private RectangleF MacSceneRect => !ShowsMac || _grid > 0 ? RectangleF.Empty : _side > 0 ? SideSlot(SlotOf(MacItem)).Room
+        : SidePart((ShowsTodo ? OrgWidth : 0) + (ShowsPc ? PcWidth : 0), MacWidth);
 
     // Every room is its own block now (see CutBlocks); one logical pixel of overlap only hides the rounding seam.
     private float OrgOverlap => 1;
@@ -226,6 +232,7 @@ internal sealed partial class MonitorForm : Form
         var cards = Enumerable.Range(0, _agents.Count).Select(CardRect).ToList();
         if (ShowsTodo) cards.Add(OrgCardRect);
         if (ShowsPc) cards.Add(PcCardRect);
+        if (ShowsMac) cards.Add(MacCardRect);
         var columns = cards.Where(c => !c.IsEmpty).DistinctBy(c => (int)Math.Round(c.X)).OrderBy(c => c.X).ToList();
         if (columns.Count != blocks.Count) return blocks;
         for (var i = 0; i < blocks.Count; i++)
@@ -302,7 +309,36 @@ internal sealed partial class MonitorForm : Form
     private PcLimits _pcLimits = new(85, 97, 90, 50);
     private RectangleF PcCardRect => !ShowsPc ? RectangleF.Empty : _grid > 0 ? GridSlot(SlotOf(PcItem)) : _side > 0 ? SideSlot(SlotOf(PcItem)).Card : _columns > 0 ? Plan().Cards[PcIndex]
         : new RectangleF(AgentsWidth - Margin + CardGap + (ShowsTodo ? OrgWidth : 0), CardTop, PcWidth - CardGap, CardHeight);
-    private bool PcAnimated => ShowsPc && _pc is { } pc && (pc.Task is not null || pc.Verdict is PcVerdict.Rendering or PcVerdict.Limit);
+    private bool PcAnimated => ShowsPc && _pc is { } pc && (pc.Task is not null || pc.Verdict is PcVerdict.Rendering or PcVerdict.Limit)
+        || MacAnimated;
+
+    // the Mac, read over SSH by MacMonitor; its card closes the row, right of the computer's.
+    private bool _macEnabled;
+    private MacState _mac = MacState.Unknown;
+    private RectangleF MacCardRect => !ShowsMac ? RectangleF.Empty : _grid > 0 ? GridSlot(SlotOf(MacItem)) : _side > 0 ? SideSlot(SlotOf(MacItem)).Card : _columns > 0 ? Plan().Cards[MacIndex]
+        : new RectangleF(AgentsWidth - Margin + CardGap + (ShowsTodo ? OrgWidth : 0) + (ShowsPc ? PcWidth : 0), CardTop, MacWidth - CardGap, CardHeight);
+    private bool MacAnimated => ShowsMac && _mac.Pc is { } m && (m.Task is not null || m.Verdict is PcVerdict.Rendering or PcVerdict.Limit);
+    private string? MacHotButton => _hover is { } h && h.StartsWith("mac:", StringComparison.Ordinal) ? h[4..] : null;
+    private void PaintMacCard(Graphics g, bool rest = false) =>
+        PcPaint.MacCard(g, MacCardRect, _mac, !rest && _hover is { } h && (h == "mac" || h.StartsWith("mac:", StringComparison.Ordinal) || h == "macinfo"), _frame,
+            rest ? null : MacHotButton, !rest && _hover == "macinfo");
+
+    /// <summary>A shortcut of the Mac's card was used ("tela", "terminal", "arquivos", "t3").</summary>
+    public event Action<string>? MacActionRequested;
+    public event Action<string>? PcActionRequested;
+
+    /// <summary>New reading of the Mac (or the card switched on/off).</summary>
+    public void ShowMac(bool enabled, MacState mac)
+    {
+        _sceneRevision++;
+        var resize = enabled != _macEnabled;
+        (_macEnabled, _mac) = (enabled, mac);
+        CardCatalog.SetMac(enabled);
+        if (resize) { _voxel.ReleaseBuffers(); ApplySize(); Invalidate(); return; }
+        if (!Visible || !ShowsMac) return;
+        Invalidate(Scale(MacCardRect));
+        if (!_animation.Enabled) Invalidate(Scale(MacSceneRect));
+    }
 
     public event Action? PcDetailsRequested;
     /// <summary>Title-bar cleanup buttons: sweep (Claude sorts unused material into the review folder) and empty.</summary>
@@ -483,6 +519,7 @@ internal sealed partial class MonitorForm : Form
                 for (var i = 0; i < _agents.Count; i++)
                     if (_agents[i].State == ActivityState.Working && SlotOf(i) >= 0) { InvalidateStatus(i); Update(); }
                 if (PcAnimated && _frame % 2 == 0) { Invalidate(Scale(PcCardRect)); Update(); }
+                if (MacAnimated && _frame % 2 == 0) { Invalidate(Scale(MacCardRect)); Update(); }
                 return;
             }
             foreach (var box in SceneBoxes())
@@ -493,6 +530,7 @@ internal sealed partial class MonitorForm : Form
             for (var i = 0; i < _agents.Count; i++)
                 if (_agents[i].State == ActivityState.Working) InvalidateStatus(i);
             if (PcAnimated && _frame % 2 == 0) Invalidate(Scale(PcCardRect)); // film strip and pulse: half the frame rate is plenty
+            if (MacAnimated && _frame % 2 == 0) Invalidate(Scale(MacCardRect));
         };
         _spin.Tick += (_, _) => Invalidate(Scale(RefreshRect));
         Activated += (_, _) => _activated = true;
@@ -1222,6 +1260,7 @@ internal sealed partial class MonitorForm : Form
             foreach (var box in SceneBoxes()) rest.Exclude(RectangleF.Inflate(box, 3, 3));
             for (var i = 0; i < _agents.Count; i++) if (StatusRect(i) is { IsEmpty: false } row) rest.Exclude(RectangleF.Inflate(row, 0.5f, 0.5f));
             if (ShowsPc) rest.Exclude(RectangleF.Inflate(PcCardRect, 5, 5));
+            if (ShowsMac) rest.Exclude(RectangleF.Inflate(MacCardRect, 5, 5));
             if (ShowsTodo) rest.Exclude(RectangleF.Inflate(OrgCardRect, 5, 5));
             if (rest.IsEmpty(g))
             {
@@ -1233,7 +1272,12 @@ internal sealed partial class MonitorForm : Form
                 if (ShowsPc && g.IsVisible(PcCardRect))
                 {
                     using (var bg = new SolidBrush(Bg)) g.FillRectangle(bg, RectangleF.Inflate(PcCardRect, 5, 5));
-                    PcPaint.Card(g, PcCardRect, _pc, _pcLimits, _hover is "pc" or "pcinfo", _frame, PcName, _hover == "pcinfo");
+                    PcPaint.Card(g, PcCardRect, _pc, _pcLimits, _hover is "pc" or "pcinfo", _frame, PcName, _hover == "pcinfo", _hover);
+                }
+                if (ShowsMac && g.IsVisible(MacCardRect))
+                {
+                    using (var bg = new SolidBrush(Bg)) g.FillRectangle(bg, RectangleF.Inflate(MacCardRect, 5, 5));
+                    PaintMacCard(g);
                 }
                 var index = 0;
                 if (_side > 0)
@@ -1263,7 +1307,176 @@ internal sealed partial class MonitorForm : Form
             }
         }
         FullPaints++;
-        PaintAll(g);
+        PaintAll(g, clipped: !_paintEverything);
+    }
+
+    // Checks only: how many times the whole panel's painting drew the rooms, and a tool's card.
+    private int _scenePaints, _cardPaints;
+
+    /// <summary>Check: painting only that piece of the window, how many times the rooms and the tools' cards are drawn.</summary>
+    internal (int Scene, int Cards) PaintsFor(Rectangle clip)
+    {
+        var (full, scene, cards) = (FullPaints, _scenePaints, _cardPaints);
+        using var piece = new Bitmap(ClientSize.Width, ClientSize.Height);
+        using (var g = Graphics.FromImage(piece))
+        {
+            g.SetClip(clip);
+            using var e = new PaintEventArgs(g, clip);
+            PaintPanel(e);
+        }
+        var painted = (_scenePaints - scene, _cardPaints - cards);
+        (FullPaints, _scenePaints, _cardPaints) = (full, scene, cards);
+        return painted;
+    }
+
+    /// <summary>
+    /// Check: the window painted piece by piece, as Windows asks for it (squares of <paramref name="tile"/>
+    /// pixels, each column of rooms, then what the pointer on each of <paramref name="items"/> repaints). Every piece is
+    /// compared, pixel by pixel, with the same piece painted the way the panel did before (nothing left out, rooms
+    /// composed and copied every time), and in the usual layout the pieces that go through the whole panel's painting
+    /// also with the panel painted at once.
+    /// </summary>
+    /// <param name="fit">The window size to lay the panel out for (rooms beside or above their cards, stacked...); null = as it is.</param>
+    /// <returns>Pieces compared, pixels that differ, and how many rooms, cards and title bars were left out of them.</returns>
+    internal (int Pieces, int Diffs, int LeftOut) ClipDiffs(int tile, IEnumerable<string>? items = null, Size? fit = null)
+    {
+        var layout = (_columns, _scale, _offset, _side, _sideCard, _grid, _cells);
+        if (fit is { } size) FitLayout(size);
+        try
+        {
+            var window = new Rectangle(Point.Empty, fit ?? ClientSize);
+            var clips = new List<Rectangle>();
+            for (var y = 0; tile > 0 && y < window.Height; y += tile)
+                for (var x = 0; x < window.Width; x += tile) clips.Add(new Rectangle(x, y, tile, tile));
+            if (_side > 0) clips.AddRange(SideStrips().Select(Scale));
+            else clips.AddRange(SceneBoxes().Select(Scale));
+            foreach (var id in items ?? [])
+                if (HoverBox(id) is { IsEmpty: false } box) clips.Add(Scale(box));
+            var background = Color.FromArgb(255, 1, 254, 3);   // a colour the panel never uses
+            using var piece = new Bitmap(window.Width, window.Height);
+            using var plain = new Bitmap(window.Width, window.Height);
+            using var whole = new Bitmap(window.Width, window.Height);
+            var kept = (FullPaints, _scenePaints, _cardPaints, _leftOut);
+            void PaintPiece(Bitmap into, Rectangle clip, bool everything)
+            {
+                using var g = Graphics.FromImage(into);
+                g.SetClip(clip);
+                g.Clear(background);
+                using var e = new PaintEventArgs(g, clip);
+                _paintEverything = _voxel.WholeBaseAlways = everything;
+                try { PaintPanel(e); } finally { _paintEverything = _voxel.WholeBaseAlways = false; }
+            }
+            var rows = (new int[window.Width], new int[window.Width]);
+            var farthest = 0;   // largest difference found in one colour channel (0-255)
+            // Rooms shrunk into blocks are copied with a scaled DrawImage, and GDI+ rounds that copy differently under
+            // a clip. It was already so before, with
+            // Windows' own clip. So in those layouts the reference is the same clip painted the old way, and only the
+            // usual layout (rooms copied 1:1) is also compared with the panel painted at once.
+            var withWhole = fit is null;
+            int Differ(Bitmap one, Bitmap other, Rectangle clip)
+            {
+                var a = one.LockBits(clip, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                var b = other.LockBits(clip, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                try
+                {
+                    var count = 0;
+                    for (var y = 0; y < clip.Height; y++)
+                    {
+                        Marshal.Copy(a.Scan0 + y * a.Stride, rows.Item1, 0, clip.Width);
+                        Marshal.Copy(b.Scan0 + y * b.Stride, rows.Item2, 0, clip.Width);
+                        for (var x = 0; x < clip.Width; x++)
+                        {
+                            if (rows.Item1[x] == rows.Item2[x]) continue;
+                            var apart = 0;
+                            for (var shift = 0; shift < 32; shift += 8)
+                                apart = Math.Max(apart, Math.Abs(((rows.Item1[x] >> shift) & 255) - ((rows.Item2[x] >> shift) & 255)));
+                            farthest = Math.Max(farthest, apart);
+                            count++;
+                        }
+                    }
+                    return count;
+                }
+                finally { one.UnlockBits(a); other.UnlockBits(b); }
+            }
+            PaintPiece(whole, window, everything: true);
+            var (pieces, diffs, leftOut) = (0, 0, 0);
+            foreach (var asked in clips)
+            {
+                var clip = Rectangle.Intersect(asked, window);
+                if (clip.Width <= 0 || clip.Height <= 0) continue;
+                var (before, left) = (FullPaints, _leftOut);
+                PaintPiece(piece, clip, everything: false);
+                var throughAll = FullPaints != before;
+                leftOut += _leftOut - left;
+                PaintPiece(plain, clip, everything: true);
+                pieces++;
+                var (fromPlain, fromWhole) = (Differ(piece, plain, clip), throughAll && withWhole ? Differ(piece, whole, clip) : 0);
+                diffs += fromPlain + fromWhole;
+                if (fromPlain + fromWhole > 0 && ClipDiffsSeen.Count < 6)
+                    ClipDiffsSeen.Add($"{clip} lado={_side} colunas={_columns} grade={_grid}: {fromPlain} px do mesmo pedaço sem deixar nada de fora, {fromWhole} px do painel inteiro{(throughAll ? "" : " (pintura própria das salas)")}, até {farthest} de 255 num canal");
+            }
+            (FullPaints, _scenePaints, _cardPaints, _leftOut) = kept;
+            return (pieces, diffs, leftOut);
+        }
+        finally
+        {
+            if (fit is not null)
+            {
+                (_columns, _scale, _offset, _side, _sideCard, _grid, _cells) = layout;
+                _voxel.ReleaseBuffers();
+            }
+        }
+    }
+    // Checks only: paint as before (nothing left out), and how many parts were left out of the pieces painted.
+    private bool _paintEverything;
+    private int _leftOut;
+    /// <summary>Checks only: the first pieces <see cref="ClipDiffs"/> found different, in words.</summary>
+    internal List<string> ClipDiffsSeen { get; } = [];
+
+    /// <summary>Check: the pixels repainted when the pointer comes to or leaves that item ("refresh", "card0", "pc"...); empty = none, null = the whole window.</summary>
+    internal Rectangle? HoverPixels(string id) => HoverBox(id) is { } box ? box.IsEmpty ? Rectangle.Empty : Scale(box) : null;
+
+    /// <summary>
+    /// Identifies what changes on screen when the pointer comes to or leaves that item: the item itself, with room for
+    /// its glow. Empty = nothing is drawn differently (the rooms, outside everything); null = not known, the whole window.
+    /// </summary>
+    private RectangleF? HoverBox(string? id)
+    {
+        RectangleF Around(RectangleF r, float margin) => r.IsEmpty ? r : RectangleF.Inflate(r, margin, margin);
+        if (id is null) return RectangleF.Empty;
+        switch (id)
+        {
+            case "scene" or "orgscene" or "pcscene" or "macscene": return RectangleF.Empty;
+            case "mac" or "macinfo": return ShowsMac ? Around(MacCardRect, 6) : null;
+            case "close": return Around(CloseRect, 8);
+            case "central": return Around(CentralRect, 8);
+            case "cast": return Around(CastRect, 8);
+            case "sweep": return Around(SweepRect, 8);
+            case "trash": return Around(TrashRect, 8);
+            case "sound": return Around(SoundRect, 8);
+            case "refresh": return Around(RefreshRect, 8);
+            case "history": return Around(HistoryRect, 8);
+            case "gear": return Around(GearRect, 8);
+            case "full": return Around(FullRect, 8);
+            case "org" or "orginfo": return ShowsTodo ? Around(OrgCardRect, 6) : null;
+            case "pc" or "pcinfo": return ShowsPc ? Around(PcCardRect, 6) : null;
+        }
+        if (id.StartsWith("pc:", StringComparison.Ordinal)) return ShowsPc ? Around(PcCardRect, 6) : null;
+        if (id.StartsWith("mac:", StringComparison.Ordinal)) return ShowsMac ? Around(MacCardRect, 6) : null;
+        foreach (var prefix in new[] { "card", "info" })
+            if (id.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(id.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+                && index >= 0 && index < _agents.Count && CardRect(index) is { IsEmpty: false } card)
+                return Around(card, 6);   // the glow is 4 wide; the rooms above start 14 away and stay out of it
+        return null;
+    }
+
+    /// <summary>The pointer went from one item to another: only those two are painted again, not the whole panel.</summary>
+    private void InvalidateHover(string? from, string? to)
+    {
+        if (!IsHandleCreated) return;
+        if (HoverBox(from) is not { } old || HoverBox(to) is not { } now) { Invalidate(); return; }
+        if (!old.IsEmpty) Invalidate(Scale(old));
+        if (!now.IsEmpty) Invalidate(Scale(now));
     }
 
     // The panel without its title bar, in the compact layout: the rooms and, under them, the cards.
@@ -1346,6 +1559,7 @@ internal sealed partial class MonitorForm : Form
                 foreach (var i in VisibleAgents()) PaintCard(g, _agents[i], i);
                 if (ShowsTodo) OrgPaint.Card(g, OrgCardRect, _todo, false, null, _frame);
                 if (ShowsPc) PcPaint.Card(g, PcCardRect, _pc, _pcLimits, false, _frame, PcName);
+                if (ShowsMac) PaintMacCard(g, rest: true);
             }
             finally { (_hover, _hoverTask) = (hover, hoverTask); }
             return bmp;
@@ -1371,22 +1585,39 @@ internal sealed partial class MonitorForm : Form
         return bmp;
     }
 
-    private void PaintAll(Graphics g)
+    /// <param name="clipped">a repaint of one piece of the window (the refresh button's spin, the item the
+    /// pointer came to or left). What lies wholly outside that piece is not drawn at all; what is drawn is drawn as
+    /// before, so the piece comes out the same. A margin around each part covers its glow and outline.</param>
+    private void PaintAll(Graphics g, bool clipped = false)
     {
         var full = new RectangleF(0, 0, LogicalWidth, TotalHeight);
+        bool Shown(RectangleF part)
+        {
+            if (!clipped || g.IsVisible(part)) return true;
+            _leftOut++;
+            return false;
+        }
         using (var bg = new SolidBrush(Bg)) g.FillRectangle(bg, full);
         if (!Theme.Modern)
             using (var scan = new Pen(Color.FromArgb(6, 160, 180, 255)))
-                for (var y = 2; y < TotalHeight; y += 4) g.DrawLine(scan, 0, y, LogicalWidth, y);
+            {
+                // Only the lines that reach the piece (they are 4 apart and one wide).
+                var band = clipped ? g.VisibleClipBounds : full;
+                for (var y = 2; y < TotalHeight; y += 4)
+                    if (!clipped || y >= band.Top - 3 && y <= band.Bottom + 3) g.DrawLine(scan, 0, y, LogicalWidth, y);
+            }
         using (var path = Theme.Rounded(new RectangleF(1, 1, LogicalWidth - 2, TotalHeight - 2), 12))
         using (var pen = new Pen(Theme.Modern ? Theme.ModernEdge : Color.FromArgb(48, 58, 84), Theme.Modern ? 1f : 2f))
             g.DrawPath(pen, path);
 
-        PaintTitle(g);
-        PaintScene(g);
-        foreach (var i in VisibleAgents()) PaintCard(g, _agents[i], i);
-        if (ShowsTodo) OrgPaint.Card(g, OrgCardRect, _todo, _hover is "org" or "orginfo", _hoverTask, _frame, _hover == "orginfo");
-        if (ShowsPc) PcPaint.Card(g, PcCardRect, _pc, _pcLimits, _hover is "pc" or "pcinfo", _frame, PcName, _hover == "pcinfo");
+        if (Shown(new RectangleF(0, 0, LogicalWidth, TitleHeight))) PaintTitle(g);
+        if (!clipped || SceneBoxes().Any(box => g.IsVisible(RectangleF.Inflate(box, 4, 4)))) { _scenePaints++; PaintScene(g); }
+        else _leftOut++;
+        foreach (var i in VisibleAgents())
+            if (Shown(RectangleF.Inflate(CardRect(i), 12, 12))) { _cardPaints++; PaintCard(g, _agents[i], i); }
+        if (ShowsTodo && Shown(RectangleF.Inflate(OrgCardRect, 12, 12))) OrgPaint.Card(g, OrgCardRect, _todo, _hover is "org" or "orginfo", _hoverTask, _frame, _hover == "orginfo");
+        if (ShowsPc && Shown(RectangleF.Inflate(PcCardRect, 12, 12))) PcPaint.Card(g, PcCardRect, _pc, _pcLimits, _hover is "pc" or "pcinfo", _frame, PcName, _hover == "pcinfo", _hover);
+        if (ShowsMac && Shown(RectangleF.Inflate(MacCardRect, 12, 12))) PaintMacCard(g);
         PaintDrag(g);
     }
 
@@ -1740,6 +1971,7 @@ internal sealed partial class MonitorForm : Form
             var edge = plan.Side.X;
             if (HasCreative) { edge += CreativeWidth * plan.SideScale; sideCuts.Add(edge); }
             if (ShowsTodo) { edge += OrgWidth * plan.SideScale; sideCuts.Add(edge); }
+            if (ShowsPc && ShowsMac) { edge += PcWidth * plan.SideScale; sideCuts.Add(edge); }
             var sideBlocks = Blocks(plan.SideBox, new RectangleF(plan.Side.X, plan.SideBox.Y, plan.Side.Width, plan.SideBox.Height), sideCuts, BlockGap * plan.SideScale);
             sideBlocks = Align(sideBlocks);
             var sideIndex = 0;
@@ -1762,6 +1994,7 @@ internal sealed partial class MonitorForm : Form
             }
             if (ShowsTodo) { PaintOrgScene(g, SideRoom()); x += OrgWidth; }
             if (ShowsPc) PcPaint.Scene(g, SideRoom(), _pc, _pcHistory, _pcLimits, _frame, CurrentSky());
+            if (ShowsMac) PcPaint.MacScene(g, SideRoom(), _mac, _frame, CurrentSky());
             g.Restore(state);
             CutBlocks(g, plan.SideBox, sideBlocks);
         }
@@ -1783,7 +2016,15 @@ internal sealed partial class MonitorForm : Form
         var third = VoxelOffice.LogicalW / 3;
         var agents = _agents.ToList();
         var office = new[] { "codex", "claude", "antigravity" }.Select(id => agents.FindIndex(a => a.Id == id)).ToArray();
-        if (Voxel && office.All(i => i >= 0) && office.Any(i => SlotOf(i) >= 0))
+        // an animation tick paints one column of rooms at a time, and every column drew all the rooms (the
+        // other columns' clipped away). A room that stands wholly outside the piece being painted is left out.
+        bool Seen(RectangleF room)
+        {
+            if (_paintEverything || room.IsEmpty || g.IsVisible(RectangleF.Inflate(room, 3, 3))) return true;
+            _leftOut++;
+            return false;
+        }
+        if (Voxel && office.All(i => i >= 0) && office.Any(i => SlotOf(i) >= 0) && office.Any(i => Seen(RoomOf(i))))
         {
             _voxel.Render(g, new RectangleF(rooms[0].X, rooms[0].Y, rooms[0].Width * 3, rooms[0].Height), _agents, _frame, sky, [.. office.Select(i => Inner(RoomOf(i)))]);
             for (var station = 0; station < office.Length; station++)
@@ -1801,7 +2042,7 @@ internal sealed partial class MonitorForm : Form
             }
         }
         var creativeIndex = agents.FindIndex(a => a.Id == "creative");
-        if (creativeIndex >= 0 && RoomOf(creativeIndex) is { IsEmpty: false } studio)
+        if (creativeIndex >= 0 && RoomOf(creativeIndex) is { IsEmpty: false } studio && Seen(studio))
         {
             VoxelOffice.RenderCreativeAlcove(g, Inner(studio), agents[creativeIndex], _frame, sky);
             var state = g.Save();
@@ -1813,8 +2054,9 @@ internal sealed partial class MonitorForm : Form
             _sceneOrigin = null;
             g.Restore(state);
         }
-        if (ShowsTodo) PaintOrgScene(g, Inner(RoomOf(TodoItem)));
-        if (ShowsPc) PcPaint.Scene(g, Inner(RoomOf(PcItem)), _pc, _pcHistory, _pcLimits, _frame, sky);
+        if (ShowsTodo && Seen(RoomOf(TodoItem))) PaintOrgScene(g, Inner(RoomOf(TodoItem)));
+        if (ShowsPc && Seen(RoomOf(PcItem))) PcPaint.Scene(g, Inner(RoomOf(PcItem)), _pc, _pcHistory, _pcLimits, _frame, sky);
+        if (ShowsMac && Seen(RoomOf(MacItem))) PcPaint.MacScene(g, Inner(RoomOf(MacItem)), _mac, _frame, sky);
         foreach (var room in rooms) CutBlocks(g, room, [room]);
     }
 
@@ -1841,6 +2083,7 @@ internal sealed partial class MonitorForm : Form
             var cuts = new List<float> { SceneOrigin.X + third, SceneOrigin.X + 2 * third, SceneOrigin.X + VoxelOffice.LogicalW };
             if (ShowsTodo) cuts.Add(AgentsWidth - Margin);
             if (ShowsPc) cuts.Add(AgentsWidth - Margin + (ShowsTodo ? OrgWidth : 0));
+            if (ShowsMac) cuts.Add(AgentsWidth - Margin + (ShowsTodo ? OrgWidth : 0) + (ShowsPc ? PcWidth : 0));
             rowBlocks = Align(Blocks(r, r, cuts.Distinct(), BlockGap));
         }
         var blocked = Voxel && rowBlocks.Count >= 3;
@@ -1863,6 +2106,8 @@ internal sealed partial class MonitorForm : Form
             PaintOrgScene(g, blocked ? RowRoom(rowIndex++) : new RectangleF(AgentsWidth - Margin - OrgOverlap, SceneOrigin.Y, OrgWidth + OrgOverlap, SceneHeight - 6));
         if (ShowsPc)
             PcPaint.Scene(g, blocked ? RowRoom(rowIndex++) : new RectangleF(AgentsWidth - Margin - 1 + (ShowsTodo ? OrgWidth : 0), SceneOrigin.Y, PcWidth + 1, SceneHeight - 6), _pc, _pcHistory, _pcLimits, _frame, CurrentSky());
+        if (ShowsMac)
+            PcPaint.MacScene(g, blocked ? RowRoom(rowIndex++) : new RectangleF(AgentsWidth - Margin - 1 + (ShowsTodo ? OrgWidth : 0) + (ShowsPc ? PcWidth : 0), SceneOrigin.Y, MacWidth + 1, SceneHeight - 6), _mac, _frame, CurrentSky());
 
         if (!Voxel) // the voxel plate already carries the poster text
         {
@@ -2092,6 +2337,14 @@ internal sealed partial class MonitorForm : Form
             Theme.OnBaseline(g, freshness, font, stale || aged ? Theme.Amber : labelColor, x,
                 r.Y + (hasBoth ? InfoBaseline + InfoStep - 1 : InfoBaseline), width);
 
+            // A model's own limit goes on the right of the same line.
+            var modelRoom = 0f;
+            if (!hasBoth && agent.Quota.Windows.FirstOrDefault(w => w.Model is not null && (w.ResetsAt is null || w.ResetsAt > now)) is { } model)
+            {
+                var modelText = $"{model.Model!.ToUpperInvariant()} {model.UsedRounded}%";
+                modelRoom = Theme.TextWidth(g, modelText, font) + 10;
+                Theme.OnBaselineRight(g, modelText, font, model.UsedUp ? Theme.Red : labelColor, right, r.Y + InfoBaseline + InfoStep);
+            }
             if (agent.Quota.Resets is { } resets)
             {
                 var expiry = resets.NextExpiry(now);
@@ -2099,7 +2352,7 @@ internal sealed partial class MonitorForm : Form
                     : $"RESETS {resets.Available}" + (expiry is { } e ? $" · VENCE {e.LocalDateTime:dd/MM}" : "");
                 var ink = resets.Available > 0 ? Theme.Green : labelColor;
                 // When both quota rows use the available height, account reset counts are still in the card tooltip.
-                if (!hasBoth) Theme.OnBaseline(g, text, font, ink, x, r.Y + InfoBaseline + InfoStep, right - x);
+                if (!hasBoth) Theme.OnBaseline(g, text, font, ink, x, r.Y + InfoBaseline + InfoStep, right - x - modelRoom);
             }
         }
 
@@ -2162,7 +2415,7 @@ internal sealed partial class MonitorForm : Form
         else if (Theme.Modern)
         {
             var rowFont = Theme.Font("mono", 14f, FontStyle.Bold);
-            // Baselines 38 and 58: 4+ units above the pace tick's top (about row.Y + 62), per the Codex review.
+            // Baselines 38 and 58: 4+ units above the pace tick's top (about row.Y + 62).
             Theme.OnBaseline(g, "Usado", rowFont, soft, row.X, row.Y + 38);
             Theme.OnBaseline(g, "Restante", rowFont, soft, row.X, row.Y + 58);
             Theme.OnBaselineRight(g, used, font, usedColor, row.Right, row.Y + 38);
@@ -2630,7 +2883,7 @@ internal sealed partial class MonitorForm : Form
     private const float UnitRatio = 0.72f;   // capital units (H, MIN, D): about 3/4 of the digits' height
 
     /// <summary>
-    /// the numbers
+    /// Draws the numbers
     /// at one size in every card, the units smaller on the same baseline right after them, and a short gap between
     /// hours and minutes (the mono font's space was a whole digit wide). One size for "1d 4h", "15h 26min" and "44min";
     /// only a part that cannot fit steps the whole thing down. Words ("renovada", "sem dados") a step smaller.
@@ -2729,6 +2982,7 @@ internal sealed partial class MonitorForm : Form
         {
             if (agent.Quota.Windows.Count == 0) break;
             var w = agent.Quota.Find(kind);
+            if (w is null && kind == WindowKind.FiveHour && agent.Id == "claude") continue;   // plan without a 5-hour limit
             if (w is null) { lines.Add($"{label}: não informado por esta ferramenta"); continue; }
             var clock = w.ResetClock(now);
             lines.Add($"{label}: {w.UsedRounded}% usado ({w.RemainingPercent}% restante) · {w.ResetText(now)}" +
@@ -2742,7 +2996,7 @@ internal sealed partial class MonitorForm : Form
                           (w.PaceForecast(now) is { } forecast ? $" · {forecast}" : ""));
         }
         foreach (var w in agent.Quota.Windows.Where(w => w.Kind == WindowKind.Other))
-            lines.Add($"{w.Label}: {w.UsedRounded}% usado · {w.ResetText(now)}");
+            lines.Add($"{w.Label}: {w.UsedRounded}% usado · {w.ResetText(now)}" + (w.Model is null ? "" : " · só este modelo; os outros seguem pelo semanal"));
         lines.Add("");
         if (agent.Quota.UpdatedAt is { } at) lines.Add(ReadingLine.Full(at, now) + (agent.Id == "creative" && ReadingLine.FromPage(agent.Quota) ? $" · só muda quando você abre {CreditChoice.Label} na Central" : ""));
         if (agent.Id == "claude" && agent.Quota.UpdatedAt is { } sampled && now - sampled > ClaudeSampleAge)
@@ -2798,8 +3052,23 @@ internal sealed partial class MonitorForm : Form
             if (CardRect(i).Contains(p)) return $"card{i}";
         if (ShowsTodo && OrgCardRect.Contains(p)) return "org";
         if (ShowsTodo && OrgSceneRect.Contains(p)) return "orgscene";
-        if (ShowsPc && PcCardRect.Contains(p)) return "pc";
+        if (ShowsPc && PcCardRect.Contains(p))
+        {
+            var buttons = PcPaint.PcLayout(PcCardRect).Cells;
+            for (var i = 0; i < buttons.Length; i++)
+                if (buttons[i].Contains(p)) return "pc:" + PcPaint.PcLabels[i];
+            return "pc";
+        }
         if (ShowsPc && PcSceneRect.Contains(p)) return "pcscene";
+        if (ShowsMac)
+        {
+            if (RectangleF.Inflate(Theme.CardInfoRect(MacConfig.Name, MacCardRect), 4, 4).Contains(p)) return "macinfo";
+            var buttons = PcPaint.MacButtons(MacCardRect);
+            for (var b = 0; b < buttons.Length && b < MacActions.Ids.Length; b++)
+                if (buttons[b].Contains(p)) return "mac:" + MacActions.Ids[b];
+            if (MacCardRect.Contains(p)) return "mac";
+            if (MacSceneRect.Contains(p)) return "macscene";
+        }
         foreach (var box in SceneBoxes()) if (box.Contains(p)) return "scene";
         return null;
     }
@@ -2813,9 +3082,11 @@ internal sealed partial class MonitorForm : Form
         var hit = HitTest(e.Location);
         if (hit != _hover)
         {
+            var left = _hover;
             _hover = hit;
-            Cursor = IsButton(hit) || hit is "pc" or "pcscene" or "org" or "orgscene" || (hit?.StartsWith("card", StringComparison.Ordinal) ?? false) ? Cursors.Hand : Cursors.Default;
-            Invalidate();
+            Cursor = IsButton(hit) || hit is "pc" or "pcscene" or "org" or "orgscene" || (hit?.StartsWith("card", StringComparison.Ordinal) ?? false)
+                || hit?.StartsWith("pc:", StringComparison.Ordinal) == true || hit == "macscene" || (hit?.StartsWith("mac:", StringComparison.Ordinal) ?? false) ? Cursors.Hand : Cursors.Default;
+            InvalidateHover(left, hit);   // was the whole panel, rooms included, at every item the pointer crossed
         }
         // On the routine card the row under the pointer lights up: it is the one a click will check.
         var task = hit == "org" ? OrgPaint.TaskAt(OrgCardRect, _todo, ToLogical(e.Location)) : null;
@@ -2869,6 +3140,12 @@ internal sealed partial class MonitorForm : Form
             "hide" => "Minimizar para a bandeja",
             "pin" => Pinned ? "Desafixar do topo" : "Manter sempre visível",
             "scene" => CurrentSky().Describe(),
+            "pc:Limpar" => "Revisar arquivos nas pastas autorizadas no disco de revisão",
+            "pc:Sistema" => "Abrir informações do sistema no Windows",
+            "pc:Processos" => "Ver os processos que mais usam CPU, GPU e memória",
+            "pc:Energia" => "Abrir as opções de energia do Windows",
+            { } m when m.StartsWith("mac:", StringComparison.Ordinal) => MacActions.Tip(m[4..]),
+            "macscene" => MacActions.Tip("t3"),
             // the cards no longer pour their details into a tooltip; the "?" opens an organized sheet.
             _ => null
         };
@@ -2887,7 +3164,7 @@ internal sealed partial class MonitorForm : Form
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (_hover is not null) { _hover = null; Invalidate(); }
+        if (_hover is { } left) { _hover = null; InvalidateHover(left, null); }
         UpdateTip(null);
     }
 
@@ -2953,6 +3230,7 @@ internal sealed partial class MonitorForm : Form
     private InfoSheet? SheetFor(string? hit) => hit switch
     {
         "pcinfo" => InfoSheets.Computer(_pc, PcName),
+        "macinfo" => PcPaint.MacSheet(_mac),
         "orginfo" => InfoSheets.Routine(_todo),
         _ when hit is not null && hit.StartsWith("info", StringComparison.Ordinal) &&
                int.TryParse(hit.AsSpan(4), out var i) && i >= 0 && i < _agents.Count => InfoSheets.Agent(_agents[i], ClaudeSampleAge),
@@ -2962,6 +3240,7 @@ internal sealed partial class MonitorForm : Form
     private RectangleF? InfoIconFor(string hit) => hit switch
     {
         "pcinfo" => Theme.CardInfoRect(PcName, PcCardRect),
+        "macinfo" => Theme.CardInfoRect(MacConfig.Name, MacCardRect),
         "orginfo" => Theme.CardInfoRect("Rotina", OrgCardRect),
         _ when hit.StartsWith("info", StringComparison.Ordinal) && int.TryParse(hit.AsSpan(4), out var i) && i >= 0 && i < _agents.Count
             => Theme.CardInfoRect(_agents[i].Name, CardRect(i)),
@@ -2978,7 +3257,7 @@ internal sealed partial class MonitorForm : Form
 
     /// <summary>Whether a click at that point of the footer does something (the pointer becomes a hand).</summary>
     public bool FooterHot(PointF point) =>
-        Compact(() => CardOf(HitTest(new PointF(BodyRect.X + point.X, BodyRect.Y + point.Y))) is { } hit && (hit.StartsWith("card", StringComparison.Ordinal) || hit is "org" or "pc" or "orgscene" or "pcscene"));
+        Compact(() => CardOf(HitTest(new PointF(BodyRect.X + point.X, BodyRect.Y + point.Y))) is { } hit && (hit.StartsWith("card", StringComparison.Ordinal) || hit.StartsWith("pc:", StringComparison.Ordinal) || hit.StartsWith("mac:", StringComparison.Ordinal) || hit is "org" or "pc" or "orgscene" or "pcscene"));
     // (A "?" belongs to its card: a click there does what the card does.)
 
     private void StepCredits(int step)
@@ -3019,7 +3298,20 @@ internal sealed partial class MonitorForm : Form
         foreach (var item in Slots)
         {
             if (item >= 0) yield return ("card" + item, $"{_agents[item].Name}: {Details(_agents[item]).Split('\n')[0]}", CardRect(item));
-            else if (item == PcItem) yield return ("pc", "Computador", PcCardRect);
+            else if (item == PcItem)
+            {
+                yield return ("pc", "Computador", PcCardRect);
+                var cells = PcPaint.PcLayout(PcCardRect).Cells;
+                for (var i = 0; i < cells.Length; i++)
+                    yield return ("pc:" + PcPaint.PcLabels[i], PcName + ": " + PcPaint.PcLabels[i], cells[i]);
+            }
+            else if (item == MacItem)
+            {
+                yield return ("mac", MacConfig.Name, MacCardRect);
+                var buttons = PcPaint.MacButtons(MacCardRect);
+                for (var b = 0; b < buttons.Length && b < MacActions.Ids.Length; b++)
+                    yield return ("mac:" + MacActions.Ids[b], $"{MacConfig.Name}: {MacActions.Label(MacActions.Ids[b])}", buttons[b]);
+            }
             else
             {
                 yield return ("org", "Rotina", OrgCardRect);
@@ -3053,6 +3345,7 @@ internal sealed partial class MonitorForm : Form
     {
         "orginfo" => "org",
         "pcinfo" => "pc",
+        "macinfo" => "mac",
         { } h when h.StartsWith("info", StringComparison.Ordinal) => "card" + h[4..],
         _ => hit
     };
@@ -3086,6 +3379,14 @@ internal sealed partial class MonitorForm : Form
             TodoToggleRequested?.Invoke(hit[8..]);
             return;
         }
+        if (hit.StartsWith("pc:", StringComparison.Ordinal)) { PcActionRequested?.Invoke(hit[3..]); return; }
+        if (hit.StartsWith("mac:", StringComparison.Ordinal))
+        {
+            MacActionRequested?.Invoke(hit[4..]);
+            return;
+        }
+        if (hit == "macscene") { MacActionRequested?.Invoke("t3"); return; }   // the Mac's room opens its T3
+        if (hit == "mac") return;   // the card itself does nothing: its buttons do
         switch (hit)
         {
             case "close":

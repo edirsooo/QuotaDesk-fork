@@ -186,14 +186,19 @@ internal static class CleanupChecks
             chosen = [cache, proxyItem];
             plan = CleanupSender.Plan(chosen, DateTime.Now);
             Check("plano: sem Lixeira, avisa e vai para a pasta de revisão", plan.Count == 1 && !plan[0].Recycle && plan[0].Why is not null && plan[0].ReviewFolder.StartsWith(review));
+            var localPc = CleanupSender.ReviewPlan(chosen, DateTime.Today, new() { [cache.Volume] = Path.GetPathRoot(review)! });
+            Check("Pc: seleção sempre vai à revisão datada", localPc.Count == 1 && !localPc[0].Recycle &&
+                localPc[0].ReviewFolder == Path.Combine(review, DateTime.Today.ToString("yyyy-MM-dd")) && localPc[0].Bytes == chosen.Sum(i => i.Bytes));
+            Check("Pc: outro disco fica no lugar", CleanupSender.ReviewPlan(chosen, DateTime.Today, new() { [cache.Volume] = "" }).All(p => !p.Recycle && p.Root.Length == 0));
+            if (string.Equals(Path.GetPathRoot(A), Path.GetPathRoot(review), StringComparison.OrdinalIgnoreCase)) plan = localPc;
             report = CleanupSender.Send(chosen, status, plan, null, CancellationToken.None, IntPtr.Zero);
             var day = plan[0].ReviewFolder;
             var rootLen = Path.GetPathRoot(A)!.Length;
             Check("movidos mantendo o caminho relativo ao disco", report.Moved == 3 && File.Exists(Path.Combine(day, cfa[rootLen..])) && File.Exists(Path.Combine(day, proxy[rootLen..])) && !File.Exists(cfa),
                 $"{report.Moved} movidos, {report.Failed} falhas");
-            var note = Path.Combine(day, "_O QUE ESTÁ AQUI.txt");
+            var note = Path.Combine(day, "LEIA-ME.txt");
             var lines = File.Exists(note) ? File.ReadAllLines(note) : [];
-            Check("uma linha por item em '_O QUE ESTÁ AQUI.txt'", lines.Length == 2 && lines.Any(l => l.Contains("Media Cache Files")) && lines.Any(l => l.Contains("Proxies")), $"{lines.Length} linhas");
+            Check("uma linha por item em 'LEIA-ME.txt'", lines.Length == 2 && lines.Any(l => l.Contains("Media Cache Files")) && lines.Any(l => l.Contains("Proxies")), $"{lines.Length} linhas");
         }
         finally { CleanupSender.ForceReviewForTests = false; CleanupSender.ReviewRootForTests = null; }
 
@@ -218,8 +223,8 @@ internal static class CleanupChecks
             Check("envio recusa arquivo através de junção", report.Skipped == 1 && report.Lines[0].Why.Contains("atalho") && File.Exists(outside), report.Lines.FirstOrDefault()?.Why ?? "");
         }
 
-        // ---- the title-bar bin: deletes only what was measured (item 1)
-        var bin = Path.Combine(T, "teste LIXEIRA");
+        // ---- the title-bar bin: deletes only what was measured
+        var bin = Path.Combine(T, CleanupPlaces.ReviewName);
         Make(@"2026-11-20\velho.txt", 10, root: bin);
         var measured = DiskCleanup.Take(bin);
         var late = Make(@"2026-11-20\chegou-depois.txt", 10, DateTime.UtcNow, bin);
@@ -228,7 +233,7 @@ internal static class CleanupChecks
         Check("a subpasta com arquivo novo fica", Directory.Exists(Path.Combine(bin, "2026-11-20")));
         if (linked)
         {
-            var binLink = Path.Combine(T, "atalho LIXEIRA");
+            var binLink = Path.Combine(T, "atalho-lixeira");
             if (Junction(binLink, bin)) Check("lixeira do título recusa pasta que é junção", DiskCleanup.FolderProblem(binLink) is not null);
         }
         SwappedTwin(Check);
@@ -262,7 +267,7 @@ internal static class CleanupChecks
     private static void SwappedTwin(Action<string, bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "QuotaDesk-limpeza-id-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
-        var bin = Path.Combine(root, "teste LIXEIRA");
+        var bin = Path.Combine(root, CleanupPlaces.ReviewName);
         Directory.CreateDirectory(bin);
         var path = Path.Combine(bin, "medido.bin");
         var twin = Path.Combine(root, "gemeo.bin");
@@ -298,7 +303,7 @@ internal static class CleanupChecks
     private static void NoIdentity(List<string> log, Action<string, bool, string> check)
     {
         var root = Path.Combine(Path.GetTempPath(), "QuotaDesk-limpeza-semid-" + DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"));
-        var bin = Path.Combine(root, "teste LIXEIRA");
+        var bin = Path.Combine(root, CleanupPlaces.ReviewName);
         var path = Path.Combine(bin, "sub", "sem-id.bin");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllBytes(path, new byte[32]);
@@ -464,7 +469,7 @@ internal static class CleanupChecks
     }
 
     /// <summary>
-    /// Item 4: protected staging DACL (no inherited ACEs), persistent journal before stage,
+    /// Protected staging DACL (no inherited ACEs), persistent journal before stage,
     /// no-ACL volume fallback to review folder, PutBack collision keeps new file and leaves staged copy recoverable.
     /// </summary>
     private static void JournalAndCollisionChecks(List<string> log, Action<string, bool, string> check)
@@ -541,9 +546,14 @@ internal static class CleanupChecks
                 };
                 try
                 {
+                    var opens = CleanupSender.JournalOpens;
                     var repCol = CleanupSender.SendAsync([item], status, CleanupSender.Plan([item], DateTime.Now), null, cts.Token, IntPtr.Zero).GetAwaiter().GetResult();
+                    opens = CleanupSender.JournalOpens - opens;
                     var origText = File.Exists(f1) ? File.ReadAllText(f1) : "";
                     var jText = File.Exists(jPath) ? File.ReadAllText(jPath) : "";
+                    // the whole send (stage, put-back and its collision) opens the journal once, and lets go of it.
+                    var jLines = jText.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+                    check("Lixeira: um envio abre o registro uma vez para todas as suas linhas e o solta no fim", opens == 1 && jLines >= 3, $"{opens} aberturas, {jLines} linhas");
                     check("Lixeira: colisão no retorno preserva arquivo novo na origem e mantém cópia recuperável registrada",
                         origText == "novo-arquivo-no-lugar" && File.Exists(stagedHit) && repCol.Lines.Any(l => l.Why.Contains("recuperável", StringComparison.Ordinal)) &&
                         jText.Contains("stage-pending", StringComparison.Ordinal) && jText.Contains("putback-collision", StringComparison.Ordinal),
@@ -556,7 +566,7 @@ internal static class CleanupChecks
     }
 
     /// <summary>
-    /// a send cut in the middle leaves files in the intermediate folder. The journal (with ".1" and broken
+    /// A send cut in the middle leaves files in the intermediate folder. The journal (with ".1" and broken
     /// lines) offers only what can really come back, the click gives it back without covering anything, and the send's
     /// task only ends after its put-back.
     /// </summary>
@@ -648,6 +658,66 @@ internal static class CleanupChecks
                     && CleanupSender.WriteJournal("giro", "review-ok", "depois", "depois", null, 1) && File.ReadAllText(journal).Contains("yyyy", StringComparison.Ordinal), "");
             CleanupSender.JournalMax = max;
 
+            // while a send runs the journal stays open between its lines. Each line is in the file when
+            // WriteJournal returns (another reader sees it), the journal still turns, a refusal is still a refusal, and
+            // nothing is held once the send is over.
+            // Another program (the antivirus, the indexer) may be looking at a file just written: an opening that it
+            // would refuse is tried again for a moment. Null when it never came.
+            FileStream? Open(FileAccess access, FileShare share)
+            {
+                for (var clock = Stopwatch.StartNew(); ;)
+                {
+                    try { return new FileStream(journal, FileMode.Open, access, share); }
+                    catch (IOException) when (clock.ElapsedMilliseconds < 3000) { Thread.Sleep(50); }
+                    catch (IOException) { return null; }
+                }
+            }
+            string Shared()
+            {
+                using var stream = Open(FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (stream is null) return "";
+                using var reader = new StreamReader(stream);
+                return reader.ReadToEnd();
+            }
+            bool Line(string origin) => CleanupSender.WriteJournal("aberto", "review-ok", origin, "destino", null, 1);
+            bool Has(string origin) => Shared().Contains("\"" + origin + "\"", StringComparison.Ordinal);
+            var opens = CleanupSender.JournalOpens;
+            using (CleanupSender.KeepJournalOpen())
+            {
+                var each = true;
+                for (var i = 0; i < 40; i++) each &= Line("linha " + i) && Has("linha " + i);
+                check("registro: num envio, 40 linhas abrem o arquivo uma vez e cada uma já está nele na volta", each && CleanupSender.JournalOpens == opens + 1, $"{CleanupSender.JournalOpens - opens} aberturas");
+                bool taken;
+                try { using var other = new FileStream(journal, FileMode.Open, FileAccess.Write, FileShare.Read); taken = true; }
+                catch (IOException) { taken = false; }
+                check("registro: durante o envio, outro programa não grava no meio das linhas", !taken, "");
+                using (CleanupSender.KeepJournalOpen()) Line("dentro");
+                check("registro: dois envios juntos usam a mesma abertura, que dura até o último", Line("fora") && Has("dentro") && Has("fora") && CleanupSender.JournalOpens == opens + 1, $"{CleanupSender.JournalOpens - opens} aberturas");
+                CleanupSender.FailJournalForTests = true;
+                var refused = !Line("recusada");
+                CleanupSender.FailJournalForTests = false;
+                check("registro: recusa de teste continua valendo com ele aberto", refused && !Has("recusada"), "");
+                CleanupSender.JournalMax = 600;
+                Turn();
+                CleanupSender.JournalMax = max;
+                var turned = Shared() + File.ReadAllText(journal + ".1");
+                check("registro: aberto, continua girando ao passar do tamanho", !turned.Contains("\"linha 3\"", StringComparison.Ordinal) && !turned.Contains("\"origem 5\"", StringComparison.Ordinal)
+                    && turned.Contains("\"origem 59\"", StringComparison.Ordinal) && Line("depois do giro") && Has("depois do giro"), $"{turned.Length} caracteres");
+            }
+            bool free;
+            using (var alone = Open(FileAccess.ReadWrite, FileShare.None)) free = alone is not null;
+            check("registro: terminado o envio, o arquivo não fica preso", free && Has("depois do giro"), "");
+            opens = CleanupSender.JournalOpens;
+            check("registro: fora de um envio, cada linha abre e fecha como antes", Line("avulsa 1") && Line("avulsa 2") && CleanupSender.JournalOpens == opens + 2 && Has("avulsa 2"), "");
+            using (CleanupSender.KeepJournalOpen())
+            {
+                // Held by another program before the first line: the line is refused (the caller then leaves the user's file where it is).
+                bool? written = null;
+                using (var holder = Open(FileAccess.Read, FileShare.None)) if (holder is not null) written = Line("preso");
+                check("registro: preso por outro programa, a linha é recusada e a seguinte volta a gravar", written is null || written == false && Line("solto") && Has("solto") && !Has("preso"),
+                    written is null ? "não conferido: outro programa estava com o arquivo" : "");
+            }
+
             // The intermediate folder of a cut send is never offered for cleaning, loose or inside a render's folder.
             var scanRoot = Path.Combine(root, "varredura");
             foreach (var rel in new[] { @"Projeto\_render_v\seg_0001.tmp", $@"Projeto\_render_v\{CleanupSender.StagingPrefix}a1\seg_0002.tmp", $@"Projeto\{CleanupSender.StagingPrefix}a2\solto.cfa" })
@@ -718,7 +788,7 @@ internal static class CleanupChecks
     }
 
     /// <summary>
-    /// Item 24: a new batch of finds lays out again only the groups that changed. Two groups of 1 000
+    /// A new batch of finds lays out again only the groups that changed. Two groups of 1 000
     /// lines each; the second batch is equal in the first group and has one more line in the second.
     /// </summary>
     private static void ListKeepsUnchangedGroups(Action<string, bool, string> check)
@@ -737,7 +807,7 @@ internal static class CleanupChecks
         check("lista: lote igual não refaz nenhuma linha", same == (2, 0), $"{same.Reused} grupos mantidos, {same.Relaid} linhas refeitas");
         check("lista: lote novo refaz só o grupo que mudou", list.Reused == 1 && list.Relaid == 1 + 1001, $"{list.Reused} grupos mantidos, {list.Relaid} linhas refeitas");
 
-        // Item 24: A and C change while large group B in the middle stays untouched; focus, selection and scroll keep.
+        // A and C change while large group B in the middle stays untouched; focus, selection and scroll keep.
         var midItems = Enumerable.Range(0, 1040).Select(i => new CleanupItem { Kind = CleanupKinds.Premiere, Path = $"m{i}" }).ToList();
         List<CleanupList.Group> Three(int outerCount) =>
         [
@@ -753,13 +823,13 @@ internal static class CleanupChecks
         midList.ScrollOffsetForTests = 700;
         var scrollBefore = midList.ScrollOffsetForTests;
         midList.SetGroups(Three(12));
-        check("lista (item 24): A e C mudam com B grande no meio mantendo B, foco, seleção e rolagem",
+        check("lista: A e C mudam com B grande no meio mantendo B, foco, seleção e rolagem",
             midList.Reused == 1 && midList.Relaid == (1 + 12) + (1 + 12) &&
             midList.Current?.Item == targetItem && targetItem.Checked && midList.ScrollOffsetForTests > scrollBefore,
             $"reused={midList.Reused}, relaid={midList.Relaid}, scroll={scrollBefore}->{midList.ScrollOffsetForTests}");
     }
 
-    /// <summary>No intermediate folder of the Recycle Bin send (item 4) is left anywhere under <paramref name="root"/>.</summary>
+    /// <summary>No intermediate folder of the Recycle Bin send is left anywhere under <paramref name="root"/>.</summary>
     private static bool NoStaging(string root) =>
         !Directory.Exists(root) || !Directory.EnumerateDirectories(root, CleanupSender.StagingPrefix + "*", SearchOption.AllDirectories).Any();
 
@@ -818,11 +888,11 @@ internal static class CleanupChecks
             string.Join("; ", report.Lines.Where(l => l.Outcome != SendOutcome.Recycled).Take(3).Select(l => l.Why)));
         check("envio real: os arquivos saíram da pasta", files.All(p => !File.Exists(p)), "");
         check("envio real: o vídeo final ficou", File.Exists(Path.Combine(realRoot, @"Projeto\Projeto final.mp4")), "");
-        // Item 4: each file went through its own intermediate folder, and none is left behind.
+        // Each file went through its own intermediate folder, and none is left behind.
         check("envio real: as pastas intermediárias da Lixeira foram removidas", NoStaging(realRoot), "");
         check("envio real: o relatório mostra o caminho original", report.Lines.Where(l => l.Outcome == SendOutcome.Recycled).All(l => files.Contains(l.Path, StringComparer.OrdinalIgnoreCase)), "");
 
-        // ---- case 1b (Lote 1 / item 4): Windows Shell "Restaurar" on a sentinel returns it to _QuotaDesk-lixeira-* matching the journal.
+        // ---- case 1b: Windows Shell "Restaurar" on a sentinel returns it to _QuotaDesk-lixeira-* matching the journal.
         var sentRoot = Path.Combine(Path.GetTempPath(), "qd-limpeza-sentinela-" + tag);
         var sentTag = "qdsent_" + tag.Replace("-", "");
         var sentFile = Path.Combine(sentRoot, $@"Projeto\_render_cortes\{sentTag}_sentinel.tmp");

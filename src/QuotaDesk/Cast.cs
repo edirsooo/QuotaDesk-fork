@@ -4,9 +4,9 @@ namespace AIUsageMonitor;
 
 /// <summary>
 /// Which characters sit in the rooms.
-/// - "personal": extra characters (present only in the local personal build).
-/// - "female": voxel chibi female cast (embedded as alt-voxel-*.png; default in Community/Pro).
-/// - "male": voxel chibi male cast (embedded as male-voxel-*.png; selectable in all editions).
+/// - "personal": extra characters.
+/// - "female": voxel chibi female cast (embedded as alt-voxel-*.png).
+/// - "male": voxel chibi male cast (embedded as male-voxel-*.png).
 /// </summary>
 internal static class Cast
 {
@@ -25,9 +25,7 @@ internal static class Cast
     private static readonly Lazy<IReadOnlyList<string>> AvailableList = new(() =>
     {
         var list = new List<string>();
-#if !PRO && !COMMUNITY && !SALE
         if (HasPersonal.Value) list.Add(Personal);
-#endif
         if (HasFemale.Value) list.Add(Female);
         if (HasMale.Value) list.Add(Male);
         if (list.Count == 0) list.Add(Female);
@@ -102,29 +100,10 @@ internal static class Cast
         Set(list[(idx + 1) % list.Count]);
     }
 
-    /// <summary>
-    /// Opens an embedded picture. When built with SEALED_ART, embedded sprites are stored scrambled and unscrambled
-    /// here on read. Open-source Community builds read plain PNG streams directly.
-    /// </summary>
+    /// <summary>Opens an embedded picture stream.</summary>
     public static Stream Open(Assembly assembly, string resource)
     {
-        var stream = assembly.GetManifestResourceStream(resource)!;
-#if SEALED_ART
-        using (stream)
-        {
-            var data = new byte[stream.Length];
-            stream.ReadExactly(data);
-            var state = 0x9E3779B9u ^ (uint)data.Length;
-            for (var i = 0; i < data.Length; i++)
-            {
-                state ^= state << 13; state ^= state >> 17; state ^= state << 5;
-                data[i] ^= (byte)(state >> 11);
-            }
-            return new MemoryStream(data, writable: false);
-        }
-#else
-        return stream;
-#endif
+        return assembly.GetManifestResourceStream(resource)!;
     }
 
     /// <summary>The embedded resource for a pose file according to the active cast (with safe fallback).</summary>

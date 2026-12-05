@@ -2,13 +2,13 @@ namespace AIUsageMonitor;
 
 /// <summary>
 /// Phase 0 proof window, now a thin frame around <see cref="CentralT3Host"/>, the same control the
-/// Central's T3 tab uses: one place for the filters, the watch and the profile. Personal build only ("--t3-probe").
+/// Central's T3 tab uses: one place for the filters, the watch and the profile. Diagnostic mode ("--t3-probe").
 /// </summary>
 internal sealed class CentralT3Probe : DarkForm
 {
     private readonly Label _status = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, ForeColor = Theme.Label, AutoEllipsis = true };
     private readonly Button _pair = new() { Text = "Tela de pareamento", FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, Cursor = Cursors.Hand, AutoSize = true };
-    private readonly CentralT3Host _t3 = new() { Dock = DockStyle.Fill, ShowClassicButton = false };
+    private readonly CentralT3Host _t3 = new() { Dock = DockStyle.Fill };
 
     public CentralT3Probe() : base("T3 Code · prova")
     {

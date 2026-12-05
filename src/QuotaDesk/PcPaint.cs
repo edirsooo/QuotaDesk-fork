@@ -119,7 +119,7 @@ internal static class PcPaint
 
     // ---------------------------------------------------------------- panel card
 
-    public static void Card(Graphics g, RectangleF r, PcSnapshot? pc, PcLimits limits, bool hovered, int frame, string name = "PC", bool infoHot = false)
+    public static void Card(Graphics g, RectangleF r, PcSnapshot? pc, PcLimits limits, bool hovered, int frame, string name = "PC", bool infoHot = false, string? hotButton = null)
     {
         Theme.PaintCardFrame(g, r, Accent, hovered);
         Glyph(g, new RectangleF(r.X + 18, r.Y + 20, 44, 44), Accent);
@@ -129,6 +129,9 @@ internal static class PcPaint
         var pulse = pc?.Verdict is PcVerdict.Rendering or PcVerdict.Limit ? (float)(0.5 + 0.5 * Math.Sin(frame * 0.45)) : 0;
         Theme.PaintCardStatus(g, Theme.CardStatusBounds(r), status, Accent, dot, pulse, Theme.CardSurface(hovered));
         using (var line = new Pen(Line, Theme.Modern ? 1f : 2f)) g.DrawLine(line, r.X + 18, r.Y + Theme.CardRuleY, r.Right - 18, r.Y + Theme.CardRuleY);
+        var layout = PcLayout(r);
+        for (var i = 0; i < layout.Cells.Length; i++)
+            MacButton(g, layout.Cells[i], PcLabels[i], hotButton == "pc:" + PcLabels[i], layout.Font);
         r = Theme.Lifted(r);   // the body sits higher in the modern panel (Theme.BodyLift)
 
         var x = r.X + 20;
@@ -138,8 +141,8 @@ internal static class PcPaint
             Text(g, "lendo o computador…", Theme.Font("mono", 12.5f), Theme.Label, x, r.Y + 112);
             return;
         }
-        var y = r.Y + 107;
-        const float step = 23.5f;
+        var y = r.Y + MacTop;
+        const float step = 19;
         // every bar ends at the same x (CPU/GPU used to be ~20 px longer than RAM and the drives): the value
         // column is as wide as the widest value of this reading.
         var ramText = $"{PcText.Gb(pc.RamUsedGb)}/{pc.RamTotalGb:0} GB";
@@ -165,6 +168,266 @@ internal static class PcPaint
             y += step;
         }
         TaskBox(g, Theme.FooterBox(r), pc, frame);
+    }
+
+    // ---------------------------------------------------------------- Mac card
+
+    /// <summary>Silver, apart from the computer's cyan: the two machines side by side are told apart at a glance.</summary>
+    public static readonly Color MacAccent = Color.FromArgb(190, 202, 228);
+    // readings a little closer together so the buttons get air between them and around them.
+    private const float MacTop = 99, MacStep = 17, MacControlsTop = 172;
+    /// <summary>Space between the card's buttons, side by side and between the two rows.</summary>
+    public const float MacButtonGap = 8, MacRowGap = 8;
+
+    /// <summary>Mac glyph: a wide low silver box seen from the front, its light on while it answers.</summary>
+    public static void MacGlyph(Graphics g, RectangleF box, Color color, bool on)
+    {
+        using (var tile = Theme.Rounded(box, 9))
+        {
+            using var fill = new SolidBrush(Color.FromArgb(14, 20, 32));
+            g.FillPath(fill, tile);
+            using var pen = new Pen(Color.FromArgb(150, color), Math.Max(1.2f, box.Width / 22f));
+            g.DrawPath(pen, tile);
+        }
+        var body = new RectangleF(box.X + box.Width * 0.18f, box.Y + box.Height * 0.38f, box.Width * 0.64f, box.Height * 0.3f);
+        using (var top = new SolidBrush(Theme.Mix(color, Color.White, 0.35f)))
+        using (var path = Theme.Rounded(new RectangleF(body.X, body.Y - 3, body.Width, 6), 3)) g.FillPath(top, path);
+        using (var front = new SolidBrush(Theme.Mix(color, Color.FromArgb(14, 20, 32), 0.15f)))
+        using (var path = Theme.Rounded(body, 3)) g.FillPath(front, path);
+        using var light = new SolidBrush(on ? Theme.Green : Color.FromArgb(60, 66, 84));
+        g.FillEllipse(light, body.Right - body.Height * 0.55f, body.Y + body.Height * 0.32f, body.Height * 0.34f, body.Height * 0.34f);
+    }
+
+    /// <summary>
+    /// The card's controls under the readings, in <see cref="MacActions.Ids"/> order: Tela, Terminal, Arquivos, Processos on
+    /// the first row; Atualizar, Limpar and the "Abrir no login" box (two cells wide) on the second.
+    /// </summary>
+    public static readonly string[] PcLabels = ["Limpar", "Sistema", "Processos", "Energia"];
+    public static (RectangleF[] Cells, Font Font) PcLayout(RectangleF card)
+    {
+        var r = Theme.Lifted(card);
+        var width = r.Width - 32 - 3 * MacButtonGap;
+        var equal = width / 4;
+        var size = MacButtonFont(card).Size;
+        float[] needed;
+        Font font;
+        do
+        {
+            font = Theme.Font("mono", size, FontStyle.Bold);
+            needed = PcLabels.Select(label => Theme.TextWidth(MacMeasure, label, font) + MacButtonPadding).ToArray();
+            size -= 0.5f;
+        } while (needed.Sum() > width && size >= 6);
+        var spare = (width - needed.Sum()) / 4;
+        var left = r.Left + 16;
+        var cells = new RectangleF[4];
+        for (var i = 0; i < cells.Length; i++)
+        {
+            var w = needed.Max() <= equal ? equal : needed[i] + spare;
+            cells[i] = new RectangleF(left, r.Y + MacControlsTop + 19 + MacRowGap, w, 19);
+            left += w + MacButtonGap;
+        }
+        return (cells, font);
+    }
+
+    public static RectangleF[] MacButtons(RectangleF card) => MacButtonLayout(card).Cells;
+
+    /// <summary>The one letter size of the card's buttons and box (all the same, whatever the card's width).</summary>
+    public static Font MacButtonFont(RectangleF card) => Theme.Font("mono", MacButtonLayout(card).Size, FontStyle.Bold);
+
+    /// <summary>Free space left inside each button, both sides together, at the least.</summary>
+    public const float MacButtonPadding = 8;
+    private const float MacCheckSpace = 31;   // the box, the space after it and the margin at the end of "Abrir no login"
+    private static readonly Graphics MacMeasure = Graphics.FromImage(new Bitmap(1, 1));
+    private static (float Width, bool Modern, (RectangleF[] Cells, float Size) Layout)? _macLayout;
+
+    /// <summary>
+    /// "mais espaço entre os botões": 8 px between them and between the rows. Equal cells while every name
+    /// fits at a good size (wide card); on a narrow card each row is shared by the width of its names instead, so no
+    /// name ever spills over its button. One letter size for the whole card.
+    /// </summary>
+    private static (RectangleF[] Cells, float Size) MacButtonLayout(RectangleF card)
+    {
+        var r = Theme.Lifted(card);
+        var (x, right) = (r.X + 16, r.Right - 16);
+        var top = r.Y + MacControlsTop;
+        const float height = 19;
+        if (_macLayout is { } cached && cached.Width == card.Width && cached.Modern == Theme.Modern)
+            return (cached.Layout.Cells.Select(c => new RectangleF(c.X - cached.Layout.Cells[0].X + x, c.Y - cached.Layout.Cells[0].Y + top, c.Width, c.Height)).ToArray(), cached.Layout.Size);
+
+        var rows = new[] { MacActions.Ids[..4], MacActions.Ids[4..] };
+        float Need(string id, float size) =>
+            Theme.TextWidth(MacMeasure, MacActions.Label(id), Theme.Font("mono", size, FontStyle.Bold)) + (id == "login" ? MacCheckSpace : MacButtonPadding);
+        var width = (right - x - MacButtonGap * 3) / 4;
+        float[] Equal(int row) => row == 0 ? [width, width, width, width] : [width, width, width * 2 + MacButtonGap];
+        float[]? Shared(int row, float size)
+        {
+            var need = rows[row].Select(id => Need(id, size)).ToArray();
+            var spare = right - x - MacButtonGap * (need.Length - 1) - need.Sum();
+            return spare < 0 ? null : need.Select(n => n + spare / need.Length).ToArray();
+        }
+        (float[][] Widths, float Size)? pick = null;
+        for (var size = 10f; size >= 9f && pick is null; size -= 0.5f)
+            if (rows.Select((ids, row) => ids.Select((id, i) => Need(id, size) <= Equal(row)[i]).All(ok => ok)).All(ok => ok))
+                pick = ([Equal(0), Equal(1)], size);
+        for (var size = 10f; size >= 7.5f && pick is null; size -= 0.5f)
+            if (Shared(0, size) is { } a && Shared(1, size) is { } b) pick = ([a, b], size);
+        pick ??= ([Equal(0), Equal(1)], 7.5f);
+
+        var cells = new List<RectangleF>();
+        for (var row = 0; row < 2; row++)
+        {
+            var left = x;
+            foreach (var w in pick.Value.Widths[row])
+            {
+                cells.Add(new RectangleF(left, top + row * (height + MacRowGap), w, height));
+                left += w + MacButtonGap;
+            }
+        }
+        var layout = (cells.ToArray(), pick.Value.Size);
+        _macLayout = (card.Width, Theme.Modern, layout);
+        return layout;
+    }
+
+    public static void MacCard(Graphics g, RectangleF r, MacState mac, bool hovered, int frame, string? hotButton = null, bool infoHot = false, bool? loginOn = null)
+    {
+        Theme.PaintCardFrame(g, r, MacAccent, hovered);
+        MacGlyph(g, new RectangleF(r.X + 18, r.Y + 20, 44, 44), MacAccent, mac.Online == true);
+        Theme.PaintCardTitle(g, MacConfig.Name, r, infoHot);
+        var pc = mac.Pc;
+        var (status, dot) = mac.Online switch
+        {
+            null => ("Lendo", Theme.TextFaint),
+            false => ("Offline", Theme.Red),
+            _ when pc is null => ("Online · sem leitura", Theme.Amber),
+            _ => (Theme.CardStatusLabel(pc.VerdictLabel), VerdictColor(pc.Verdict))
+        };
+        var pulse = pc?.Verdict is PcVerdict.Rendering or PcVerdict.Limit ? (float)(0.5 + 0.5 * Math.Sin(frame * 0.45)) : 0;
+        Theme.PaintCardStatus(g, Theme.CardStatusBounds(r), status, MacAccent, dot, pulse, Theme.CardSurface(hovered));
+        using (var line = new Pen(Line, Theme.Modern ? 1f : 2f)) g.DrawLine(line, r.X + 18, r.Y + Theme.CardRuleY, r.Right - 18, r.Y + Theme.CardRuleY);
+        var buttons = MacButtons(r);
+        var buttonFont = MacButtonFont(r);
+        r = Theme.Lifted(r);
+
+        var x = r.X + 20;
+        var right = r.Right - 20;
+        var y = r.Y + MacTop;
+        var small = Theme.Font("mono", 12.5f);
+        var faint = Theme.TextFaint;
+        if (pc is not null)
+        {
+            var ramText = $"{PcText.Gb(pc.RamUsedGb)}/{pc.RamTotalGb:0} GB";
+            var disk = pc.MainDisk;
+            var diskText = disk is null ? "--" : $"{PcText.Gb(disk.FreeGb)} GB livres";
+            var column = Math.Max(104f, new[] { ramText, diskText }.Max(t => Theme.TextWidth(g, t, small)) + 4);
+            Row(g, x, right, y, column, "CPU", pc.CpuPercent, $"{pc.CpuPercent:0}%", "", LoadColor(pc.CpuPercent, MacAccent), Theme.Text);
+            y += MacStep;
+            if (pc.GpuPercent is { } gpu) Row(g, x, right, y, column, "GPU", gpu, $"{gpu:0}%", "", LoadColor(gpu, MacAccent), Theme.Text);
+            else Row(g, x, right, y, column, "GPU", 0, "sem leitura", "", faint, faint);
+            y += MacStep;
+            Row(g, x, right, y, column, "RAM", pc.RamPercent, ramText, "", LoadColor(pc.RamPercent, MacAccent), Theme.Label);
+            y += MacStep;
+            var low = disk is { FreeGb: < 30 };
+            Row(g, x, right, y, column, "SSD", disk?.UsedPercent ?? 0, diskText, "", low ? Theme.Red : MacAccent, low ? Theme.Red : Theme.Label);
+        }
+        else
+        {
+            // No reading: the same rows, empty, so the card keeps its shape whatever happens to the Mac.
+            var column = 104f;
+            foreach (var label in new[] { "CPU", "GPU", "RAM", "SSD" })
+            {
+                Row(g, x, right, y, column, label, 0, "--", "", faint, faint);
+                y += MacStep;
+            }
+        }
+        for (var i = 0; i < buttons.Length && i < MacActions.Ids.Length; i++)
+        {
+            var id = MacActions.Ids[i];
+            if (id == "login") MacCheck(g, buttons[i], MacActions.Label(id), loginOn ?? MacActions.LoginOn, hotButton == id, buttonFont);
+            else MacButton(g, buttons[i], MacActions.Label(id), hotButton == id, buttonFont);
+        }
+        var box = Theme.FooterBox(r);
+        if (pc is not null) TaskBox(g, box, pc, frame);
+        else MacOfflineBox(g, box, mac);
+    }
+
+    private static void MacButton(Graphics g, RectangleF b, string text, bool hot, Font font)
+    {
+        using (var path = Theme.Rounded(b, 6))
+        {
+            using var fill = new SolidBrush(hot ? Theme.Mix(MacAccent, Color.FromArgb(16, 22, 36), 0.78f) : Theme.Modern ? Theme.ModernRaised : Color.FromArgb(18, 24, 38));
+            g.FillPath(fill, path);
+            using var pen = new Pen(Color.FromArgb(hot ? 230 : 110, MacAccent), 1.2f);
+            g.DrawPath(pen, path);
+        }
+        // The name always fits inside its button with a margin (MacButtonLayout picked the cells and the letter for that).
+        var width = Theme.TextWidth(g, text, font);
+        Theme.OnBaseline(g, text, font, hot ? Color.White : Theme.Text, b.X + Math.Max(3, (b.Width - width) / 2), b.Y + b.Height / 2 + 4.5f, b.Width - 6);
+    }
+
+    /// <summary>"Abrir no login": a check box, not a button (it shows a state).</summary>
+    private static void MacCheck(Graphics g, RectangleF b, string text, bool on, bool hot, Font font)
+    {
+        var box = new RectangleF(b.X + 6, b.Y + (b.Height - 13) / 2, 13, 13);
+        using (var path = Theme.Rounded(box, 3))
+        {
+            using var fill = new SolidBrush(on ? Theme.Mix(MacAccent, Color.FromArgb(16, 22, 36), 0.25f) : Color.FromArgb(14, 18, 30));
+            g.FillPath(fill, path);
+            using var pen = new Pen(Color.FromArgb(hot ? 240 : 150, MacAccent), 1.3f);
+            g.DrawPath(pen, path);
+        }
+        if (on)
+            using (var tick = new Pen(Color.FromArgb(14, 18, 30), 2f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round })
+                g.DrawLines(tick, [new PointF(box.X + 3, box.Y + 6.8f), new PointF(box.X + 5.6f, box.Y + 9.4f), new PointF(box.Right - 3, box.Y + 3.6f)]);
+        Theme.OnBaseline(g, text, font, hot ? Color.White : on ? Theme.Text : Theme.TextDim, box.Right + 6, b.Y + b.Height / 2 + 4.5f, b.Right - box.Right - 6);
+    }
+
+    /// <summary>The footer box while there is no reading: why, and since when.</summary>
+    private static void MacOfflineBox(Graphics g, RectangleF box, MacState mac)
+    {
+        var offline = mac.Online == false;
+        if (!Theme.PaintModernFooterBox(g, box, offline ? Theme.Red : null))
+            using (var path = Theme.Rounded(box, 10))
+            {
+                using var fill = new SolidBrush(Color.FromArgb(13, 16, 28));
+                g.FillPath(fill, path);
+                using var pen = new Pen(offline ? Color.FromArgb(150, Theme.Red) : Color.FromArgb(44, 52, 76), 2f);
+                g.DrawPath(pen, path);
+            }
+        // A plug: the icon's place in every footer box.
+        var cx = box.X + Theme.FooterIconX;
+        var cy = box.Y + box.Height / 2;
+        using (var pen = new Pen(offline ? Theme.Red : Theme.TextFaint, 2.2f))
+        {
+            g.DrawRectangle(pen, cx - 7, cy - 6, 14, 10);
+            g.DrawLine(pen, cx - 3, cy - 10, cx - 3, cy - 6);
+            g.DrawLine(pen, cx + 3, cy - 10, cx + 3, cy - 6);
+            g.DrawLine(pen, cx, cy + 4, cx, cy + 10);
+        }
+        var x = box.X + Theme.FooterTextX;
+        var right = box.Right - 12;
+        var label = mac.Online switch { null => "CONECTANDO", false => "MAC OFFLINE", _ => "SEM LEITURA" };
+        Theme.OnBaseline(g, label, Theme.FooterLabelFont, offline ? Theme.Red : Theme.FooterLabelInk, x, Theme.FooterLabelBaseline(box), right - x);
+        var text = mac.Online is null ? "lendo pelo SSH…"
+            : mac.LastSeen is { } seen ? $"última leitura há {PcText.Span(DateTimeOffset.Now - seen)}"
+            : mac.Problem ?? "sem resposta";
+        if (mac.Online == true && mac.Problem is { } problem) text = problem;
+        Theme.OnBaseline(g, text, Theme.Font("mono", 11.5f), Theme.TextDim, x, Theme.FooterMainBaseline(box), right - x);
+    }
+
+    /// <summary>The "?" sheet of the Mac's card.</summary>
+    public static InfoSheet MacSheet(MacState mac)
+    {
+        var footer = new[] { "Leitura por SSH (chave, sem senha) a cada 15 s com o painel aberto.", "Tela abre o RustDesk (senha pedida por ele, nada salvo); Terminal: ssh mac; Arquivos: pasta compartilhada configurada.",
+            "Clique na sala do Mac, acima do cartão, para abrir o T3 dele." };
+        if (mac.Online is null) return new InfoSheet(MacConfig.Name, "Lendo…", Theme.TextFaint, null, [], footer);
+        if (mac.Pc is not { } pc)
+            return new InfoSheet(MacConfig.Name, mac.Online == false ? "Offline" : "Online · sem leitura", mac.Online == false ? Theme.Red : Theme.Amber,
+                mac.Online == false ? "O Mac não respondeu na porta 22: desligado, dormindo ou fora do Tailscale." : mac.Problem,
+                mac.LastSeen is { } seen ? [new InfoRow("Última leitura", $"há {PcText.Span(DateTimeOffset.Now - seen)}", seen.ToLocalTime().ToString("dd/MM HH:mm:ss"))] : [], footer);
+        var sheet = InfoSheets.Computer(pc, MacConfig.Name);
+        var rows = sheet.Rows.Where(row => row.Label != "Mais RAM").ToList();
+        rows.Insert(0, new InfoRow("Endereço", MacConfig.Host, MacConfig.User is { } user ? "Tailscale · usuário " + user : "Tailscale"));
+        return sheet with { Rows = rows, Notes = footer };
     }
 
     private static void Row(Graphics g, float x, float right, float y, float column, string label, double percent, string value, string extra,
@@ -271,11 +534,22 @@ internal static class PcPaint
     /// The machine as a small server room: one rack per resource. Lit units = load, light colour = how tight it is,
     /// the wall screen plots the real CPU and GPU history, the sign lights only while a render is detected.
     /// </summary>
-    public static void Scene(Graphics g, RectangleF dest, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame, SkyState? sky = null)
+    public static void Scene(Graphics g, RectangleF dest, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame, SkyState? sky = null) =>
+        Scene(g, dest, pc, history, limits, frame, sky, PcRoom, mac: null);
+
+    /// <summary>
+    /// Draws the Mac's room: the same server room, racks lit by the Mac's readings, and the Mac itself on a
+    /// shelf by the window where the technician stands in the computer's room. Offline: racks dark, its light off.
+    /// </summary>
+    public static void MacScene(Graphics g, RectangleF dest, MacState mac, int frame, SkyState? sky = null) =>
+        Scene(g, dest, mac.Pc, [], new PcLimits(85, 97, 90, 30), frame, sky, MacRoom, mac);
+
+    private static void Scene(Graphics g, RectangleF dest, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame, SkyState? sky,
+        RoomCache cache, MacState? mac)
     {
         if (Room.Value is { } room)
         {
-            SceneArt(g, dest, room, pc, history, limits, frame, sky);
+            SceneArt(g, dest, room, pc, history, limits, frame, sky, cache, mac);
             return;
         }
         // The room is over a thousand small rectangles; the panel repaints its scene several times a second. So it is
@@ -283,28 +557,46 @@ internal static class PcPaint
         var scale = g.Transform.Elements[0];
         var (pw, ph) = (Math.Max(1, (int)Math.Ceiling(dest.Width * scale)), Math.Max(1, (int)Math.Ceiling(dest.Height * scale)));
         var phase = frame / 3;
-        if (_scene is null || _scene.Width != pw || _scene.Height != ph || !ReferenceEquals(_scenePc, pc) || _scenePhase != phase || _sceneLimits != limits)
+        if (cache.Scene is null || cache.Scene.Width != pw || cache.Scene.Height != ph || !ReferenceEquals(cache.Pc, pc) || cache.Phase != phase || cache.Limits != limits || !Equals(cache.Mac, mac))
         {
-            if (_scene is null || _scene.Width != pw || _scene.Height != ph)
+            if (cache.Scene is null || cache.Scene.Width != pw || cache.Scene.Height != ph)
             {
-                _scene?.Dispose();
-                _scene = new Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                cache.Scene?.Dispose();
+                cache.Scene = new Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
             }
-            using var sg = Graphics.FromImage(_scene);
+            using var sg = Graphics.FromImage(cache.Scene);
             DrawScene(sg, new RectangleF(0, 0, pw, ph), pc, history, limits, phase);
-            (_scenePc, _scenePhase, _sceneLimits) = (pc, phase, limits);
+            (cache.Pc, cache.Phase, cache.Limits, cache.Mac) = (pc, phase, limits, mac);
         }
         var state = g.Save();
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.DrawImage(_scene, dest);
+        g.DrawImage(cache.Scene, dest);
         g.Restore(state);
     }
 
-    private static Bitmap? _scene;
-    private static PcSnapshot? _scenePc;
-    private static int _scenePhase = -1;
-    private static PcLimits _sceneLimits;
+    /// <summary>What one room keeps between frames (the computer's and the Mac's each have their own).</summary>
+    private sealed class RoomCache
+    {
+        public Bitmap? Scene, Night, Day;
+        public PcSnapshot? Pc;
+        public MacState? Mac;
+        public int Phase = -1;
+        public PcLimits Limits;
+        public string Key = "";
+        public readonly RoomLight.Cache Mix = new();
+
+        public void Release()
+        {
+            Night?.Dispose(); Night = null;
+            Day?.Dispose(); Day = null;
+            Mix.Dispose();
+            Scene?.Dispose(); Scene = null;
+            (Pc, Mac, Key, Phase) = (null, null, "", -1);
+        }
+    }
+
+    private static readonly RoomCache PcRoom = new(), MacRoom = new();
 
     // ------------------------------------------------ voxel server room (assets\voxel-pc-room.png, optional)
 
@@ -317,9 +609,6 @@ internal static class PcPaint
     private static readonly RectangleF[] RackDoors = [new(243, 126, 57, 212), new(332, 126, 57, 212), new(421, 126, 57, 212)];
 
     private static Lazy<RoomArt?> Room = new(LoadRoom);
-    private static Bitmap? _roomNight, _roomDay;
-    private static string _sceneKey = "";
-    private static readonly RoomLight.Cache RoomMix = new();
 
     private static RoomArt? LoadRoom()
     {
@@ -341,13 +630,46 @@ internal static class PcPaint
         if (night is null || night.Width != RoomW || night.Height != RoomH) { night?.Dispose(); return null; }
         var day = Read("voxel-pc-room-day.png");
         if (day is not null && day.Size != night.Size) { day.Dispose(); day = null; }
-        int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
-        for (var y = 0; y < night.Height; y++)
-            for (var x = 0; x < night.Width; x++)
-                if (night.GetPixel(x, y).A < 128) { minX = Math.Min(minX, x); minY = Math.Min(minY, y); maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); }
-        var window = maxX < 0 ? RectangleF.Empty : new RectangleF(minX - 2, minY - 2, maxX - minX + 5, maxY - minY + 5);
-        return new RoomArt(night, day, window);
+        return new RoomArt(night, day, GlassOf(night, slow: false));
     }
+
+    /// <summary>
+    /// The window glass: the box around the plate's see-through pixels, two more on every side.
+    /// read from the bitmap's memory in one go; GetPixel was called 190 thousand times at every load of the
+    /// room (each time the panel opens again after the idle release). <paramref name="slow"/> is the old way, for the check.
+    /// </summary>
+    private static RectangleF GlassOf(Bitmap night, bool slow)
+    {
+        int minX = int.MaxValue, minY = int.MaxValue, maxX = -1, maxY = -1;
+        void Clear(int x, int y) { minX = Math.Min(minX, x); minY = Math.Min(minY, y); maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y); }
+        if (slow)
+        {
+            for (var y = 0; y < night.Height; y++)
+                for (var x = 0; x < night.Width; x++)
+                    if (night.GetPixel(x, y).A < 128) Clear(x, y);
+        }
+        else
+        {
+            // The plate is 32-bit with alpha (see Read above): the fourth byte of each pixel is the alpha GetPixel gives.
+            var bits = night.LockBits(new Rectangle(0, 0, night.Width, night.Height), System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            try
+            {
+                var row = new byte[night.Width * 4];
+                for (var y = 0; y < night.Height; y++)
+                {
+                    System.Runtime.InteropServices.Marshal.Copy(bits.Scan0 + y * bits.Stride, row, 0, row.Length);
+                    for (var x = 0; x < night.Width; x++)
+                        if (row[x * 4 + 3] < 128) Clear(x, y);
+                }
+            }
+            finally { night.UnlockBits(bits); }
+        }
+        return maxX < 0 ? RectangleF.Empty : new RectangleF(minX - 2, minY - 2, maxX - minX + 5, maxY - minY + 5);
+    }
+
+    /// <summary>Check: the window glass read the new way and the old one (null without the room's art).</summary>
+    internal static (RectangleF Fast, RectangleF Slow)? GlassCheck() =>
+        Room.Value is { } room ? (room.Window, GlassOf(room.Night, slow: true)) : null;
 
     private static Bitmap ScaleRoom(Bitmap source, int width, int height)
     {
@@ -365,7 +687,8 @@ internal static class PcPaint
     /// The server room as a voxel plate like the other rooms (own window, lamps that follow the sky, a cat), with the
     /// live parts drawn on top: rack units lit by load, temperatures on the doors, CPU/GPU history on the wall screen.
     /// </summary>
-    private static void SceneArt(Graphics g, RectangleF dest, RoomArt room, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame, SkyState? sky)
+    private static void SceneArt(Graphics g, RectangleF dest, RoomArt room, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame, SkyState? sky,
+        RoomCache cache, MacState? mac)
     {
         float scale, offsetX, offsetY;
         using (var m = g.Transform) { scale = m.Elements[0]; offsetX = m.OffsetX; offsetY = m.OffsetY; }
@@ -373,50 +696,96 @@ internal static class PcPaint
         var phase = frame / 3;
         var lively = sky is { Weather: Weather.Rain or Weather.Drizzle or Weather.Storm or Weather.Snow };
         var key = $"{pw}x{ph}|{phase}|{sky?.Key}|{(lively ? frame : frame / 8)}|{RoomLight.Key(sky)}";
-        if (_scene is null || _scene.Width != pw || _scene.Height != ph)
+        if (cache.Scene is null || cache.Scene.Width != pw || cache.Scene.Height != ph || cache.Night is null)
         {
-            _scene?.Dispose(); _roomNight?.Dispose(); _roomDay?.Dispose();
-            _scene = new Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            _roomNight = ScaleRoom(room.Night, pw, ph);
-            _roomDay = room.Day is null ? null : ScaleRoom(room.Day, pw, ph);
-            _scenePc = null;
+            cache.Scene?.Dispose(); cache.Night?.Dispose(); cache.Day?.Dispose();
+            cache.Scene = new Bitmap(pw, ph, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            cache.Night = ScaleRoom(room.Night, pw, ph);
+            cache.Day = room.Day is null ? null : ScaleRoom(room.Day, pw, ph);
+            cache.Pc = null;
+            cache.Key = "";
         }
-        if (!ReferenceEquals(_scenePc, pc) || key != _sceneKey || _sceneLimits != limits)
+        if (!ReferenceEquals(cache.Pc, pc) || key != cache.Key || cache.Limits != limits || !Equals(cache.Mac, mac))
         {
-            using var sg = Graphics.FromImage(_scene);
+            using var sg = Graphics.FromImage(cache.Scene);
             sg.Clear(Color.FromArgb(8, 10, 18));
             sg.SmoothingMode = SmoothingMode.None;
             sg.ScaleTransform(pw / (float)RoomW, ph / (float)RoomH);
             if (sky is not null && !room.Window.IsEmpty)
                 VoxelOffice.DrawSky(sg, room.Window, sky, lively ? frame : frame / 8 * 8, celestial: false, seed: 4);
             sg.ResetTransform();
-            sg.DrawImage(RoomMix.Get(_roomDay, _roomNight!, sky), new Rectangle(0, 0, pw, ph));
+            sg.DrawImage(cache.Mix.Get(cache.Day, cache.Night!, sky), new Rectangle(0, 0, pw, ph));
             sg.ScaleTransform(pw / (float)RoomW, ph / (float)RoomH);
             sg.PixelOffsetMode = PixelOffsetMode.Half;
-            DrawRoomLive(sg, pc, history, limits, phase);
-            (_scenePc, _sceneKey, _sceneLimits) = (pc, key, limits);
+            DrawRoomLive(sg, pc, history, limits, phase, percents: mac is not null);
+            if (mac is not null) DrawMacMini(sg, mac, phase);
+            (cache.Pc, cache.Key, cache.Limits, cache.Mac) = (pc, key, limits, mac);
         }
         var state = g.Save();
         g.ResetTransform();
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         var target = new Rectangle((int)Math.Round(dest.X * scale + offsetX), (int)Math.Round(dest.Y * scale + offsetY), pw, ph);
-        g.DrawImage(_scene, target);
-        // The technician moves every frame, so he is drawn over the cached room instead of into it.
+        g.DrawImage(cache.Scene, target);
+        // The technician moves every frame, so he is drawn over the cached room instead of into it (the computer's room only).
         g.SetClip(target);
-        PcTech.Draw(g, target, pc);
+        if (mac is null) PcTech.Draw(g, target, pc);
         g.Restore(state);
     }
 
-    private static void DrawRoomLive(Graphics g, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame)
+    /// <summary>
+    /// The Mac on a low shelf below the window (room plate pixels): a small silver box seen from the front, its
+    /// light on while it answers, a cable to the racks, and the name on the wall.
+    /// </summary>
+    private static void DrawMacMini(Graphics g, MacState mac, int phase)
+    {
+        var online = mac.Online == true;
+        // Shelf: top at y 300, two legs down to the floor line (352).
+        Block(g, 34, 300, 170, 10, Color.FromArgb(58, 66, 92));
+        Fill(g, Color.FromArgb(40, 46, 66), 44, 310, 8, 42);
+        Fill(g, Color.FromArgb(40, 46, 66), 186, 310, 8, 42);
+        Fill(g, Color.FromArgb(6, 8, 14), 30, 350, 180, 4);
+        // The Mac: 5 x 5 inches and 2 high, so a wide low box; the top face lighter, a dark band at the foot.
+        const float mx = 62, my = 268, mw = 112, mh = 32;
+        Fill(g, Color.FromArgb(10, 12, 20), mx + 4, my + mh, mw, 3);                                   // shadow on the shelf
+        Fill(g, Color.FromArgb(214, 220, 232), mx + 4, my - 6, mw, 6);                                 // top face
+        Fill(g, Color.FromArgb(150, 158, 176), mx + mw, my - 4, 4, mh);                                // side
+        Fill(g, Color.FromArgb(186, 194, 210), mx, my, mw, mh);                                        // front
+        Fill(g, Color.FromArgb(160, 168, 186), mx, my + mh - 6, mw, 6);                                // foot band
+        // Front: two USB-C ports and the headphone jack on the left, the light on the right.
+        Fill(g, Color.FromArgb(70, 76, 94), mx + 12, my + 12, 7, 4);
+        Fill(g, Color.FromArgb(70, 76, 94), mx + 24, my + 12, 7, 4);
+        Fill(g, Color.FromArgb(70, 76, 94), mx + 38, my + 12, 4, 4);
+        var busy = mac.Pc?.Task is not null;
+        var lamp = !online ? Color.FromArgb(70, 76, 94) : busy && phase % 2 == 0 ? Theme.Orange : Color.FromArgb(236, 244, 255);
+        if (online) Fill(g, Color.FromArgb(60, lamp), mx + mw - 20, my + 8, 12, 12);
+        Fill(g, lamp, mx + mw - 16, my + 12, 4, 4);
+        // Network cable to the first rack.
+        var cable = online ? Color.FromArgb(70, 120, 200) : Color.FromArgb(48, 54, 76);
+        Fill(g, cable, mx + mw + 4, my + 16, 30, 3);
+        Fill(g, cable, mx + mw + 31, my + 16, 3, 48);
+        Fill(g, cable, mx + mw + 31, my + 61, 18, 3);
+        // The name under the window.
+        const string name = "MAC";
+        PixelFont.Draw(g, name, 38 + (102 - PixelFont.Measure(name, 2, 2)) / 2, 176, 2, online ? Color.FromArgb(226, 232, 244) : Color.FromArgb(90, 100, 126), 2);
+        if (!online)
+        {
+            const string off = "OFFLINE";
+            PixelFont.Draw(g, off, 38 + (102 - PixelFont.Measure(off, 2, 2)) / 2, 196, 2, mac.Online is null ? Color.FromArgb(90, 100, 126) : Theme.Red, 2);
+        }
+    }
+
+    private static void DrawRoomLive(Graphics g, PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, int frame, bool percents = false)
     {
         // the wall screen is gone - the technician stands there now, full size.
 
         // Racks: CPU, GPU, memory. Lit units = load; the reading itself sits at the foot of each door.
+        // The Mac has no temperature without administrator rights: its doors show the load instead.
+        var footInk = Color.FromArgb(150, 166, 200);
         var racks = new (string Name, double? Load, Color Calm, string Foot, Color FootColor)[]
         {
-            ("CPU", pc?.CpuPercent, Accent, pc?.CpuTempC is { } ct ? $"{ct:0}C" : "--", TempColor(pc?.CpuTempC, limits.CpuTemp)),
-            ("GPU", pc is { HasGpu: true } ? pc.GpuPercent ?? 0 : null, Theme.Green, pc?.GpuTempC is { } gt ? $"{gt:0}C" : "--", TempColor(pc?.GpuTempC, limits.GpuTemp)),
-            ("MEM", pc?.RamPercent, Theme.Purple, pc?.RamPercent is { } ram ? $"{ram:0}%" : "--", Color.FromArgb(150, 166, 200)),
+            ("CPU", pc?.CpuPercent, Accent, percents ? pc is null ? "--" : $"{pc.CpuPercent:0}%" : pc?.CpuTempC is { } ct ? $"{ct:0}C" : "--", percents ? footInk : TempColor(pc?.CpuTempC, limits.CpuTemp)),
+            ("GPU", pc is { HasGpu: true } ? pc.GpuPercent ?? 0 : null, Theme.Green, percents ? pc?.GpuPercent is { } gp ? $"{gp:0}%" : "--" : pc?.GpuTempC is { } gt ? $"{gt:0}C" : "--", percents ? footInk : TempColor(pc?.GpuTempC, limits.GpuTemp)),
+            ("MEM", pc?.RamPercent, Theme.Purple, pc?.RamPercent is { } ram ? $"{ram:0}%" : "--", footInk),
         };
         const int units = 6;
         for (var i = 0; i < racks.Length; i++)
@@ -449,16 +818,11 @@ internal static class PcPaint
     /// <summary>Panel hidden for a while: give the cached room back.</summary>
     public static void ReleaseScene()
     {
-        _roomNight?.Dispose(); _roomNight = null;
-        _roomDay?.Dispose(); _roomDay = null;
-        RoomMix.Dispose();
+        PcRoom.Release();
+        MacRoom.Release();
         PcTech.Release();
-        _sceneKey = "";
         if (Room.IsValueCreated && Room.Value is { } art) { art.Night.Dispose(); art.Day?.Dispose(); }
         Room = new Lazy<RoomArt?>(LoadRoom);
-        _scene?.Dispose();
-        _scene = null;
-        _scenePc = null;
         foreach (var brush in Brushes.Values) brush.Dispose();
         Brushes.Clear();
     }

@@ -98,7 +98,7 @@ internal static class CentralT3Discovery
         if (found.Origin is not { } o || found.Pid <= 0) return false;
         if (ListenerOwner(o.Port) is not { Failed: false, Exposed: false } l || l.Pid != found.Pid) return false;
         if (ProcessIdentity(found.Pid) is not { Error: null } id || id.Start != found.PidStart) return false;
-        // The published record and environment must still be the ones verified (Codex review 4).
+        // The published record and environment must still be the ones verified.
         try
         {
             var userdata = Path.Combine(Home, "userdata");

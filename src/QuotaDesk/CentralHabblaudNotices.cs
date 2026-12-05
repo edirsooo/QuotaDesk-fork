@@ -49,6 +49,28 @@ internal sealed class HabblaudNotices
     /// <summary>Habblaud's own switch ("Notificações do navegador"), as its page keeps it. Null = could not tell.</summary>
     internal const string ReadSwitch = "(()=>{try{return JSON.parse(localStorage.getItem('habblaud:prefs')||'{}').browserNotifications===true}catch{return null}})()";
     internal static bool? Switch(string? json) => json switch { "true" => true, "false" => false, _ => null };
+
+    /// <summary>The notices switch and the sound level in one trip to the page: [switch, sound].</summary>
+    internal const string ReadBoth = "[" + ReadSwitch + "," + HabblaudSound.Read + "]";
+
+    /// <summary>Each answer as the page would give it alone ("true", "\"1|60\"", "null"); null = the pair could not be read.</summary>
+    internal static (string Switch, string Sound)? Both(string? json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json ?? "");
+            var pair = doc.RootElement;
+            return pair.ValueKind == JsonValueKind.Array && pair.GetArrayLength() == 2 ? (pair[0].GetRawText(), pair[1].GetRawText()) : null;
+        }
+        catch (JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// How often the page is asked: every 700 ms while the Central is the window in use (the switch may be
+    /// touched and the Central closed right after), every 2.5 s while the user is in another window: nothing in the
+    /// page changes by hand then, and leaving the Central reads it at once.
+    /// </summary>
+    internal static int SwitchInterval(bool inUse) => inUse ? 700 : 2500;
 }
 
 /// <summary>
@@ -62,22 +84,11 @@ internal sealed partial class MonitorContext
     private HabblaudNotices _habblaudNotices = new();
     private bool _habblaudReading;
     private int _habblaudMisses;
-#if PRO || SALE
-    private bool _habblaudAllowed;   // only once the Central opened with a valid licence: the switch is in there
-#else
-    private bool _habblaudAllowed = true;
-#endif
-
-    private void AllowHabblaud(bool allowed)
-    {
-        _habblaudAllowed = allowed;
-        ApplyHabblaudNotices();
-    }
     private DateTime _habblaudNext = DateTime.MinValue;
 
     private void ApplyHabblaudNotices()
     {
-        var wanted = _settings.NotifyHabblaud && _habblaudAllowed && HabblaudClient.Installed && !_exiting;
+        var wanted = _settings.NotifyHabblaud && HabblaudClient.Installed && !_exiting;
         if (wanted == _habblaudTimer is not null) return;
         _habblaudTimer?.Dispose();
         _habblaudTimer = null;
@@ -111,6 +122,8 @@ internal sealed partial class MonitorContext
             _habblaudMisses = waiting is null ? _habblaudMisses + 1 : 0;
             _habblaudNext = _habblaudMisses >= 2 ? DateTime.Now.AddSeconds(8) : DateTime.MinValue;
             var fresh = _habblaudNotices.Fresh(waiting, _central is { IsDisposed: false } c && c.HabblaudInSight);
+            if (fresh.Count == 0) return;
+            fresh = AskFor(fresh);
             if (fresh.Count == 0) return;
             var (title, text) = HabblaudNotices.Describe(fresh);
             ToolToast.Notice(_icon, NoticeKind.Habblaud, title, text, ToolTipIcon.Info, 15_000);

@@ -24,6 +24,11 @@ internal sealed record LimitWindow(string Label, double UsedPercent, DateTimeOff
     public bool Unavailable { get; init; }
     /// <summary>Explicit billing-cycle start. Calendar months must not be treated as 30-day windows.</summary>
     public DateTimeOffset? StartsAt { get; init; }
+    /// <summary>
+    /// Limit of one model inside the plan (Claude: "Semanal · Fable"), shown beside the plan's own windows. It never
+    /// stands for the whole plan: at 100% the other models still work, so it does not make the tool "used up".
+    /// </summary>
+    public string? Model { get; init; }
 
     public int UsedRounded => (int)Math.Round(Math.Clamp(UsedPercent, 0, 100));
     public int RemainingPercent => 100 - UsedRounded;
@@ -187,7 +192,7 @@ internal static class Exhaustion
     /// When several are spent, the one that renews last is the one that blocks.
     /// </summary>
     public static LimitWindow? Of(AgentStatus agent, DateTimeOffset now) => agent.Quota.Windows
-        .Where(w => w.UsedUp && !w.Waiting && !w.Unavailable && (w.ResetsAt is null || w.ResetsAt > now))
+        .Where(w => w.UsedUp && !w.Waiting && !w.Unavailable && w.Model is null && (w.ResetsAt is null || w.ResetsAt > now))
         .OrderByDescending(w => w.ResetsAt ?? DateTimeOffset.MaxValue).FirstOrDefault();
 }
 
@@ -258,7 +263,16 @@ internal static class ModelChoice
     public static event Action? Changed;
     /// <summary>Names offered by the last reading, in display order.</summary>
     public static IReadOnlyList<string> Options { get; private set; } = [];
-    public static int Index => Math.Max(0, Options.ToList().IndexOf(Selected ?? ""));
+    public static int Index
+    {
+        get
+        {
+            // no copy of the list on every look (Narrow asks on each reading of the panel).
+            var (options, selected) = (Options, Selected ?? "");
+            for (var i = 0; i < options.Count; i++) if (options[i] == selected) return i;
+            return 0;
+        }
+    }
 
     private static string Key(LimitWindow w) => w.Group ?? w.Label;
 

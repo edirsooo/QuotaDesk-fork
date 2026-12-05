@@ -34,7 +34,9 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     public MonitorContext(EventWaitHandle? showSignal = null, bool openNow = false, EventWaitHandle? centralSignal = null, bool centralNow = false)
     {
-        // The user's order and hidden cards, before the panel draws anything.
+        // The user's order and hidden cards, before the panel draws anything. The Mac's card first: a hidden "mac"
+        // is only kept by Load when that card exists.
+        CardCatalog.SetMac(MacConfig.Present(_settings));
         CardCatalog.Load(_settings.CardOrder, _settings.HiddenCards);
         CardCatalog.Persist = () => PersistCards(_settings);
         // Posted: the warning never opens inside the click or the drag that caused it.
@@ -64,9 +66,6 @@ internal sealed partial class MonitorContext : ApplicationContext
         PanelSound.Configure(_settings.PanelSound, _settings.PanelVolume, _settings.PanelEffects, _settings.MusicSet, _settings.PanelMusic, _settings.EffectsVolume, _settings.MusicRepeat);
         PanelSound.Rooms = !_settings.CardsOnly && _settings.PanelStyle != "modern";
         Cast.Changed += () => { _settings.CastId = Cast.Current; _settings.AltCast = Cast.Chosen; _settings.Save(); };
-#if PRO || SALE
-        License.Revoked += OnLicenseRevoked;
-#endif
         // Only real preferences are saved: the Central's wait and the track changes no longer write settings.json.
         PanelSound.Persist += () =>
         {
@@ -101,7 +100,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         menu.ShowCheckMargin = true;
         menu.Opening += (_, _) => { menu.BackColor = AppMenu.Colors.Back; menu.ForeColor = AppMenu.Colors.Text; };
         menu.Items.Add("Abrir painel", null, (_, _) => Open());
-        menu.Items.Add("Central · Claude, Codex e sites", null, (_, _) => OpenCentral());
+        menu.Items.Add("Central · T3 Code e sites", null, (_, _) => OpenCentral());
         menu.Items.Add("Rotina · tarefas e lembretes", null, (_, _) => OpenTodo());
         menu.Items.Add("Configurações…", null, (_, _) => OpenSettings());
         menu.Items.Add("Créditos criativos · conectar e configurar", null, (_, _) => OpenCredits());
@@ -177,6 +176,7 @@ internal sealed partial class MonitorContext : ApplicationContext
 #if WITH_CENTRAL
         ApplyHabblaudNotices();
         _t3WaitsTimer = new System.Threading.Timer(_ => T3Waits.Tick(), null, 4000, 2000);
+        StartApprovals();
 #endif
 
         // Countdown texts and state timeouts go through the single generation-scoped collector off the UI thread.
@@ -224,6 +224,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         };
         if (_settings.SideDock) _dock.Show();
         _form.PcDetailsRequested += OpenPcDetails;
+        _form.PcActionRequested += RunPcAction;
         _form.SweepRequested += OpenCleanupTool;
         _form.TodoToggleRequested += ToggleTodo;
         _form.TodoOpenRequested += OpenTodo;
@@ -244,6 +245,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         _dock.WatchingChanged += () => { ApplyPcForeground(); ApplyForeground(); };
         _form.VisibleChanged += (_, _) => ApplyPcForeground();
         ApplyPcMonitor();
+        StartMac();
         StartExtras();
         UpdateDisplay();
         _ = RefreshAllAsync(true);
@@ -415,6 +417,42 @@ internal sealed partial class MonitorContext : ApplicationContext
         if (_pcDetails is { IsDisposed: false, Visible: true }) _pcDetails.ShowData(current, history, limits);
     }
 
+    // the Mac's card, beside the computer's. Read over ssh in the background; nothing waits on it.
+    private MacMonitor? _mac;
+
+    private void StartMac()
+    {
+        if (!CardCatalog.MacOn || _mac is not null) return;
+        _mac = new MacMonitor();
+        _mac.Changed += () =>
+        {
+            if (_exiting) return;
+            try { _form.BeginInvoke(UpdateMac); } catch (InvalidOperationException) { }
+        };
+        _form.MacActionRequested += id =>
+        {
+            MacUi.Handle(id, _form, () => _mac?.Poke());
+            if (id == "login") _form.Invalidate();
+        };
+        _form.VisibleChanged += (_, _) => ApplyMacForeground();
+        _dock.WatchingChanged += ApplyMacForeground;
+        ApplyMacForeground();
+        UpdateMac();
+    }
+
+    private void ApplyMacForeground()
+    {
+        if (_mac is null) return;
+        _mac.Foreground = _form.Visible || _dock.Watching;
+    }
+
+    private void UpdateMac()
+    {
+        if (_exiting || _form.IsDisposed || _mac is null) return;
+        MacActions.ForgetLogin();   // Settings → Geral may have switched "Iniciar com o Windows" meanwhile
+        _form.ShowMac(true, _mac.Current);
+    }
+
     /// <summary>Remembers where the user left the panel (normal state only; a maximized panel keeps its last free size).</summary>
     private void SavePanelBounds()
     {
@@ -544,44 +582,12 @@ internal sealed partial class MonitorContext : ApplicationContext
     private CentralSettings? _centralSettings;
     private CentralSettings CentralPreferences => _centralSettings ??= CentralSettings.Load();
 
-#if PRO || SALE
-    private void OnLicenseRevoked(string message)
-    {
-        if (_exiting || _form.IsDisposed) return;
-        try
-        {
-            _form.BeginInvoke(() =>
-            {
-                AllowHabblaud(false);
-                if (_central is { IsDisposed: false }) _central.Close();
-                MessageBox.Show(_form.Visible ? _form : null, message, "QuotaDesk · Assinatura", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            });
-        }
-        catch (InvalidOperationException) { }
-    }
-#endif
-
-#if PRO || SALE
-    private bool _openingCentral;
-#endif
-
     /// <summary>The Central: one window, kept while open and released (browser and agents) when closed.</summary>
     private void OpenCentral(string? tab = null) => _ = OpenCentralAsync(tab);
 
     private async Task OpenCentralAsync(string? tab = null)
     {
         if (_exiting || _form.IsDisposed) return;
-#if PRO || SALE
-        if (_openingCentral) return;
-        if (_central is not { IsDisposed: false })
-        {
-            _openingCentral = true;
-            try { if (!await License.EnsureProAsync(_form.Visible ? _form : null)) return; }
-            finally { _openingCentral = false; }
-            if (_exiting || _form.IsDisposed) return;
-            AllowHabblaud(true);
-        }
-#endif
         if (_central is not { IsDisposed: false })
         {
             _central = new CentralForm(CentralPreferences, scene: new PanelScene(_form.SceneStripSizeOf, card => _form.FooterCard = card, (zoom, tick) => _form.SceneStrip(zoom, tick), () => _form.SceneInterval,
@@ -615,6 +621,8 @@ internal sealed partial class MonitorContext : ApplicationContext
             _central.OpenAppSettings = OpenSettings;
             _central.OpenPanel = Open;
             _central.HabblaudNoticesSwitch = HabblaudSwitched;
+            _central.ApprovalAnswered = (a, allow) => _ = AnswerApprovalAsync(a, allow);
+            _central.ApprovalOpened = () => OpenCentral(_central?.ApprovalShownOnMac == true ? CentralForm.T3MacId : CentralForm.T3Id);
             // What the panel does, also from the Central, without closing it.
             _central.RefreshQuotas = () => _ = RefreshFromPanelAsync();
             _central.QuotasRefreshing = () => _panelRefreshing;
@@ -643,21 +651,7 @@ internal sealed partial class MonitorContext : ApplicationContext
 #else
     private static bool CentralInTray => false;
     private static bool CentralOpen => false;
-
-    /// <summary>Community open-source build: explains the Supporter plan (R$ 9,99/mês) that unlocks Central, Mesa and Arsenal.</summary>
-    private void OpenCentral(string? tab = null)
-    {
-        if (_exiting) return;
-        // Only information: one window, not modal, that can be minimized.
-        if (_supporterInfo is not { IsDisposed: false })
-        {
-            _supporterInfo = new SupporterDialog(withActivation: false);
-            _supporterInfo.FormClosed += (_, _) => _supporterInfo = null;
-        }
-        BringWindowToFront(_supporterInfo);
-    }
-
-    private SupporterDialog? _supporterInfo;
+    private static void OpenCentral(string? tab = null) { }
 #endif
 
     private void ReleaseAfterCentral()
@@ -712,7 +706,7 @@ internal sealed partial class MonitorContext : ApplicationContext
             "1. Abre uma janela de terminal com o Claude Code, que já começa sozinho. Pode levar alguns minutos e usa a cota do Claude.\n" +
             "2. Ele mostra uma lista do que achou, com tamanho e motivo, e pergunta se pode mover.\n" +
             "3. Você responde ali mesmo, escrevendo. Exemplos: \"pode mover tudo\" ou \"não mova o item 3\".\n" +
-            $"4. O que você aprovar vai para {folder}. Nada é apagado: para apagar de vez, use depois a lixeira do QuotaDesk.\n\n" +
+            $"4. O que você aprovar vai para {folder}. Nada é apagado: para apagar de vez, use depois a pasta de revisão.\n\n" +
             (request is null ? "" : "Se o Claude abrir parado, sem começar: clique na janela dele, cole com Ctrl+V e aperte Enter (o pedido já está copiado).\n\n") +
             "Abrir agora?",
             "QuotaDesk · varredura", MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
@@ -723,11 +717,46 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     /// <summary>Broom button: the cleanup window; asking Claude Code (the old sweep) is a small action inside it.</summary>
     private CleanupForm? _cleanupTool;
-    private void OpenCleanupTool()
+    private void RunPcAction(string action)
     {
+        try
+        {
+            switch (action)
+            {
+                case "Limpar": OpenCleanupTool(true); break;
+                case "Sistema":
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:about") { UseShellExecute = true })?.Dispose();
+                    break;
+                case "Energia":
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:powersleep") { UseShellExecute = true })?.Dispose();
+                    break;
+                case "Processos":
+                    var pc = _pc?.Current;
+                    var lists = pc is null ? "Aguardando a primeira leitura." : string.Join("\n\n", new[] {
+                        "CPU\n" + string.Join("\n", pc.TopCpu.Take(4).Select(p => $"{p.Name}   {p.CpuPercent:0}%")),
+                        "GPU\n" + string.Join("\n", pc.TopGpu.Take(4).Select(p => $"{p.Name}   {p.GpuPercent:0}%")),
+                        "Memória\n" + string.Join("\n", pc.TopMemory.Take(4).Select(p => $"{p.Name}   {PcText.Mb(p.MemoryMb)}"))
+                    });
+                    if (MessageBox.Show(_form, lists + "\n\nAbrir o Gerenciador de Tarefas?", "Processos do computador", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                        System.Diagnostics.Process.Start(Path.Combine(Environment.SystemDirectory, "Taskmgr.exe"))?.Dispose();
+                    break;
+            }
+        }
+        catch (System.ComponentModel.Win32Exception ex) { MessageBox.Show(_form, ex.Message, action); }
+    }
+
+    private void OpenCleanupTool() => OpenCleanupTool(false);
+    private void OpenCleanupTool(bool reviewOnly)
+    {
+        if (_cleanupTool is { IsDisposed: false } existing && existing.ReviewOnly != reviewOnly)
+        {
+            BringWindowToFront(existing);
+            MessageBox.Show(existing, "Feche a janela de limpeza atual antes de abrir a outra opção.", "Limpeza");
+            return;
+        }
         if (_cleanupTool is not { IsDisposed: false })
         {
-            _cleanupTool = new CleanupForm(StartSweep, () => CleanupFolderNow);
+            _cleanupTool = new CleanupForm(reviewOnly ? null : StartSweep, () => CleanupFolderNow, reviewOnly: reviewOnly);
             _cleanupTool.FormClosed += (_, _) => { _cleanupTool = null; UpdatePc(); };
         }
         BringWindowToFront(_cleanupTool);
@@ -946,11 +975,6 @@ internal sealed partial class MonitorContext : ApplicationContext
             Settings = _settings,
 #if WITH_CENTRAL
             Central = CentralPreferences,
-#endif
-#if PRO || SALE
-            OpenSupporter = () => License.ShowManageDialog(_settingsForm),
-#else
-            OpenSupporter = () => OpenCentral(),
 #endif
             GetTopMost = () => _form.TopMost,
             SetTopMost = on => { _form.TopMost = on; _form.Invalidate(); },
@@ -1195,8 +1219,37 @@ internal sealed partial class MonitorContext : ApplicationContext
     private static IReadOnlyDictionary<string, ReadHealth.State> ReadHealthSnapshot()
     {
         var map = new Dictionary<string, ReadHealth.State>(StringComparer.Ordinal);
-        foreach (var id in CreditChoice.All) map[id] = ReadHealth.Load(id);
+        foreach (var id in CreditChoice.All) map[id] = HealthOf(id);
         return map;
+    }
+
+    // the health files were opened and parsed every 5 s and change a few times a day. Each one is read again
+    // only when its date or size changed, and one written in the last seconds is never kept. Anything unexpected (no
+    // file, no access) goes the way it always did, through ReadHealth.Load.
+    private static readonly Dictionary<string, (DateTime Written, long Length, ReadHealth.State State)> HealthSeen = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Checks only: how many times a health file was really read.</summary>
+    internal static int HealthReads { get; private set; }
+
+    internal static ReadHealth.State HealthOf(string id, string? root = null)
+    {
+        (DateTime Written, long Length)? stamp = null;
+        try
+        {
+            var info = new FileInfo(Path.Combine(root ?? Path.Combine(ClaudeIntegration.DataDirectory, "credits"), id + "-health.json"));
+            if (info.Exists) stamp = (info.LastWriteTimeUtc, info.Length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        var key = root + "|" + id;
+        lock (HealthSeen)
+            if (stamp is { } seen && HealthSeen.TryGetValue(key, out var kept) && kept.Written == seen.Written && kept.Length == seen.Length) return kept.State;
+        HealthReads++;
+        var state = ReadHealth.Load(id, root);
+        lock (HealthSeen)
+        {
+            if (stamp is { } read && DateTime.UtcNow - read.Written > TimeSpan.FromSeconds(5)) HealthSeen[key] = (read.Written, read.Length, state);
+            else HealthSeen.Remove(key);
+        }
+        return state;
     }
 
     /// <summary>Coalesces clock ticks and file/hook events into a single generation-ordered off-UI collector.</summary>
@@ -1505,25 +1558,21 @@ internal sealed partial class MonitorContext : ApplicationContext
         CreditChoice.Changed -= CreditSelectionChanged;
         CreditChoice.ShownChanged -= CreditServicesChanged;
         CreditChoice.Persist = null;
-#if PRO || SALE
-        License.Revoked -= OnLicenseRevoked;
-#endif
         _showWait?.Unregister(null);
         _centralWait?.Unregister(null);
 #if WITH_CENTRAL
         _habblaudTimer?.Dispose();
         _t3WaitsTimer?.Dispose();
+        _approvalsTimer?.Dispose();
         if (_central is { IsDisposed: false }) _central.Close();
 #endif
         _icon.Visible = false;
         _pc?.Dispose();
+        _mac?.Dispose();
         StopExtras();
         if (_pcDetails is { IsDisposed: false }) _pcDetails.Dispose();
         if (_todoForm is { IsDisposed: false }) _todoForm.Dispose();
         if (_creditsDialog is { IsDisposed: false }) _creditsDialog.Dispose();
-#if !WITH_CENTRAL
-        if (_supporterInfo is { IsDisposed: false }) _supporterInfo.Dispose();
-#endif
         _dock.Dispose();
         foreach (var source in _sources) source.Dispose();
         _sky.Dispose();
@@ -1578,7 +1627,7 @@ internal sealed class CityDialog : Form
         ForeColor = Theme.Text;
         Font = new Font("Segoe UI", 10);
         ClientSize = new Size(380, 150);
-        var label = new Label { Text = "Cidade (ex.: São Paulo, SP). Envia só a localização aproximada ao Open-Meteo.", Location = new Point(16, 14), Size = new Size(350, 40) };
+        var label = new Label { Text = "Cidade (ex.: Cidade Exemplo). Envia só a localização aproximada ao Open-Meteo.", Location = new Point(16, 14), Size = new Size(350, 40) };
         _box = new TextBox { Text = current, Location = new Point(16, 58), Width = 348, BackColor = Color.FromArgb(20, 24, 38), ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
         var ok = new Button { Text = "Salvar", DialogResult = DialogResult.OK, Location = new Point(196, 102), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat, BackColor = Theme.Blue, ForeColor = Color.White };
         var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Location = new Point(284, 102), Size = new Size(80, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text };

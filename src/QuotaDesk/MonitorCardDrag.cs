@@ -28,7 +28,7 @@ internal sealed partial class MonitorForm
         return null;
     }
 
-    private RectangleF RectOfItem(int item) => item == TodoItem ? OrgCardRect : item == PcItem ? PcCardRect : CardRect(item);
+    private RectangleF RectOfItem(int item) => item == TodoItem ? OrgCardRect : item == PcItem ? PcCardRect : item == MacItem ? MacCardRect : CardRect(item);
 
     /// <summary>Where a card is drawn, or empty while it is off screen.</summary>
     internal RectangleF RectOfCard(string id)

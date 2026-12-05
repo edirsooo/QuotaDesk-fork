@@ -340,7 +340,7 @@ internal sealed class DockForm : Form
 
     internal void SetHoverForTests(int index) => Hover(index);
     internal void SetWideForTests(bool wide) => SetWide(wide);
-    /// <summary>the pointer poll redraws on its own (the cursor is never over a test dock), which made item 28 flaky.</summary>
+    /// <summary>Disables pointer polling while testing dock redraws.</summary>
     internal void StopPointerPollForTests() => _leave.Stop();
 
     public void ShowData(IReadOnlyList<AgentStatus> agents)
@@ -374,7 +374,7 @@ internal sealed class DockForm : Form
 
     /// <summary>The window closest to running out (for per-model quotas, the tightest model).</summary>
     internal static LimitWindow? Tightest(AgentStatus agent, DateTimeOffset now) =>
-        agent.Quota.Windows.Where(w => w.ResetsAt is null || w.ResetsAt > now || w.ResetEstimated)
+        agent.Quota.Windows.Where(w => w.Model is null && (w.ResetsAt is null || w.ResetsAt > now || w.ResetEstimated))
             .OrderBy(w => w.Waiting).ThenBy(w => w.RemainingPercent).FirstOrDefault();
 
     /// <summary>Antigravity: the model picked on its card, not whichever model happens to be lowest.</summary>

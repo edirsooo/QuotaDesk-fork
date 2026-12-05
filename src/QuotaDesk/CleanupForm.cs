@@ -54,8 +54,11 @@ internal sealed class CleanupForm : DarkForm
     /// <summary>Room taken from the list by the notice of files to give back, when there is one.</summary>
     private float NoticeHeight => _stranded.Count > 0 ? 46 : 0;
 
-    public CleanupForm(Action? askClaude, Func<string?> reviewFolder, string? placesFile = null) : base("Limpeza · revisar arquivos")
+    internal bool ReviewOnly { get; }
+
+    public CleanupForm(Action? askClaude, Func<string?> reviewFolder, string? placesFile = null, bool reviewOnly = false) : base(reviewOnly ? "Limpar · revisar arquivos" : "Limpeza · revisar arquivos")
     {
+        ReviewOnly = reviewOnly;
         _askClaude = askClaude;
         _reviewFolder = reviewFolder;
         _placesFile = placesFile;
@@ -192,6 +195,7 @@ internal sealed class CleanupForm : DarkForm
         RereadPlaces();
         var before = _places.Select(p => (p.Letter, p.Label)).ToList();
         _status = CleanupPlaces.Resolve(_places, _mounted);
+        if (ReviewOnly) _status.RemoveAll(s => !string.Equals(Path.GetPathRoot(s.Path), Path.GetPathRoot(_reviewFolder() ?? DiskCleanup.DefaultFolder), StringComparison.OrdinalIgnoreCase));
         // Saved only when a disk came back with another letter or label, not at every look.
         if (!before.SequenceEqual(_places.Select(p => (p.Letter, p.Label)))) TrySave();
         if (_run is null && _report is null && _items.Count == 0) Idle();
@@ -241,6 +245,11 @@ internal sealed class CleanupForm : DarkForm
             ShowNewFolderButton = false,
         };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (ReviewOnly && !string.Equals(Path.GetPathRoot(dialog.SelectedPath), Path.GetPathRoot(_reviewFolder() ?? DiskCleanup.DefaultFolder), StringComparison.OrdinalIgnoreCase))
+        {
+            MessageBox.Show(this, "Escolha uma pasta no disco da revisão para mover no mesmo disco.", "Limpeza");
+            return;
+        }
         RereadPlaces();
         var others = replacing is null ? _places : _places.Where(p => p != replacing).ToList();
         var (place, problem) = CleanupPlaces.Create(dialog.SelectedPath, others, _reviewFolder());
@@ -443,6 +452,7 @@ internal sealed class CleanupForm : DarkForm
         {
             _plan = _planOverride;
         }
+        else if (ReviewOnly) _plan = CleanupSender.ReviewPlan(chosenList, DateTime.Today, _mounted, _reviewFolder());
         else if (!anyChosen)
         {
             _plan = [];
@@ -541,7 +551,7 @@ internal sealed class CleanupForm : DarkForm
     private void ApplyPlanButtonState(bool hasChosen)
     {
         // Lit only when a click does something: while a search runs, sending waits for it.
-        // ...and, at the end of a search, once its last finds are on the list.
+        // And at the end of a search, once its last finds are on the list.
         _putBack.Enabled = !_sending && !_returning;
         var any = hasChosen && !_sending && !_returning && !_preparingSend && _report is null && _run is not { Done: false } && !_grouping;
         _send.ForeColor = any || _sending ? Theme.Cyan : Theme.TextFaint;
@@ -571,7 +581,7 @@ internal sealed class CleanupForm : DarkForm
         try
         {
             ApplyPlanButtonState(true);
-            plan = _planOverride ?? await Task.Run(() => CleanupSender.Plan(chosen, DateTime.Now, _mounted));
+            plan = _planOverride ?? await Task.Run(() => ReviewOnly ? CleanupSender.ReviewPlan(chosen, DateTime.Today, Volumes.Mounted(), _reviewFolder()) : CleanupSender.Plan(chosen, DateTime.Now, _mounted));
         }
         finally { _preparingSend = false; }
         if (IsDisposed) { return; }
@@ -695,7 +705,7 @@ internal sealed class CleanupForm : DarkForm
                 g.Rows.Add(new CleanupList.Row { Item = l.Item, Text = Tail(l.Path), Chip = chipText, Why = l.Why, Bytes = l.Bytes, FullPath = l.Path });
             groups.Add(g);
         }
-        // (item 4): report clearly states where Windows "Restaurar" returns recycled files and where the origin log lives.
+        // Report clearly states where Windows "Restaurar" returns recycled files and where the origin log lives.
         Aggregate(SendOutcome.Recycled, "r-recycled", "Enviados à Lixeira do Windows", "na Lixeira",
             "Restaurar devolve à pasta _QuotaDesk-lixeira-*");
         Aggregate(SendOutcome.Moved, "r-moved", "Movidos para a pasta de revisão do disco", "em revisão");
@@ -879,8 +889,7 @@ internal sealed class CleanupForm : DarkForm
             {
                 if (row == 1)
                 {
-                    // Out of room on the second row: the rest are counted, and the "add" chip still shows after them
-                    //.
+                    // Out of room on the second row: the rest are counted, and the "add" chip still shows after them.
                     var rest = adding ? 0 : chips.Count - 1 - i;
                     if (rest > 0)
                     {
@@ -1024,6 +1033,7 @@ internal sealed class CleanupForm : DarkForm
         string where;
         var warn = false;
         if (chosen.Count == 0) where = "Marque o que quer tirar. Nada aqui é apagado de vez.";
+        else if (ReviewOnly) where = "Destino: " + (_reviewFolder() ?? DiskCleanup.DefaultFolder) + " · o espaço permanece ocupado até a revisão";
         else if (_plan.All(p => p.Recycle)) { where = "vão para a Lixeira do Windows (dá para recuperar)"; warn = _plan.Any(p => p.Warning is not null); if (warn) where += " · a Lixeira vai encher"; }
         else
         {
@@ -1077,9 +1087,9 @@ internal sealed class CleanupForm : DarkForm
 
     private static void PreviewShots(string folder, Action<string> Trace)
     {
-        // The title-bar bin (item 1), measuring an invented review folder in %TEMP%.
-        var bin = Path.Combine(Path.GetTempPath(), "QuotaDesk-previa", "previa LIXEIRA");
-        foreach (var (rel, size) in new[] { (@"2026-11-20\Exemplo A\_render_final\seg_0001.mp4", 4_000_000), (@"2026-11-20\_O QUE ESTÁ AQUI.txt", 900), (@"2026-11-19\backup-projeto.zip", 2_500_000) })
+        // The title-bar bin, measuring an invented review folder in %TEMP%.
+        var bin = Path.Combine(Path.GetTempPath(), "QuotaDesk-previa", CleanupPlaces.ReviewName);
+        foreach (var (rel, size) in new[] { (@"2026-11-20\Exemplo A\_render_final\seg_0001.mp4", 4_000_000), (@"2026-11-20\LEIA-ME.txt", 900), (@"2026-11-19\backup-projeto.zip", 2_500_000) })
         {
             var path = Path.Combine(bin, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -1171,7 +1181,7 @@ internal sealed class CleanupForm : DarkForm
     internal static (List<PlaceStatus>, List<CleanupItem>, List<VolumePlan>) PreviewData()
     {
         var now = DateTime.UtcNow;
-        var e = new CleanupPlace { Volume = "vol-e", Relative = @"Exemplo\Renders", Label = "Trabalho", Letter = "D:", Pc = Environment.MachineName };
+        var e = new CleanupPlace { Volume = "vol-d", Relative = @"Exemplo\Renders", Label = "Dados", Letter = "D:", Pc = Environment.MachineName };
         var f = new CleanupPlace { Volume = "vol-f", Relative = "Renders", Label = "Disco externo", Letter = "F:", Pc = Environment.MachineName };
         var hd = new CleanupPlace { Volume = "vol-x", Relative = "Arquivo", Label = "Arquivo", Letter = "G:", Pc = Environment.MachineName };
         var status = new List<PlaceStatus>
@@ -1190,19 +1200,19 @@ internal sealed class CleanupForm : DarkForm
         var items = new List<CleanupItem>
         {
             I(CleanupKinds.Render, e, @"Exemplo A\_render_final\", "184 arquivos", 9.8, 12, true, "Pedaços usados para montar o vídeo. Há um vídeo mais novo ao lado: Exemplo A final.mp4.", files: 184),
-            I(CleanupKinds.Render, f, @"Vídeo v4\_render_cortes\", "62 arquivos", 2.2, 3, false, "Pedaços usados para montar o vídeo. Não achei o vídeo final ao lado: confira antes.", files: 62),
+            I(CleanupKinds.Render, f, @"Vídeo v4\_render_\", "62 arquivos", 2.2, 3, false, "Pedaços usados para montar o vídeo. Não achei o vídeo final ao lado: confira antes.", files: 62),
             I(CleanupKinds.Frames, e, @"Vídeo v3\quadros\Vídeo v3_####.png", "2.340 quadros", 4.1, 9, true, "2.340 quadros PNG numerados. Há um vídeo mais novo com o mesmo nome: Vídeo v3.mp4.", false, 2340),
             I(CleanupKinds.Premiere, f, @"Cache\Media Cache Files\", "1.208 arquivos", 1.7, 6, true, CleanupKinds.Premiere.Why, files: 1208),
             I(CleanupKinds.Blend, e, @"cena3d\maquete.blend1", "", 0.37, 15, false, "Cópia automática do Blender; o arquivo maquete.blend original continua.", false, 1),
             I(CleanupKinds.Autosave, e, @"Exemplo A\Adobe Premiere Pro Auto-Save\", "20 arquivos", 0.21, 12, false, CleanupKinds.Autosave.Why, files: 20),
             I(CleanupKinds.Proxy, f, @"Vídeo v4\Proxies\", "48 arquivos", 6.3, 4, false, CleanupKinds.Proxy.Why, files: 48),
             CleanupItem.Note(CleanupKinds.Protected, @"D:\Exemplo\Renders\Exemplo A\Exemplo A final.mp4", "entrega final · protegido", e.Key, @"Renders\Exemplo A\Exemplo A final.mp4", 1_181_116_006, now.AddDays(-11)),
-            CleanupItem.Note(CleanupKinds.Skipped, @"F:\Renders\Vídeo v4\_render_cortes\seg_0062.mp4", "em uso por outro programa", f.Key, @"Renders\Vídeo v4\_render_cortes\seg_0062.mp4", 38_000_000, now),
+            CleanupItem.Note(CleanupKinds.Skipped, @"F:\Renders\Vídeo v4\_render_\parte_0062.mp4", "em uso por outro programa", f.Key, @"Renders\Vídeo v4\_render_\parte_0062.mp4", 38_000_000, now),
         };
         var plan = new List<VolumePlan>
         {
-            new("vol-e", @"E:\", "Trabalho", true, null, null, 0, 0, 0, @"C:\LIXEIRA do QuotaDesk\" + DateTime.Now.ToString("yyyy-MM-dd")),
-            new("vol-f", @"F:\", "Disco externo", false, "pendrive ou cartão", null, 0, 0, 0, @"F:\LIXEIRA do QuotaDesk\" + DateTime.Now.ToString("yyyy-MM-dd")),
+            new("vol-d", @"D:\", "Dados", true, null, null, 0, 0, 0, @"C:\QuotaDesk-Revisao\" + DateTime.Now.ToString("yyyy-MM-dd")),
+            new("vol-f", @"F:\", "Disco externo", false, "pendrive ou cartão", null, 0, 0, 0, @"F:\QuotaDesk-Revisao\" + DateTime.Now.ToString("yyyy-MM-dd")),
         };
         // The plan totals follow the ticks of the sample.
         plan = plan.Select(p => p with
@@ -1276,14 +1286,14 @@ internal sealed class CleanupConfirm : DarkForm
         {
             lines.Add(($"Para a Lixeira do Windows: {(bin.Sum(p => p.Items) is var n && n == 1 ? "1 item" : $"{n:N0} itens")}, {bin.Sum(p => p.Files):N0} arquivos, {DiskCleanup.Size(bin.Sum(p => p.Bytes))} " +
                 $"({string.Join(", ", bin.Select(p => p.Root.TrimEnd('\\')))}). Dá para recuperar de lá.", Theme.Text));
-            // (item 4): explain clearly where Windows "Restaurar" places the file and where the original path is recorded.
+            // Explain clearly where Windows "Restaurar" places the file and where the original path is recorded.
             lines.Add(("Ao usar \"Restaurar\" na Lixeira do Windows, o arquivo volta para a pasta _QuotaDesk-lixeira-* no mesmo local; o caminho original fica registrado em limpeza-registro.jsonl.", Theme.TextDim));
         }
         foreach (var p in bin.Where(p => p.Warning is not null))
             lines.Add(($"Atenção em {p.Root.TrimEnd('\\')}: {p.Warning}.", Theme.Amber));
         foreach (var p in off)
-            lines.Add(($"{p.Root.TrimEnd('\\')}{(p.Label.Length > 0 ? $" ({p.Label})" : "")} não tem Lixeira do Windows ({p.Why}). " +
-                $"{(p.Items == 1 ? "1 item" : $"{p.Items:N0} itens")} ({DiskCleanup.Size(p.Bytes)}) {(p.Items == 1 ? "será MOVIDO" : "serão MOVIDOS")} para {p.ReviewFolder}, mantendo as pastas, com uma linha em _O QUE ESTÁ AQUI.txt. " +
+            lines.Add(((p.Why == CleanupSender.RequestedReview ? "Revisão no disco selecionado. " : $"{p.Root.TrimEnd('\\')}{(p.Label.Length > 0 ? $" ({p.Label})" : "")} não tem Lixeira do Windows ({p.Why}). ") +
+                $"{(p.Items == 1 ? "1 item" : $"{p.Items:N0} itens")} ({DiskCleanup.Size(p.Bytes)}) {(p.Items == 1 ? "será MOVIDO" : "serão MOVIDOS")} para {p.ReviewFolder}, mantendo as pastas, com uma linha em LEIA-ME.txt. " +
                 "O espaço só volta quando você apagar de lá.", Theme.Amber));
         foreach (var p in gone)
             lines.Add(($"{(p.Items == 1 ? "1 item está" : $"{p.Items:N0} itens estão")} num disco desconectado: ficam onde estão.", Theme.Amber));

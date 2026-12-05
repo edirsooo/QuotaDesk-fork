@@ -41,6 +41,26 @@ internal static class PageCreditsChecks
         <iframe id="conta" src="/account-widget/index.html"></iframe></body></html>
         """;
 
+    /// <summary>
+    /// Simulates a Flow page that never rests (its text changes ten times a second) and shows the balance only in the
+    /// account menu. It counts how many times the whole page's text was asked for.
+    /// </summary>
+    private const string FlowPage = """
+        <!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Flow de teste</title></head><body>
+        <h1>Flow</h1><button id="conta">Conta</button><div id="menu"></div><div id="ruido"></div>
+        <script>
+          let asked = 0, left = 85;
+          const text = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText');
+          Object.defineProperty(document.body, 'innerText', { get() { asked++; return text.get.call(this); } });
+          window.asked = () => asked;
+          setInterval(() => document.getElementById('ruido').textContent = String(Date.now()), 100);
+          document.getElementById('conta').addEventListener('click', () => {
+            document.getElementById('menu').innerHTML = '<p>' + left + ' créditos do Google Flow</p><p>Redefinição do limite de uso: 20 de dez., 21:30</p>';
+            left -= 5;
+          });
+        </script></body></html>
+        """;
+
     private static string Frame(string text) => "<!doctype html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"></head><body><p>" + text + "</p></body></html>";
 
     public static string Run(string folder)
@@ -116,6 +136,49 @@ internal static class PageCreditsChecks
                 await Task.Delay(7000);
                 Check("página principal em /pricing: nada é lido",
                     messages.Count == 0 && PageCredits.Load("firefly", root) is { Available: 1200 }, string.Join(" | ", messages));
+
+                // Flow's reader keeps the pace of the others: the page's text at most every 4 s (it was read
+                // half a second after the page went quiet: on this page never, on a calmer one twice a second), a click
+                // read about a second later, and nothing while the tab is not on screen.
+                var flowSite = Path.Combine(work, "flow");
+                var flowFile = Path.Combine(work, "leitura-flow", "flow-reading.json");
+                Directory.CreateDirectory(flowSite);
+                File.WriteAllText(Path.Combine(flowSite, "index.html"), FlowPage, Encoding.UTF8);
+                core.SetVirtualHostNameToFolderMapping("flow.google.com", flowSite, CoreWebView2HostResourceAccessKind.DenyCors);
+                await FlowCredits.WatchInto(core, flowFile);
+                messages.Clear();
+                int Sent() => messages.Count(m => m.Contains("\"flow\"", StringComparison.Ordinal));
+                async Task<int> Asked() => int.TryParse(await core.ExecuteScriptAsync("window.asked ? window.asked() : -1"), out var n) ? n : -1;
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                core.Navigate("https://flow.google.com/index.html");
+                await Task.Delay(6500);
+                var quiet = await Asked();
+                Check("Flow na página: página que não para é lida, e poucas vezes (era nunca; sem limite seriam dezenas)",
+                    quiet is >= 1 and <= 3 && Sent() == 0 && FlowCredits.Load(flowFile) is null, $"{quiet} leituras em {clock.ElapsedMilliseconds} ms, {Sent()} mensagens");
+                var click = System.Diagnostics.Stopwatch.StartNew();
+                await core.ExecuteScriptAsync("document.getElementById('conta').click()");
+                var seen = await Until(() => FlowCredits.Load(flowFile) is { Available: 85 });
+                var took = click.ElapsedMilliseconds;
+                var flowRead = FlowCredits.Load(flowFile);
+                Check("Flow na página: o menu da conta aberto por um clique é lido, com a data", seen && flowRead?.ResetsAt?.LocalDateTime is { Month: 12, Day: 20, Hour: 21, Minute: 30 },
+                    $"{flowRead} em {took} ms");
+                await core.ExecuteScriptAsync("document.getElementById('conta').click()");
+                Check("Flow na página: o saldo novo atualiza a leitura", await Until(() => FlowCredits.Load(flowFile) is { Available: 80 }), FlowCredits.Load(flowFile)?.ToString());
+                await Task.Delay(5000);
+                var busy = await Asked();
+                Check("Flow na página: uma mensagem por saldo novo e o texto da página no máximo a cada 4 s (mais uma leitura por clique)",
+                    Sent() == 2 && busy >= 3 && busy <= 3 + 2 + clock.Elapsed.TotalSeconds / 4, $"{busy} leituras em {clock.ElapsedMilliseconds} ms, {Sent()} mensagens");
+                // Out of the screen (another tab of the Central in front): the menu changes and nothing is read until it is back.
+                view.Visible = false;
+                await Task.Delay(800);
+                var leaving = await Asked();
+                await core.ExecuteScriptAsync("document.getElementById('conta').click()");
+                await Task.Delay(6000);
+                var hidden = await Asked();
+                var away = FlowCredits.Load(flowFile) is { Available: 80 } && Sent() == 2;
+                view.Visible = true;
+                var back = await Until(() => FlowCredits.Load(flowFile) is { Available: 75 });
+                Check("Flow na página: fora da tela nada é lido; de volta, o saldo é lido logo", away && hidden == leaving && back, $"fora={away} leituras {leaving}→{hidden} volta={back}");
             }
             catch (Exception ex) { log.AppendLine("FAIL Firefly na página: " + ex); }
             finally { form.Close(); }

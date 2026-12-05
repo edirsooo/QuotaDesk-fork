@@ -8,7 +8,7 @@
 @font-face { font-family: "JB"; src: url("../fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
 :root {
   --bg: #070b18; --panel: #0b1122; --panel2: #0e1630; --edge: #1c2a4a; --edge2: #26375e;
-  --text: #eaeeff; --dim: #98a0c4; --faint: #7d86b0; --accent: #1e92ff; --accent-soft: rgba(30,146,255,.14);
+  --text: #eaeeff; --dim: #a6afcc; --faint: #929db9; --accent: #1e92ff; --accent-soft: rgba(30,146,255,.14);
   --green: #3cffaa; --red: #ff486e; --amber: #ffbe46;
 }
 body.claude { --accent: #ff6c1c; --accent-soft: rgba(255,108,28,.14); }
@@ -207,7 +207,7 @@ select option { background: #0b1122; }
 #row.fit5 #composerTools #effortBox, #row.fit6 #composerTools #effortBox { border: 1px solid var(--edge); border-radius: 8px; background: rgba(255,255,255,.035); padding: 0 22px 0 9px; gap: 4px; cursor: pointer; position: relative; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 12px) 55%, calc(100% - 7px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
 #row.fit5 #composerTools #effortBox:hover, #row.fit6 #composerTools #effortBox:hover { color: var(--text); border-color: var(--accent); background-color: var(--panel); }
 #row.fit5 #effortName { width: auto; }
-/* (Lote 2): volta ao select compacto antes de estourar a largura minima da Central e evita overflow em #row/#box. */
+/* Volta ao select compacto antes de estourar a largura minima da Central e evita overflow em #row/#box. */
 #row.fit6 #modelGroup { flex: 0 1 auto; min-width: 0; }
 #row.fit6 #modelGroup.chips #modelChips { display: none; }
 #row.fit6 #modelGroup.chips #model { display: block; max-width: 112px !important; }
@@ -620,6 +620,7 @@ body.compact #talkPill { border: 0; box-shadow: none; padding: 0; background: no
 </style>
 <link rel="stylesheet" href="path-links.css">
 <link rel="stylesheet" href="response-files.css">
+<link rel="stylesheet" href="keyboard-focus.css">
 </head>
 <body>
 <script>
@@ -1547,7 +1548,7 @@ function syncEfforts(quiet) {
 const curModel = () => shown() ? $("model").value : S.modelSel;
 function setContext(used, win, note) { S.ctx = [used, win]; S.ctxNote = note || ""; if (shown()) paintCtx(); }
 /** After a compaction the figure Claude Code gives leaves out the instructions and tools, so the bar waits for the
- *  agent's next real reading instead of showing a number that is too low (seen live: "43 mil", then 102 mil). */
+ *  agent's next real reading instead of showing a number that is too low. */
 function compacted() { S.ctxUsed = 0; setContext(0, S.ctxWindow || 0, "compactada"); }
 const shortTokens = new Intl.NumberFormat("pt-BR", { notation: "compact", maximumFractionDigits: 1 });
 const fullTokens = new Intl.NumberFormat("pt-BR");
@@ -3405,8 +3406,8 @@ function refreshSend() {
   $("compactContext").hidden = a.provider !== "claude" && a.provider !== "codex";
   tellDraft();
 }
-// The app only needs to know whether something here is written and not sent (text, image, queue): an update waits for it
-//. The content does not go along. The timer covers whatever changes without passing through refreshSend.
+// The app only needs to know whether something here is written and not sent (text, image, queue): an update waits for it.
+// The content does not go along. The timer covers whatever changes without passing through refreshSend.
 let draftTold = false;
 function tellDraft() {
   try {
@@ -3470,9 +3471,6 @@ function addFiles(files) {
 const TIERS = ["haiku", "sonnet", "opus", "fable"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 function deaccent(t) { return t.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
-// Video only when the message asks for one: a video command or an order like "edite o vídeo". A mere mention does not count.
-const VIDEO_SKILL = /(^|\s)\/[\w-]*(video|edicao|edit)/;
-const VIDEO_ORDER = /\b(edit(e|a|ar)|mont(e|a|ar)|renderiz(e|a|ar)|fac(a|o)|faz(er)?|cri(e|a|ar)|ger(e|a|ar)|produz(a|ir)?|anim(e|ar)|decup(e|a|ar)|cort(e|a|ar)|finaliz(e|a|ar)|export(e|a|ar)|quero|preciso( de)?)( (me|pra mim|para mim))?( (o|a|os|as|um|uma|uns|umas|esse|essa|esses|essas|este|esta|estes|estas|meu|minha|meus|minhas|mais um|mais uma|outro|outra|\d+))?( \w+)? (videos?|reels|vinhetas?|animac(ao|oes))\b/;
 // Heavy only with code around it.
 const CODE_HINT = /codigo|script|\bapp\b|aplicativo|sistema|banco de dados|servidor|repositorio|projeto|arquivos|funca|build|compil|\bapi\b|html|css|python|c#|javascript/;
 function decide(text) {
@@ -3480,8 +3478,6 @@ function decide(text) {
   const has = re => re.test(t);
   if (has(/\bfable\b|muito dificil|nao (deu|deram) conta|os outros (falharam|nao conseguiram)|nada resolveu/))
     return { tier: "fable", effort: "high", why: "problema muito difícil", strong: true };
-  if (has(VIDEO_SKILL) || has(VIDEO_ORDER))
-    return { tier: "opus", effort: has(/planej|do zero|completo|varias cenas|roteiro inteiro|longo/) || long ? "high" : "medium", why: "edição de vídeo", strong: true };
   if (has(/arquitetura|refator|depur|debug|causa raiz|varios arquivos|projeto inteiro|sistema inteiro|plano de implementa|desenh(e|ar) a solucao/)
     || has(/investig|otimiz|seguranca|migra[cr]/) && has(CODE_HINT))
     return { tier: "opus", effort: "medium", why: "trabalho pesado, com mais raciocínio", strong: true };
@@ -3492,7 +3488,7 @@ function decide(text) {
   // A question, however long the explanation around it.
   if (text.includes("?") || has(/^(qual|quais|como|o que|por que|porque|quanto|onde|quando|vale a pena|me (lista|explica|ajuda|diz|fala))\b|\b(me (lista|liste|explica|explique)|quais (sao|seriam)|o que voce (acha|sugere|recomenda))\b/))
     return { tier: "sonnet", effort: text.length < 160 ? "low" : "medium", why: "pergunta ou consulta" };
-  // Long, with no sign of code or video: more thinking on Sonnet, not a bigger model (raise the effort first).
+  // Long, with no sign of code: more thinking on Sonnet, not a bigger model (raise the effort first).
   if (long) return { tier: "sonnet", effort: "high", why: "pedido longo" };
   if (text.length < 160 && !has(/roteiro|copy|narra|texto|artigo|post|legenda/)) return { tier: "sonnet", effort: "low", why: "pedido simples" };
   return { tier: "sonnet", effort: "medium", why: "tarefa do dia a dia" };

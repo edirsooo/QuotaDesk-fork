@@ -319,8 +319,10 @@ internal sealed partial class CentralForm
         if (!_held.TryGetValue(tab, out var hold)) _held[tab] = hold = (++_holdToken, []);
         if (tab.PostQueue.Count > 0)
         {
+            // a direct message that waited behind lines (CentralForm.PostInOrder) was for the page that is
+            // going away, as when it was posted at once: only the agents' lines wait for the new page.
             foreach (var item in tab.PostQueue)
-                if (hold.Lines.Count < 20000) hold.Lines.Add(item);
+                if (item.Seq != DirectSeq && hold.Lines.Count < 20000) hold.Lines.Add(item);
             tab.PostQueue.Clear();
         }
     }

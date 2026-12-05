@@ -7,8 +7,8 @@ namespace AIUsageMonitor;
 /// What the Central adds to the conversations of each tool: a name of its own,
 /// archived or not. Kept in central-conversas.json in the app's data folder, never in the tools' own files: the
 /// Claude and Codex apps rewrite theirs, and a rename here must not be lost or break them.
-/// "Excluir" moves a conversation's files to the review trash (C:\LIXEIRA do QuotaDesk\date, with a line in
-/// "_O QUE ESTÁ AQUI.txt") or, on a computer without it, to the Windows recycle bin. Nothing is ever erased here.
+/// "Excluir" moves a conversation's files to the review trash (dated application review folder, with a line in
+/// "LEIA-ME.txt") or, on a computer without it, to the Windows recycle bin. Nothing is ever erased here.
 /// </summary>
 internal static class CentralLibrary
 {
@@ -107,7 +107,7 @@ internal static class CentralLibrary
         {
             if (ForceRecycleBinForTests) return null;
             if (Folder is not null) return Path.Combine(Folder, "lixeira");
-            const string review = @"C:\LIXEIRA do QuotaDesk";
+            var review = DiskCleanup.DefaultFolder;
             return Directory.Exists(review) ? review : null;
         }
     }
@@ -215,7 +215,7 @@ internal static class CentralLibrary
             }
 
             var folder = Path.Combine(root, day, "QuotaDesk-conversas", kind);
-            var note = Path.Combine(root, day, "_O QUE ESTÁ AQUI.txt");
+            var note = Path.Combine(root, day, "LEIA-ME.txt");
             try
             {
                 if (DiskCleanup.LinkOnTheWay(folder))

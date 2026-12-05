@@ -14,7 +14,8 @@ namespace AIUsageMonitor;
 internal sealed partial class ClaudeIntegration : IAgentSource
 {
     public const int Port = 32871;
-    public static string DataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIUsageMonitor");
+    /// <summary>Where QuotaDesk keeps its own files; which folder that is on each system is answered by <see cref="HostSystem"/>.</summary>
+    public static string DataDirectory => HostSystem.DataDirectory;
 
     // A running tool (build, long command) can stay silent for minutes; between tools the transcript keeps moving.
     // A turn interrupted with Esc sends no Stop, so without these the character kept "working" for 10 minutes.
@@ -95,19 +96,32 @@ internal sealed partial class ClaudeIntegration : IAgentSource
     private DateTimeOffset _lastTranscriptScan;
     private DateTimeOffset? _recentTranscriptWrite;
     private bool _wasTranscriptWorking;
+    private FileSystemWatcher? _transcriptWatcher;
+    private int _transcriptsTouched = 1, _transcriptWatchBroken;
+    private static readonly TimeSpan TranscriptLively = TimeSpan.FromSeconds(60), TranscriptQuietScan = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// Detects Claude Code sessions running without HTTP hooks (e.g. `claude -p` from Central or a terminal where hooks
     /// were not triggered) by checking the most recent write time under ~/.claude/projects at most once every 4 seconds.
+    /// with no session writing, the folders are walked every 30 seconds instead. A watcher on the folder says
+    /// when a session file was touched, and while the last write is under a minute old the 4-second pace stays, so a
+    /// session that starts or stops is noticed as fast as before. The walk is still what answers; the watcher only
+    /// tells when it is worth walking, and without it (folder on a share, limit of the system) nothing changes.
     /// </summary>
     private DateTimeOffset? RecentTranscriptWrite(DateTimeOffset now)
     {
-        if (now - _lastTranscriptScan < TimeSpan.FromSeconds(4)) return _recentTranscriptWrite;
+        var since = now - _lastTranscriptScan;
+        if (since < TimeSpan.FromSeconds(4)) return _recentTranscriptWrite;
+        if (since < TranscriptQuietScan && _transcriptWatcher is not null && Volatile.Read(ref _transcriptsTouched) == 0 && Volatile.Read(ref _transcriptWatchBroken) == 0 &&
+            (_recentTranscriptWrite is not { } last || now - last > TranscriptLively)) return _recentTranscriptWrite;
         _lastTranscriptScan = now;
         try
         {
-            var projects = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+            var projects = Path.Combine(HostSystem.ClaudeHome, "projects");
             if (!Directory.Exists(projects)) { _recentTranscriptWrite = null; return null; }
+            WatchTranscripts(projects);
+            // Cleared before the walk: what is written during it asks for the next one.
+            Interlocked.Exchange(ref _transcriptsTouched, 0);
             DateTime latestUtc = DateTime.MinValue;
             foreach (var dir in Directory.EnumerateDirectories(projects))
             {
@@ -126,6 +140,34 @@ internal sealed partial class ClaudeIntegration : IAgentSource
         if (_wasTranscriptWorking && !isWorking) ClaudeQuota.InvalidateCache();
         _wasTranscriptWorking = isWorking;
         return _recentTranscriptWrite;
+    }
+
+    private void WatchTranscripts(string projects)
+    {
+        lock (_t3WatchGate)
+        {
+            if (Interlocked.Exchange(ref _transcriptWatchBroken, 0) == 1) { _transcriptWatcher?.Dispose(); _transcriptWatcher = null; }
+            if (_transcriptWatcher is not null || _stop.IsCancellationRequested) return;
+            FileSystemWatcher? watcher = null;
+            try
+            {
+                watcher = new FileSystemWatcher(projects, "*.jsonl")
+                {
+                    IncludeSubdirectories = true,
+                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.Size
+                };
+                void Touched(object? sender, EventArgs e) => Volatile.Write(ref _transcriptsTouched, 1);
+                watcher.Changed += Touched; watcher.Created += Touched; watcher.Renamed += Touched; watcher.Deleted += Touched;
+                // Too many events at once or the folder gone: walk now and start a new watcher on the next look.
+                watcher.Error += (_, _) => { Volatile.Write(ref _transcriptsTouched, 1); Volatile.Write(ref _transcriptWatchBroken, 1); };
+                watcher.EnableRaisingEvents = true;
+                _transcriptWatcher = watcher;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)
+            {
+                watcher?.Dispose();   // no watcher: every look walks, as it always did
+            }
+        }
     }
 
     public AgentStatus GetStatus(DateTimeOffset now)
@@ -458,7 +500,7 @@ internal sealed partial class ClaudeIntegration : IAgentSource
         _listener.Stop();
         _cacheWatcher?.Dispose();
         _desktopWatcher?.Dispose();
-        lock (_t3WatchGate) _t3Watcher?.Dispose();
+        lock (_t3WatchGate) { _t3Watcher?.Dispose(); _transcriptWatcher?.Dispose(); }
         _stop.Dispose();
     }
 }

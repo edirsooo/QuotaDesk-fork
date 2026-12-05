@@ -185,8 +185,46 @@ internal static class ClaudeQuotaChecks
                   {"id":"seven_day_fable","usedPercent":37,"resetsAt":"2025-10-15T12:00:00Z"}]}}
                 """);
             var t3 = T3Usage.ReadClaude(now, t3Path);
-            Check(t3 is { Stale: false, Windows.Count: 2 } && t3.Find(WindowKind.Weekly) is { UsedPercent: 77, ResetEstimated: false } w &&
-                  w.ResetsAt == confirmed.AddHours(0), "T3 Code: semanal exato; janela por modelo fica de fora");
+            Check(t3 is { Stale: false, Windows.Count: 3 } && t3.Find(WindowKind.Weekly) is { UsedPercent: 77, ResetEstimated: false, Model: null } w &&
+                  w.ResetsAt == confirmed.AddHours(0) && t3.Windows.Single(x => x.Model is not null) is { Label: "Semanal · Fable", Model: "Fable", UsedPercent: 37, Kind: WindowKind.Other },
+                "T3 Code: semanal exato; a janela por modelo vira \"Semanal · Fable\" e não toma o lugar do semanal");
+            // plan without 5 hours, the model's weekly limit spent, the array in another order.
+            File.WriteAllText(t3Path, """
+                {"usageLimits":{"checkedAt":"2025-10-14T21:55:00Z","windows":[
+                  {"id":"seven_day_fable","usedPercent":100,"resetsAt":"2025-10-15T11:59:59.537Z"},
+                  {"id":"seven_day","usedPercent":86,"resetsAt":"2025-10-15T12:00:00.000Z"},
+                  {"id":"seven_day_x$","usedPercent":5,"resetsAt":"2025-10-15T12:00:00Z"}]}}
+                """);
+            T3Usage.Invalidate();
+            var ultra = ClaudeQuota.MergeSources(T3Usage.ReadClaude(now, t3Path), null, now, null);
+            var fable = ultra.Windows.FirstOrDefault(x => x.Model == "Fable");
+            var ultraAgent = new AgentStatus("claude", "x", ActivityState.Idle, false, "", "", ultra);
+            Check(ultra.Windows.Count == 2 && ultra.Find(WindowKind.FiveHour) is null && ultra.Find(WindowKind.Weekly) is { UsedPercent: 86 } &&
+                  fable is { UsedPercent: 100 } && fable.ResetsAt == DateTimeOffset.Parse("2025-10-15T11:59:59.537Z"),
+                "T3 Code sem 5 h: semanal geral e do Fable com o horário de cada um; nome estranho fica de fora");
+            Check(Exhaustion.Of(ultraAgent, now) is null && DockForm.Tightest(ultraAgent, now) is { Model: null, UsedPercent: 86 } &&
+                  MonitorContext.Tightest(new AgentStatus("claude", "x", ActivityState.Idle, false, "", "", new ProviderSnapshot("x",   // reads the real clock
+                      [new LimitWindow("Semanal · Fable", 100, DateTimeOffset.Now.AddDays(2)) { Model = "Fable" }, new LimitWindow("Semanal", 86, DateTimeOffset.Now.AddDays(2), WindowKind.Weekly)], DateTimeOffset.Now))) == 14 &&
+                  QuotaBoard.Tightest(ultraAgent) is { Used: 86 },
+                "Fable a 100% não deixa o Claude inteiro esgotado: dock, bandeja e celular seguem o semanal geral");
+            var desktopNewer = new ProviderSnapshot("Claude Code", [new LimitWindow("Semanal", 88, null, WindowKind.Weekly, true)], now.AddMinutes(10));
+            var mixed = ClaudeQuota.MergeSources(T3Usage.ReadClaude(now, t3Path), desktopNewer, now.AddMinutes(40), null);
+            Check(mixed.Find(WindowKind.Weekly) is { UsedPercent: 88 } && mixed.Windows.SingleOrDefault(x => x.Model == "Fable") is { UsedPercent: 100 } f2 &&
+                  f2.SampledAt == DateTimeOffset.Parse("2025-10-14T21:55:00Z"),
+                "histórico do app mais novo atualiza o semanal e mantém o Fable com a hora da leitura dele");
+            Check(ClaudeQuota.MergeSources(T3Usage.ReadClaude(now, t3Path), desktopNewer, DateTimeOffset.Parse("2025-10-15T12:30:00Z"), null).Windows.All(x => x.Model is null),
+                "depois da renovação do Fable os 100% antigos não voltam pelo histórico");
+            Check(T3Usage.ModelOf("seven_day_fable") == ("Semanal", "Fable") && T3Usage.ModelOf("seven_day_opus_4") == ("Semanal", "Opus 4") &&
+                  T3Usage.ModelOf("seven_day_") is null && T3Usage.ModelOf("seven_day") is null && T3Usage.ModelOf("monthly_fable") is null,
+                "nome do modelo sai do id do T3, e só de ids conhecidos");
+            File.WriteAllText(t3Path, """
+                {"auth":{"x":1},"usageLimits":{"checkedAt":"2025-10-14T21:55:00Z","windows":[
+                  {"id":"five_hour","usedPercent":12,"resetsAt":"2025-10-14T20:00:00Z"},
+                  {"id":"seven_day","usedPercent":77,"resetsAt":"2025-10-15T12:00:00Z"},
+                  {"id":"seven_day_fable","usedPercent":37,"resetsAt":"2025-10-15T12:00:00Z"}]}}
+                """);
+            T3Usage.Invalidate();
+            t3 = T3Usage.ReadClaude(now, t3Path);
             var waitingFive = ClaudeQuota.MergeSources(t3, null, now, null).WithRenewals(now);
             Check(!waitingFive.Stale && waitingFive.Find(WindowKind.Weekly) is { Waiting: false } && waitingFive.Find(WindowKind.FiveHour) is { UsedPercent: 12, ResetsAt: null, Waiting: true } && waitingFive.Find(WindowKind.Weekly)?.ResetsAt == confirmed,
                 "janela de 5 h vencida aguarda nova leitura em vez de sumir do cartão");
@@ -219,7 +257,7 @@ internal static class ClaudeQuotaChecks
             Check(merged.Find(WindowKind.Weekly) is { UsedPercent: 77 } && merged.Source?.StartsWith("T3 Code") == true,
                 "T3 Code recente vence statusLine antigo e histórico parado");
             var partial = new ProviderSnapshot("Claude Code", [new LimitWindow("5 horas", 9, now.AddHours(2), WindowKind.FiveHour)], now.AddMinutes(-10));
-            Check(T3Usage.Newest(partial, t3, now)!.Find(WindowKind.FiveHour)?.UsedPercent == 9 && T3Usage.Newest(partial, t3, now)!.Windows.Count == 2 &&
+            Check(T3Usage.Newest(partial, t3, now)!.Find(WindowKind.FiveHour)?.UsedPercent == 9 && T3Usage.Newest(partial, t3, now)!.Windows.Count(x => x.Model is null) == 2 &&
                   T3Usage.Newest(partial with { UpdatedAt = now.AddHours(-3) }, t3, now)!.Find(WindowKind.FiveHour)?.UsedPercent == 12,
                 "T3 Code: janela que só a outra fonte tem válida fica, se for da mesma hora");
             Check(T3Usage.ReadClaude(now.AddHours(-1), t3Path) is null, "T3 Code: leitura com data no futuro é ignorada");
@@ -234,6 +272,36 @@ internal static class ClaudeQuotaChecks
         {
             if (File.Exists(t3Path)) File.Delete(t3Path);
             T3Usage.Invalidate();
+        }
+
+        // T3's database is opened again only when it was written to, or every 15 seconds.
+        var waitsFolder = Directory.CreateTempSubdirectory("qd-t3watch-").FullName;
+        try
+        {
+            var db = Path.Combine(waitsFolder, "state.sqlite");
+            var noon = DateTimeOffset.Parse("2025-11-28T16:00:00Z");
+            const string tables = "create table orchestration_v2_projection_runtime_requests(id,node_id,kind,status,created_at,resolved_at);create table orchestration_v2_projection_nodes(node_id,provider_thread_id);create table orchestration_v2_projection_provider_threads(provider_thread_id,driver,payload_json);"
+                + "insert into orchestration_v2_projection_nodes values('n1','p1');insert into orchestration_v2_projection_provider_threads values('p1','codex','{\"nativeThreadRef\":{\"nativeId\":\"s-1\"}}');";
+            string Pending(string id, string created) => $"insert into orchestration_v2_projection_runtime_requests values('{id}','n1','command','pending','{created}',null);";
+            var watch = new T3Waits.Watch(db);
+            Check(watch.Read(noon, 0) is null && watch.Queries == 0, "esperas do T3: sem banco, nada é aberto");
+            var made = T3Waits.Create(db, tables + Pending("r1", "2025-11-28T15:59:58.500Z"));
+            var young = watch.Read(noon, 1_000);                    // 1.5 s old: not a wait yet
+            var waited = watch.Read(noon.AddSeconds(2), 3_000);     // the same rows, judged two seconds later
+            Check(made && young is { Count: 0 } && waited is [{ Provider: "codex", Session: "s-1", Kind: "command" }] && watch.Queries == 1,
+                "esperas do T3: banco parado é aberto uma vez; a idade de cada pedido é julgada a cada olhada");
+            var first = watch.Due(waited!, 3_000);
+            watch.Written(waited!, 3_000);
+            Check(first && !watch.Due(watch.Read(noon.AddSeconds(4), 5_000)!, 5_000) && watch.Due(waited!, 13_000),
+                "esperas do T3: com as mesmas esperas o arquivo só é renovado de 10 em 10 segundos");
+            var grew = T3Waits.Create(db, Pending("r2", "2025-11-28T15:59:00.000Z"));
+            var both = watch.Read(noon.AddSeconds(4), 6_000);
+            Check(grew && both is { Count: 2 } && watch.Queries == 2 && watch.Due(both, 6_000), "esperas do T3: banco gravado é aberto de novo e o arquivo sai na hora");
+            Check(watch.Read(noon.AddSeconds(5), 21_000) is { Count: 2 } && watch.Queries == 3, "esperas do T3: a cada 15 segundos consulta de qualquer jeito");
+        }
+        finally
+        {
+            try { Directory.Delete(waitsFolder, true); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
         return string.Join(Environment.NewLine, checks);

@@ -5,10 +5,10 @@ using System.Runtime.InteropServices;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// the interface pictograms
+/// The interface pictograms
 /// come from one family, Flaticon UIcons Regular Rounded, shipped as a small subset font
-/// (<c>fonts\QuotaDeskIcons-uicons-rr.ttf</c>, made by <c>notas do projeto</c>). Drawn as vector
-/// paths, so they stay sharp at 100% and 150% and take any tint. Without the font (Community build) <see cref="Draw"/>
+/// (<c>fonts\QuotaDeskIcons-uicons-rr.ttf</c>). Drawn as vector
+/// paths, so they stay sharp at 100% and 150% and take any tint. Without the font <see cref="Draw"/>
 /// returns false and the caller keeps its old drawing.
 /// </summary>
 internal static class Icons

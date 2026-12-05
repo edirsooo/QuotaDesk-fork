@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 
@@ -22,13 +23,14 @@ internal sealed class CodexAgent : IAgentSource
     private readonly HashSet<string> _dirtyFiles = [];
     private readonly Dictionary<string, (ActivityState State, DateTimeOffset At, string Detail)> _files = [];
     private ProviderSnapshot _quota = ProviderSnapshot.Unavailable("Codex", "Consultando...", "codex app-server");
+    private ProviderSnapshot? _server;   // the last answer of the app server that brought limits
     private DateTimeOffset _lastRefresh = DateTimeOffset.MinValue;
     private int _refreshing;
     private bool _visible;
     public event Action? Changed;
     public string Id => "codex";
 
-    public static string SessionsDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex", "sessions");
+    public static string SessionsDirectory => Path.Combine(HostSystem.CodexHome, "sessions");
 
     public CodexAgent()
     {
@@ -45,18 +47,33 @@ internal sealed class CodexAgent : IAgentSource
             };
             _watcher.Changed += (_, e) => MarkDirty(e.FullPath);
             _watcher.Created += (_, e) => MarkDirty(e.FullPath);
-            // Pick up a session that was already running when the monitor started.
-            try
-            {
-                // Windows may not refresh the modified time while Codex keeps the log open, so look at a
-                // few recent files and take the time from the events themselves.
-                foreach (var file in new DirectoryInfo(SessionsDirectory).EnumerateFiles("*.jsonl", SearchOption.AllDirectories)
-                             .Where(f => DateTime.UtcNow - f.LastWriteTimeUtc < TimeSpan.FromDays(3))
-                             .OrderByDescending(f => f.LastWriteTimeUtc).Take(12))
-                    MarkDirty(file.FullName);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            // Pick up a session that was already running when the monitor started. off the screen's thread;
+            // the folder holds every conversation ever had, and walking it all held the opening of the panel. All of
+            // it is still walked (a resumed conversation writes to its old file, in an old folder).
+            _ = Task.Run(() => MarkRecent(TimeSpan.FromDays(3)));
         }
+    }
+
+    private void MarkRecent(TimeSpan within)
+    {
+        try
+        {
+            // Windows may not refresh the modified time while Codex keeps the log open, so look at a
+            // few recent files and take the time from the events themselves.
+            foreach (var file in new DirectoryInfo(SessionsDirectory).EnumerateFiles("*.jsonl", SearchOption.AllDirectories)
+                         .Where(f => DateTime.UtcNow - f.LastWriteTimeUtc < within)
+                         .OrderByDescending(f => f.LastWriteTimeUtc).Take(12))
+                MarkDirty(file.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException) { }
+    }
+
+    /// <summary>The session logs read before this returns, whatever their age (the Probe, on files that do not age).</summary>
+    internal void ReadLogsNow(DateTimeOffset now)
+    {
+        if (!Directory.Exists(SessionsDirectory)) return;
+        MarkRecent(TimeSpan.MaxValue);
+        ProcessDirty(now);
     }
 
     public void SetForeground(bool visible)
@@ -72,7 +89,7 @@ internal sealed class CodexAgent : IAgentSource
         _debounce.Change(700, Timeout.Infinite);
     }
 
-    private void ProcessDirty()
+    private void ProcessDirty(DateTimeOffset? at = null)
     {
         string[] files;
         lock (_gate) { files = [.. _dirtyFiles]; _dirtyFiles.Clear(); }
@@ -80,7 +97,7 @@ internal sealed class CodexAgent : IAgentSource
         (List<LimitWindow> Windows, DateTimeOffset At, string? Plan)? newest = null;
         foreach (var file in files)
         {
-            var result = InspectTail(file, out var limits);
+            var result = InspectTail(file, out var limits, at);
             if (limits is { } found && (newest is null || found.At > newest.Value.At)) newest = found;
             if (result is null) continue;
             lock (_gate)
@@ -93,7 +110,7 @@ internal sealed class CodexAgent : IAgentSource
         // Codex writes its own rate limits into the session log on every turn. A reading newer than the
         // card's (or one that replaces a failed app-server read) updates the quota for free, even under a heavy render.
         if (newest is { } log)
-            lock (_gate) _quota = FromLog(_quota, log, DateTimeOffset.Now);
+            lock (_gate) _quota = FromLog(_quota, log, at ?? DateTimeOffset.Now);
         Changed?.Invoke();
         // A finished task is the moment usage changes: refresh quota (rate limited).
         if (completed) _ = RefreshQuotaAsync(false);
@@ -106,16 +123,40 @@ internal sealed class CodexAgent : IAgentSource
     internal static ProviderSnapshot FromLog(ProviderSnapshot current, (List<LimitWindow> Windows, DateTimeOffset At, string? Plan) log, DateTimeOffset now)
     {
         if (log.Windows.Count == 0 || (current.Windows.Count > 0 && current.UpdatedAt is { } last && log.At <= last)) return current;
-        return new ProviderSnapshot("Codex", log.Windows, log.At, null, "log local do Codex", Stale: now - log.At > TimeSpan.FromMinutes(10),
+        return new ProviderSnapshot("Codex", log.Windows, log.At, null, LogSource, Stale: now - log.At > TimeSpan.FromMinutes(10),
             Note: log.Windows.Any(w => w.Kind == WindowKind.FiveHour) ? null : "O Codex não informa janela de 5 horas para esta conta.")
             { Resets = current.Resets, Plan = log.Plan ?? current.Plan };
     }
 
+    internal const string LogSource = "log local do Codex";
+
+    /// <summary>
+    /// The session log already says what the app server would. Starting `codex app-server` (a process of
+    /// its own, ended two seconds later) at the end of every task is skipped while all of this holds: the card shows a
+    /// log reading under a minute old, with no window past its renewal; the app server answered less than 5 minutes
+    /// ago with the same plan and the same windows (an account with limits per model always asks, the log does not
+    /// bring them); and no percentage went down since.
+    /// A reading the user asks for always goes to the app server.
+    /// </summary>
+    internal static bool LogCovers(ProviderSnapshot quota, ProviderSnapshot? server, DateTimeOffset now) =>
+        quota.Source == LogSource && !quota.Stale && quota.Error is null && quota.Windows.Count > 0 &&
+        quota.UpdatedAt is { } read && now - read < TimeSpan.FromSeconds(60) && read - now < TimeSpan.FromSeconds(60) &&
+        quota.Windows.All(w => w.ResetsAt is not { } renews || renews > now) &&
+        server is { UpdatedAt: { } asked } && now - asked < TimeSpan.FromMinutes(5) && asked - now < TimeSpan.FromMinutes(1) &&
+        server.Plan == quota.Plan && server.Windows.Count == quota.Windows.Count &&
+        server.Windows.All(s => quota.Windows.Any(l => l.Label == s.Label && l.Kind == s.Kind && l.UsedPercent >= s.UsedPercent));
+
     /// <summary>The last "rate_limits" object in a session log tail (with its plan, when written) and the time of its line.</summary>
-    internal static (List<LimitWindow> Windows, DateTimeOffset At, string? Plan)? LogLimits(string text)
+    internal static (List<LimitWindow> Windows, DateTimeOffset At, string? Plan)? LogLimits(string text) => LogLimits(Encoding.UTF8.GetBytes(text));
+
+    // the tail is searched as the bytes it is read as. Turning up to 96 KB into text on every write of the
+    // log (and a new array each time) made megabytes of garbage a minute while Codex worked. Every marker is plain
+    // ASCII, which UTF-8 never uses inside another character, so the positions found are the same.
+    internal static (List<LimitWindow> Windows, DateTimeOffset At, string? Plan)? LogLimits(ReadOnlyMemory<byte> tail, DateTimeOffset? now = null)
     {
-        const string key = "\"rate_limits\":";
-        var at = text.LastIndexOf(key + "{", StringComparison.Ordinal);
+        var text = tail.Span;
+        var key = "\"rate_limits\":"u8;
+        var at = text.LastIndexOf("\"rate_limits\":{"u8);
         if (at < 0) return null;
         var start = at + key.Length;
         // The object ends where its braces balance (no strings with braces inside this object).
@@ -123,39 +164,39 @@ internal sealed class CodexAgent : IAgentSource
         var end = -1;
         for (var i = start; i < text.Length; i++)
         {
-            if (text[i] == '{') depth++;
-            else if (text[i] == '}' && --depth == 0) { end = i; break; }
+            if (text[i] == (byte)'{') depth++;
+            else if (text[i] == (byte)'}' && --depth == 0) { end = i; break; }
         }
         if (end < 0) return null;
-        var lineStart = text.LastIndexOf('\n', at) + 1;
+        var lineStart = text[..at].LastIndexOf((byte)'\n') + 1;
         if (LastEventTime(text[lineStart..at]) is not { } when) return null;
         try
         {
-            using var json = JsonDocument.Parse(text.AsMemory(start, end - start + 1));
-            return (CodexClient.ParseLogLimits(json.RootElement), when, CodexClient.ParseLogPlan(json.RootElement));
+            using var json = JsonDocument.Parse(tail.Slice(start, end - start + 1));
+            return (CodexClient.ParseLogLimits(json.RootElement, now), when, CodexClient.ParseLogPlan(json.RootElement));
         }
         catch (JsonException) { return null; }
     }
 
-    private static (ActivityState State, DateTimeOffset At, string Detail)? InspectTail(string path, out (List<LimitWindow> Windows, DateTimeOffset At, string? Plan)? limits)
+    private static (ActivityState State, DateTimeOffset At, string Detail)? InspectTail(string path, out (List<LimitWindow> Windows, DateTimeOffset At, string? Plan)? limits, DateTimeOffset? now = null)
     {
         limits = null;
+        byte[]? buffer = null;
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 1);
             var length = stream.Length;
             var take = (int)Math.Min(length, 96 * 1024);
             stream.Seek(length - take, SeekOrigin.Begin);
-            var buffer = new byte[take];
-            stream.ReadExactly(buffer);
-            var text = Encoding.UTF8.GetString(buffer);
-            limits = LogLimits(text);
+            buffer = ArrayPool<byte>.Shared.Rent(take);
+            stream.ReadExactly(buffer, 0, take);
+            limits = LogLimits(buffer.AsMemory(0, take), now);
+            var text = buffer.AsSpan(0, take);
             var lastWrite = LastEventTime(text) ?? new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
-            int Last(string marker) => text.LastIndexOf(marker, StringComparison.Ordinal);
-            var started = Last("\"type\":\"task_started\"");
-            var complete = Last("\"type\":\"task_complete\"");
-            var aborted = Last("\"type\":\"turn_aborted\"");
-            var approval = Math.Max(Last("_approval_request\""), Last("\"type\":\"request_user_input\""));
+            var started = text.LastIndexOf("\"type\":\"task_started\""u8);
+            var complete = text.LastIndexOf("\"type\":\"task_complete\""u8);
+            var aborted = text.LastIndexOf("\"type\":\"turn_aborted\""u8);
+            var approval = Math.Max(text.LastIndexOf("_approval_request\""u8), text.LastIndexOf("\"type\":\"request_user_input\""u8));
             var end = Math.Max(complete, aborted);
             if (approval > started && approval > end) return (ActivityState.Waiting, lastWrite, "aguardando sua aprovação");
             if (started > end) return (ActivityState.Working, lastWrite, "executando tarefa");
@@ -164,16 +205,20 @@ internal sealed class CodexAgent : IAgentSource
             return (ActivityState.Working, lastWrite, "executando tarefa");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
+        finally { if (buffer is not null) ArrayPool<byte>.Shared.Return(buffer); }
     }
 
-    private static DateTimeOffset? LastEventTime(string text)
+    private static DateTimeOffset? LastEventTime(ReadOnlySpan<byte> text)
     {
-        const string key = "\"timestamp\":\"";
-        var at = text.LastIndexOf(key, StringComparison.Ordinal);
+        var key = "\"timestamp\":\""u8;
+        var at = text.LastIndexOf(key);
         if (at < 0) return null;
-        var start = at + key.Length;
-        var end = text.IndexOf('"', start);
-        return end > start && end - start < 40 && DateTimeOffset.TryParse(text.AsSpan(start, end - start),
+        var value = text[(at + key.Length)..];
+        var length = value.IndexOf((byte)'"');
+        if (length is <= 0 or >= 40) return null;
+        Span<char> chars = stackalloc char[40];
+        var written = Encoding.UTF8.GetChars(value[..length], chars);
+        return DateTimeOffset.TryParse(chars[..written],
             System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out var parsed)
             ? parsed : null;
     }
@@ -206,7 +251,14 @@ internal sealed class CodexAgent : IAgentSource
 
     public async Task RefreshQuotaAsync(bool force)
     {
+        if (HostSystem.FilesOnly) return;   // the Probe on sample data: the session log is all there is to read
         if (!force && DateTimeOffset.Now - _lastRefresh < MinRefreshGap) return;
+        if (!force)
+        {
+            bool covered;
+            lock (_gate) covered = LogCovers(_quota, _server, DateTimeOffset.Now);
+            if (covered) return;
+        }
         if (Interlocked.Exchange(ref _refreshing, 1) == 1) return;
         try
         {
@@ -223,6 +275,7 @@ internal sealed class CodexAgent : IAgentSource
                         Note = $"{result.Error} Mostrando a última leitura."
                     };
                 else _quota = result;
+                if (result.Windows.Count > 0) _server = result;
             }
             // A failed read is retried in a minute instead of waiting the whole polling period.
             if (result.Windows.Count == 0)

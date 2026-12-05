@@ -97,7 +97,7 @@ internal static class Volumes
 internal static class CleanupPlaces
 {
     public static string DefaultFile => Path.Combine(ClaudeIntegration.DataDirectory, "limpeza-pastas.json");
-    public const string ReviewName = "LIXEIRA do QuotaDesk";
+    public const string ReviewName = "QuotaDesk-Revisao";
     private static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     public static List<CleanupPlace> Load(string? file = null) => Load(file, out _);
@@ -775,12 +775,81 @@ internal static class CleanupSender
             });
             lock (JournalSync)
             {
-                if (File.Exists(path) && new FileInfo(path).Length > JournalMax) TurnJournal(path);
-                File.AppendAllText(path, line + Environment.NewLine, new UTF8Encoding(false));
+                if (_journalKeepers > 0) AppendKeptLocked(path, line + Environment.NewLine);
+                else
+                {
+                    if (File.Exists(path) && new FileInfo(path).Length > JournalMax) TurnJournal(path);
+                    JournalOpens++;
+                    File.AppendAllText(path, line + Environment.NewLine, new UTF8Encoding(false));
+                }
             }
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    // a send writes two or three lines per file, and each one opened the journal, asked its size and closed
+    // it again (tens of thousands of times in a big cleaning). While a send or a "Devolver ao lugar" runs, the file now
+    // stays open: every line still goes to Windows before the file it speaks of is touched (unbuffered write and Flush,
+    // what closing the file gave), so a line is never lost that the old way would have kept. Shared for reading only, as
+    // each write already was. Outside a send nothing is held and a line is written as it always was.
+    private static FileStream? _journal;   // these three only under JournalSync
+    private static string? _journalAt;
+    private static int _journalKeepers;
+    /// <summary>Checks only: how many times the journal's file was opened to write.</summary>
+    internal static int JournalOpens;
+
+    /// <summary>Until disposed, the journal stays open between its lines. Sends at the same time share it.</summary>
+    internal static IDisposable KeepJournalOpen()
+    {
+        lock (JournalSync) _journalKeepers++;
+        return new JournalKeeper();
+    }
+
+    private sealed class JournalKeeper : IDisposable
+    {
+        private int _done;
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _done, 1) == 1) return;
+            lock (JournalSync) if (--_journalKeepers == 0) CloseJournalLocked();
+        }
+    }
+
+    private static void CloseJournalLocked()
+    {
+        var open = _journal;
+        (_journal, _journalAt) = (null, null);
+        try { open?.Dispose(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }   // every line was already handed over
+    }
+
+    private static void AppendKeptLocked(string path, string text)
+    {
+        try
+        {
+            if (_journal is not null && !string.Equals(_journalAt, path, StringComparison.OrdinalIgnoreCase)) CloseJournalLocked();   // a check moved it
+            if (_journal is { } open ? open.Length > JournalMax : File.Exists(path) && new FileInfo(path).Length > JournalMax)
+            {
+                CloseJournalLocked();   // it is about to be renamed
+                TurnJournal(path);
+            }
+            if (_journal is null)
+            {
+                JournalOpens++;
+                // The same opening File.AppendAllText does; bufferSize 1 = no buffer of ours, each Write goes straight to Windows.
+                _journal = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read, bufferSize: 1);
+                _journalAt = path;
+            }
+            var bytes = new UTF8Encoding(false).GetBytes(text);
+            _journal.Write(bytes, 0, bytes.Length);
+            _journal.Flush();
+        }
+        catch
+        {
+            CloseJournalLocked();   // the next line starts over, as each line did before
+            throw;
+        }
     }
 
     /// <summary>
@@ -813,7 +882,7 @@ internal static class CleanupSender
             var drive = new DriveInfo(root);
             if (drive.DriveType == DriveType.Removable) return (false, 0, 0, "pendrive ou cartão");
             if (drive.DriveType is not DriveType.Fixed) return (false, 0, 0, "esse tipo de disco não tem Lixeira do Windows");
-            // (item 4): protected staging needs persistent ACLs on the volume; without them, offer review folder before confirmation.
+            // Protected staging needs persistent ACLs on the volume; without them, offer review folder before confirmation.
             if (ForceNoAclsForTests || !DiskCleanup.SupportsPersistentAcls(root))
                 return (false, 0, 0, "este disco não suporta pasta intermediária protegida para a Lixeira");
             foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
@@ -836,9 +905,24 @@ internal static class CleanupSender
     }
 
     public static string ReviewFolderFor(string root, DateTime day) =>
-        Path.Combine(ReviewRootForTests ?? Path.Combine(root, CleanupPlaces.ReviewName), day.ToString("yyyy-MM-dd"));
+        Path.Combine(ReviewRootForTests ?? (string.Equals(root, Path.GetPathRoot(DiskCleanup.DefaultFolder), StringComparison.OrdinalIgnoreCase) ? DiskCleanup.DefaultFolder : Path.Combine(root, CleanupPlaces.ReviewName)), day.ToString("yyyy-MM-dd"));
 
     /// <summary>One plan per disk of the selection: Recycle Bin when it can hold the batch, the disk's review folder otherwise.</summary>
+    internal const string RequestedReview = "revisão solicitada";
+    internal static List<VolumePlan> ReviewPlan(IEnumerable<CleanupItem> chosen, DateTime day, Dictionary<string, string>? mounted, string? folder = null)
+    {
+        return chosen.GroupBy(i => i.Volume, StringComparer.OrdinalIgnoreCase).Select(group =>
+        {
+            var review = folder ?? ReviewRootForTests ?? DiskCleanup.DefaultFolder;
+            var drive = Path.GetPathRoot(review) ?? "";
+            var ready = drive.Length > 0 && mounted != null && mounted.TryGetValue(group.Key, out var root) &&
+                string.Equals(root, drive, StringComparison.OrdinalIgnoreCase);
+            return new VolumePlan(group.Key, ready ? drive : "", "", false, RequestedReview, null,
+                group.Sum(i => i.Bytes), group.Sum(i => i.Files.Count), group.Count(),
+                ready ? Path.Combine(review, day.ToString("yyyy-MM-dd")) : "");
+        }).ToList();
+    }
+
     public static List<VolumePlan> Plan(IEnumerable<CleanupItem> items, DateTime day, Dictionary<string, string>? mounted = null)
     {
         mounted ??= Volumes.Mounted();
@@ -923,6 +1007,7 @@ internal static class CleanupSender
     {
         DiskCleanup.EnterBusy();
         var report = new SendReport();
+        var journal = KeepJournalOpen();   // one opening for the whole send, closed with it whatever happens
         try
         {
             var chosen = items.Where(i => i.Selectable && i.Checked).ToList();
@@ -1008,7 +1093,7 @@ internal static class CleanupSender
             }
             progress?.Invoke(total, total);
         }
-        finally { DiskCleanup.ExitBusy(); }
+        finally { journal.Dispose(); DiskCleanup.ExitBusy(); }
         return report;
     }
 
@@ -1070,7 +1155,7 @@ internal static class CleanupSender
             for (var n = 2; File.Exists(target) || Directory.Exists(target); n++) target = $"{stem} ({n}){Path.GetExtension(file.Path)}";
             for (var attempt = 0; attempt < 16; attempt++)
             {
-                // (item 4): record origin, target and identity before moving; keep file untouched if journal fails.
+                // Record origin, target and identity before moving; keep file untouched if journal fails.
                 if (!WriteJournal(opId, "review-pending", file.Path, target, id, file.Bytes))
                     return new SendLine(file.Path, file.Bytes, SendOutcome.Failed, "não deu para gravar o registro antes de mover; arquivo mantido no lugar", item);
                 var (result, error) = DiskCleanup.MoveByHandle(file.Path, placePath, id, file.Bytes, file.WriteUtc, target, () => cancel.IsCancellationRequested, targetDirId);
@@ -1103,7 +1188,7 @@ internal static class CleanupSender
 
     private const string TargetLinkWhy = "a pasta de revisão passa por um atalho de pasta (link): não movido";
 
-    /// <summary>One line per item in "_O QUE ESTÁ AQUI.txt" of the day's review folder (the default folder).</summary>
+    /// <summary>One line per item in "LEIA-ME.txt" of the day's review folder (the default folder).</summary>
     private static void WriteReviewNote(CleanupItem item, List<CleanFile> moved, VolumePlan plan)
     {
         try
@@ -1113,7 +1198,7 @@ internal static class CleanupSender
             var rel = item.Path.Length > root.Length ? item.Path[root.Length..] : item.Path;
             var size = DiskCleanup.Size(moved.Sum(f => f.Bytes));
             var count = moved.Count == 1 ? "1 arquivo" : $"{moved.Count} arquivos";
-            File.AppendAllText(Path.Combine(plan.ReviewFolder, "_O QUE ESTÁ AQUI.txt"),
+            File.AppendAllText(Path.Combine(plan.ReviewFolder, "LEIA-ME.txt"),
                 $"{rel}{(item.IsFolder ? "\\" : "")} — {item.Kind.Chip}: {item.Why} ({count}, {size}) · movido pela Limpeza do QuotaDesk às {DateTime.Now:HH:mm}{Environment.NewLine}",
                 new UTF8Encoding(false));
         }
@@ -1209,7 +1294,7 @@ internal static class CleanupSender
                 made[fresh.Value.Path] = stop;
             }
             var target = Path.Combine(folder.Path, Path.GetFileName(full));
-            // (item 4): persist origin, destination and identity before moving; never move if journal cannot be written.
+            // Persist origin, destination and identity before moving; never move if journal cannot be written.
             if (!WriteJournal(opId, "stage-pending", full, target, id, file.Bytes))
             {
                 report.Add(new SendLine(file.Path, file.Bytes, SendOutcome.Failed, StagingWhy + ": não consegui gravar o registro de recuperação", item));
@@ -1372,12 +1457,13 @@ internal static class CleanupSender
         var task = Task.Run(() =>
         {
             DiskCleanup.EnterBusy();
+            var journal = KeepJournalOpen();
             try
             {
                 var back = files.Count(PutBack);
                 return (back, files.Count - back);
             }
-            finally { DiskCleanup.ExitBusy(); }
+            finally { journal.Dispose(); DiskCleanup.ExitBusy(); }
         });
         _current = task;
         return task;
@@ -1462,7 +1548,7 @@ internal static class CleanupSender
         {
             op = (IFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09"))!)!;
             // The nuke warning stays on: if Windows would ever destroy instead of recycling, it asks instead of doing it.
-            // (item 4): check HRESULT of SetOperationFlags and Advise before queuing or performing operations.
+            // Check HRESULT of SetOperationFlags and Advise before queuing or performing operations.
             var hrFlags = op.SetOperationFlags(FOF_SILENT | FOF_NOCONFIRMATION | FOF_ALLOWUNDO | FOF_NOCONFIRMMKDIR | FOF_NOERRORUI | FOF_WANTNUKEWARNING | FOFX_RECYCLEONDELETE);
             if (hrFlags < 0)
             {
@@ -1522,7 +1608,7 @@ internal static class CleanupSender
             return left;
         }
         if (sink.Aborted) report.Stopped = true;
-        // (item 4): FinishOperations must have run with success (or expected abort/refusal after already-authorized items).
+        // FinishOperations must have run with success (or expected abort/refusal after already-authorized items).
         var batchFinishedOk = sink.Finished && (sink.FinishHr >= 0 || sink.Aborted || sink.Refused.Count > 0);
         foreach (var s in queued)
         {

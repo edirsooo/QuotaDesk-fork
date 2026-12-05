@@ -9,7 +9,8 @@ namespace AIUsageMonitor;
 /// <summary>
 /// The official T3 Code web interface, served by the T3 desktop app the user already has open. One host per window: a state screen (not found, closed, error) with four actions, and
 /// the page itself once the server is verified. The page gets its own WebView2 profile (one per environment GUID), no
-/// host objects and no web messages, and stays inside the verified origin: other pages, frames and requests are refused.
+/// host objects, and stays inside the verified origin: other pages, frames and requests are refused.  its
+/// main document may send the few messages of CentralT3Bridge (the folder window and the preferences shared with the app).
 ///  it works as in T3's own window (CentralT3Policy and CentralT3Tools): links the user clicks open in the
 /// system browser, files are saved through "Salvar como", T3's page may use the microphone and the clipboard. A watch
 /// closes the page as soon as the verified T3 instance stops owning the port, and every callback only touches the attempt
@@ -23,7 +24,7 @@ internal sealed partial class CentralT3Host : Panel
     private readonly Panel _state = new() { Dock = DockStyle.Fill };
     private readonly Label _title = new() { AutoSize = false, TextAlign = ContentAlignment.MiddleCenter };
     private readonly Label _message = new() { AutoSize = false, TextAlign = ContentAlignment.TopCenter };
-    private readonly PillButton _open = Pill("Abrir T3 Code"), _retry = Pill("Verificar de novo"), _download = Pill("Baixar T3 Code"), _classic = Pill("Usar Central clássica");
+    private readonly PillButton _open = Pill("Abrir T3 Code"), _retry = Pill("Verificar de novo"), _download = Pill("Baixar T3 Code");
     private readonly System.Windows.Forms.Timer _watch = new() { Interval = 3000 };
     private readonly CancellationTokenSource _closing = new();
     private WebView2? _view;
@@ -33,13 +34,10 @@ internal sealed partial class CentralT3Host : Panel
     private bool _checking;
     private float _s = 1;
 
-    /// <summary>"Usar Central clássica": the owner shows Mesa, Claude and Codex.</summary>
-    internal event Action? ClassicRequested;
     /// <summary>A line about the connection, for a status bar (the proof window shows it).</summary>
     internal event Action<string>? StatusChanged;
     /// <summary>The profile root; a check passes a throwaway one.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal string ProfileRoot { get; init; } = Path.Combine(ClaudeIntegration.DataDirectory, "central-t3");
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal bool ShowClassicButton { get; init; } = true;
     internal bool HasPage => _view is not null;
     internal Uri? Origin => _found?.Origin;
 
@@ -49,15 +47,81 @@ internal sealed partial class CentralT3Host : Panel
         _state.BackColor = BackColor;
         _title.ForeColor = Theme.Modern ? Theme.ModernText : Theme.Text;
         _message.ForeColor = Theme.Modern ? Theme.ModernDim : Theme.TextDim;
-        _state.Controls.AddRange([_title, _message, _open, _retry, _download, _classic]);
+        _state.Controls.AddRange([_title, _message, _open, _retry, _download]);
         _state.Resize += (_, _) => LayoutState();
         Controls.Add(_state);
         _open.Click += (_, _) => OpenDesktop();
         _retry.Click += (_, _) => _ = ConnectAsync();
         _download.Click += (_, _) => OpenOutsideByClick(DownloadUrl);
-        _classic.Click += (_, _) => ClassicRequested?.Invoke();
-        _watch.Tick += (_, _) => _ = WatchAsync();
+        // A page whose process could not be waited on (no access) is looked at every tick, in sight or not, as before.
+        _watch.Tick += (_, _) => { if (_urgent || WatchDue(InSight || (_found is not null && !ExitArmed), DateTime.UtcNow - _watched)) _ = WatchAsync(); };
         ShowState("Procurando o T3 Code…", "Conferindo se o app do T3 Code está aberto neste computador.", busy: true);
+    }
+
+    // out of sight (another tab in front, the Central in the tray or minimized) the watch looks every 15 s
+    // instead of every 3 s. The verified T3 process ending still closes the page at once (WatchExit), and coming back
+    // on screen looks right away.
+    private DateTime _watched;
+    private static readonly TimeSpan WatchUnseen = TimeSpan.FromSeconds(15);
+    private bool InSight => Visible && FindForm() is { WindowState: not FormWindowState.Minimized };
+    internal static bool WatchDue(bool inSight, TimeSpan sinceLast) => inSight || sinceLast >= WatchUnseen;
+
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (!Visible || Gone || !_watch.Enabled || DateTime.UtcNow - _watched < TimeSpan.FromSeconds(3)) return;
+        if (_found is not null) _ = WatchAsync();
+        // No page: after whoever showed it had the chance to start its own attempt (Activate shows "Procurando…").
+        else if (IsHandleCreated) BeginInvoke(() => { if (!Gone && Visible && _found is null) _ = WatchAsync(); });
+    }
+
+    private CancellationTokenSource? _exitWatch;
+    private volatile CancellationTokenSource? _exitArmedFor;
+    /// <summary>The wait on the verified process is in place: its end wakes the watch at once.</summary>
+    private bool ExitArmed => _exitArmedFor is { } armed && ReferenceEquals(armed, _exitWatch);
+    private bool _urgent, _watchAgain;
+
+    /// <summary>
+    /// The verified T3 process ending runs the watch now, without waiting for its next tick. The watch
+    /// itself still decides: this only wakes it, and keeps it at every tick until the page is closed.
+    /// </summary>
+    private void WatchExit(CentralT3Discovery.T3Found found)
+    {
+        StopExitWatch();
+        if (found.Pid <= 0 || found.Pid == Environment.ProcessId || !IsHandleCreated) return;
+        var stop = _exitWatch = new CancellationTokenSource();
+        var token = stop.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var process = Process.GetProcessById(found.Pid);
+                _ = process.SafeHandle;   // no access throws here, before the wait counts as in place
+                _exitArmedFor = stop;
+                await process.WaitForExitAsync(token).ConfigureAwait(false);
+            }
+            catch (ArgumentException) { }   // already gone: the watch says so
+            catch (Exception ex) when (ex is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return; }   // no access: the timer goes on alone
+            if (token.IsCancellationRequested) return;
+            try
+            {
+                BeginInvoke(() =>
+                {
+                    if (Gone || token.IsCancellationRequested || !ReferenceEquals(_found, found)) return;
+                    _urgent = true;
+                    _ = WatchAsync(must: true);
+                });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
+        });
+    }
+
+    private void StopExitWatch()
+    {
+        _urgent = false;
+        if (_exitWatch is not { } stop) return;
+        _exitWatch = null;
+        stop.Cancel();
     }
 
     internal static PillButton Pill(string text)
@@ -77,7 +141,7 @@ internal sealed partial class CentralT3Host : Panel
         int P(float v) => (int)Math.Round(v * _s);
         var width = Math.Min(_state.Width - P(40), P(480));
         var x = (_state.Width - width) / 2;
-        var buttons = new[] { _open, _retry, _download, _classic }.Where(b => b.Visible).ToArray();
+        var buttons = new[] { _open, _retry, _download }.Where(b => b.Visible).ToArray();
         var h = P(38);
         var block = P(34) + P(14) + P(60) + P(20) + buttons.Length * (h + P(8));
         var y = Math.Max(P(20), (_state.Height - block) / 2);
@@ -101,7 +165,6 @@ internal sealed partial class CentralT3Host : Panel
         _open.Visible = canOpen && !busy;
         _retry.Visible = !busy;
         _download.Visible = canDownload && !busy;
-        _classic.Visible = ShowClassicButton;
         _state.Visible = true;
         _state.BringToFront();
         LayoutState();
@@ -129,7 +192,9 @@ internal sealed partial class CentralT3Host : Panel
         if (Gone) return;
         if (_view is null && !quiet) ShowState("Procurando o T3 Code…", "Conferindo se o app do T3 Code está aberto neste computador.", busy: true);
         CentralT3Discovery.T3Found found;
-        try { found = await Find(_closing.Token); }
+        // away from the window's thread (its first part reads two files, the process and the TCP table).
+        var token = _closing.Token;
+        try { found = await Task.Run(() => Find(token)); }
         catch (OperationCanceledException) { return; }
         if (Gone) return;
         if (found.State != CentralT3Discovery.T3State.Ready || found.Origin is null)
@@ -154,32 +219,40 @@ internal sealed partial class CentralT3Host : Panel
         _found = found;
         StatusChanged?.Invoke($"T3 Code {found.ServerVersion} · ambiente {found.EnvironmentId.ToString()[..8]}… · {found.Origin.Authority} (só neste PC)");
         if (_view is null) await OpenViewAsync(found);
-        if (!Gone && _view is not null) KeepLooking(slower: false);
+        if (!Gone && _view is not null) { KeepLooking(slower: false); if (ReferenceEquals(_found, found)) WatchExit(found); }
     }
 
     /// <summary>Every 3 s: the verified instance must keep the port (page open), or the app may have opened (page closed).</summary>
-    private async Task WatchAsync()
+    private async Task WatchAsync(bool must = false)
     {
-        if (_checking || Gone) return;
+        if (Gone) return;
+        if (_checking) { _watchAgain |= must; return; }
         _checking = true;
+        _watched = DateTime.UtcNow;
         try
         {
             if (_found is { } found)
             {
-                await FollowLookAsync();
-                var owned = await Task.Run(() => Owned(found));
-                if (Gone || owned || !ReferenceEquals(_found, found)) return;
+                // the sheet's date is read together with the owner, away from the window's thread.
+                var sheet = LookFile;
+                var (owned, stamp) = await Task.Run(() => (Owned(found), CentralT3Look.Stamp(sheet)));
+                if (Gone || !ReferenceEquals(_found, found)) return;
+                if (owned) { await FollowLookAsync(stamp); return; }
                 DropView();
                 _found = null;
                 ShowState("O T3 Code fechou ou mudou", "A página foi fechada por segurança. Assim que o T3 Code estiver aberto de novo, a Central volta sozinha.", canOpen: File.Exists(CentralT3Discovery.DesktopExe));
-                _watch.Start();   // keeps looking: a new port or a reopened app is found and verified anew (Codex review 4)
+                _watch.Start();   // keeps looking: a new port or a reopened app is found and verified anew
                 return;
             }
             // Waiting for the app: try again quietly.
             if (_attempt is not { IsCompleted: false } && File.Exists(Path.Combine(CentralT3Discovery.Home, "userdata", "server-runtime.json")))
                 await ConnectAsync(quiet: true);
         }
-        finally { _checking = false; }
+        finally
+        {
+            _checking = false;
+            if (_watchAgain) { _watchAgain = false; if (!Gone) _ = WatchAsync(); }
+        }
     }
 
     private async Task OpenViewAsync(CentralT3Discovery.T3Found found)
@@ -188,6 +261,7 @@ internal sealed partial class CentralT3Host : Panel
         var origin = found.Origin!;
         var profile = Path.Combine(ProfileRoot, found.EnvironmentId.ToString("D"));
         var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor, Visible = false };
+        view.GotFocus += (_, _) => AppMenu.DismissActiveForWebViewFocus();
         Controls.Add(view);
         _view = view;
         bool Alive() => !Gone && generation == _generation;
@@ -210,6 +284,8 @@ internal sealed partial class CentralT3Host : Panel
             if (!Alive()) return;
             await DressAsync(core, origin, Alive);
             if (!Alive()) return;
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Sync.Script(origin));
+            if (!Alive()) return;
             // The owner is checked again after the slow start: no await may come between this and the first navigation.
             if (!await Task.Run(() => Owned(found)) || !Alive())
             {
@@ -218,6 +294,7 @@ internal sealed partial class CentralT3Host : Panel
             }
             // All filters go in before the first navigation (CentralT3Tools, CentralT3Policy).
             Protect(core, origin, Alive);
+            Listen(core, origin, generation);
             AddMenu(core, origin, Alive);
             core.NavigationStarting += (_, e) =>
             {
@@ -245,12 +322,12 @@ internal sealed partial class CentralT3Host : Panel
                     return;
                 }
                 if (!e.IsSuccess) return;
-                shown = true;
+                shown = true; view.Tag = true;
                 view.Visible = true;
                 view.BringToFront();
                 _state.Visible = false;
             };
-            _ready = generation;   // filters in place: only now may the pairing screen be asked for (Codex review 1)
+            _ready = generation;   // filters in place: only now may the pairing screen be asked for
             _going = new Uri(origin.ToString()).AbsoluteUri;
             core.Navigate(_going);
         }
@@ -288,10 +365,10 @@ internal sealed partial class CentralT3Host : Panel
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal string LookFile { get; init; } = CentralT3Look.UserFile;
 
-    private async Task FollowLookAsync()
+    private async Task FollowLookAsync(DateTime stamp)
     {
         if (_ready != _generation || _view?.CoreWebView2 is not { } core || _found?.Origin is not { } origin) return;
-        if (CentralT3Look.Stamp(LookFile) == _lookStamp) return;
+        if (stamp == _lookStamp) return;
         var generation = _generation;
         try { await DressAsync(core, origin, () => !Gone && generation == _generation, now: true); }
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
@@ -328,6 +405,8 @@ internal sealed partial class CentralT3Host : Panel
     {
         _generation++;
         _watch.Stop();
+        StopExitWatch();
+        StopSync();
         _going = null;
         _hungSince = _hungLast = default;
         foreach (var window in _fetching.ToArray()) window.Dispose();
@@ -365,23 +444,28 @@ internal sealed partial class CentralT3Host : Panel
         catch (Exception ex) when (ex is ArgumentException or IOException or ExternalException) { return null; }
     });
 
+    internal WebView2? ViewForTests => _view;
+
     /// <summary>T3's own app icon when installed; else a quiet "T3" tile.</summary>
-    internal static void PaintIcon(Graphics g, RectangleF box)
+    internal static void PaintIcon(Graphics g, RectangleF box) => PaintIcon(g, box, null, null);
+
+    /// <summary>Draws T3's icon rounded to match the top bar, optionally dimmed/monochrome when hidden.</summary>
+    internal static void PaintIcon(Graphics g, RectangleF box, float? gray, float? cornerRadius = null)
     {
-        using var tile = Theme.Rounded(box, 5);
+        var r = cornerRadius ?? Math.Min(5f, box.Width * 0.28f);
         if (AppIcon.Value is { } icon)
         {
-            var kept = g.Save();
-            g.SetClip(tile, CombineMode.Intersect);
-            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(icon, box);
-            g.Restore(kept);
+            CreativeLogos.DrawRounded(g, icon, box, r, gray);
             return;
         }
-        using (var fill = new SolidBrush(Color.FromArgb(18, 18, 20))) g.FillPath(fill, tile);
+        using var tile = Theme.Rounded(box, r);
+        var bg = gray is { } level ? Color.FromArgb((int)Math.Clamp(34 * level, 12, 60), (int)Math.Clamp(36 * level, 12, 60), (int)Math.Clamp(40 * level, 14, 65)) : Color.FromArgb(18, 18, 20);
+        using (var fill = new SolidBrush(bg)) g.FillPath(fill, tile);
+        var fg = gray is { } fgLevel ? Color.FromArgb((int)Math.Clamp(235 * fgLevel, 110, 240), Color.White) : Color.White;
+        using var ink = new SolidBrush(fg);
         using var font = new Font("Segoe UI", box.Height * 0.48f, FontStyle.Bold, GraphicsUnit.Pixel);
         using var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
-        g.DrawString("T3", font, Brushes.White, box, format);
+        g.DrawString("T3", font, ink, box, format);
     }
 }
 
@@ -389,6 +473,7 @@ internal sealed partial class CentralT3Host : Panel
 internal sealed partial class CentralForm
 {
     private CentralT3Host? _t3Host;
+    internal CentralT3Host? T3HostForTests => _t3Host;
 
     /// <summary>Where the T3 page keeps its sign-in; a check sets a throwaway folder.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -401,8 +486,7 @@ internal sealed partial class CentralForm
         {
             _t3Host = T3ProfileRoot is { } root
                 ? new CentralT3Host { Dock = DockStyle.Fill, Visible = false, ProfileRoot = root }
-                : new CentralT3Host { Dock = DockStyle.Fill, Visible = false };
-            _t3Host.ClassicRequested += ShowClassic;
+                : new CentralT3Host { Dock = DockStyle.Fill, Visible = false, SyncFolder = Path.GetDirectoryName(CentralT3Look.UserFile) };
             _host.Controls.Add(_t3Host);
             FormClosed += (_, _) => _t3Host?.Dispose();
         }
@@ -413,33 +497,9 @@ internal sealed partial class CentralForm
         _t3Host.BringToFront();
         _t3Host.Activate();
         if (!_strip.AddressFocused) _t3Host.FocusPage();   // before the others go, or the keyboard would land on some button
+        if (_orcaHost is not null) _orcaHost.Visible = false;
         foreach (var other in _tabs) if (other.View is { } v) v.Visible = false;
         if (_arsenal?.View is { } arsenalView) arsenalView.Visible = false;
         _habblaud?.Put(false);
-    }
-
-    /// <summary>
-    /// "Usar Central clássica": Mesa, Claude and Codex come back to the row (right after T3) and stay there; the Mesa is
-    /// chosen. Conversations, histories and settings were never touched.
-    /// </summary>
-    internal void ShowClassic()
-    {
-        // Mesa, Claude, Codex in that order right after T3; a tab already open (by "+") is moved, never recreated.
-        var existing = CentralSettings.ClassicIds.Select(id => FindPage(id)).ToArray();
-        foreach (var tab in existing) if (tab is not null) _tabs.Remove(tab);
-        var at = Math.Max(0, _tabs.FindIndex(t => t.IsT3) + 1);
-        if (at < _tabs.Count && _tabs[at].IsHabblaud) at++;   // Habblaud keeps its place beside T3
-        for (var i = 0; i < CentralSettings.ClassicIds.Length; i++)
-        {
-            var id = CentralSettings.ClassicIds[i];
-            _settings.HiddenTabs.RemoveAll(hidden => hidden == id);
-            var tab = existing[i] ?? (FixedTabs.FirstOrDefault(c => c.Id == id) is { } choice ? CreateTab(choice) : null);
-            if (tab is null) continue;
-            _tabs.Insert(Math.Min(at, _tabs.Count), tab);
-            at++;
-        }
-        _settings.Save();
-        _strip.Arrange();
-        Select(FindPage("mesa") ?? _tabs[0]);
     }
 }

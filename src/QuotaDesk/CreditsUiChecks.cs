@@ -221,7 +221,7 @@ internal static class CreditsUiChecks
                 d.Close();
             }
 
-            // Item 27: hiding the currently selected service reverts cleanly on Save failure, then saves once across
+            // Hiding the currently selected service reverts cleanly on Save failure, then saves once across
             // checkbox, card, Settings combo, and survives reopening from disk.
             var savedShownSetting = CreditChoice.ShownSetting;
             var savedPersist = CreditChoice.Persist;
@@ -292,7 +292,7 @@ internal static class CreditsUiChecks
                         d.SetShownForTests(false);
                         Application.DoEvents();
                         var comboFail = settingsForm.FindCreditComboForTests();
-                        Check("item 27: falha ao salvar reverte checkbox, seleção, combo e cartão",
+                        Check("Falha ao salvar reverte checkbox, seleção, combo e cartão",
                             d.ShownChecked && CreditChoice.Selected == "heygen" && CreditChoice.IsShown("heygen") &&
                             settings.CreativeProvider == "heygen" && comboFail?.SelectedItem?.ToString() == "HeyGen" && cardUpdates == 0);
 
@@ -302,7 +302,7 @@ internal static class CreditsUiChecks
                         d.SetShownForTests(false);
                         Application.DoEvents();
                         var comboOk = settingsForm.FindCreditComboForTests();
-                        Check("item 27: esconder selecionado grava uma só vez e atualiza checkbox, cartão e combo",
+                        Check("Esconder selecionado grava uma só vez e atualiza checkbox, cartão e combo",
                             saveCount == 1 && !d.ShownChecked && CreditChoice.Selected == "magnific" && !CreditChoice.IsShown("heygen") &&
                             cardUpdates == 1 && comboOk?.SelectedItem?.ToString() == "Magnific" &&
                             comboOk.Items.Cast<object>().All(it => it?.ToString() != "HeyGen"));
@@ -316,7 +316,7 @@ internal static class CreditsUiChecks
                     using (var reopened = Open(1f))
                     {
                         reopened.SelectService("heygen");
-                        Check("item 27: reabrir mantém o serviço oculto e a nova seleção persistida",
+                        Check("Reabrir mantém o serviço oculto e a nova seleção persistida",
                             !reopened.ShownChecked && CreditChoice.Selected == "magnific" && !CreditChoice.IsShown("heygen"));
                         reopened.Close();
                     }
@@ -339,7 +339,7 @@ internal static class CreditsUiChecks
     }
 
     /// <summary>
-    /// Item 2 of the review: a new key is checked before it replaces the saved one, a query asks only the chosen
+    /// A new key is checked before it replaces the saved one, a query asks only the chosen
     /// service and says when one is already running, and a failure keeps the last reading. No network: the reader is simulated.
     /// </summary>
     private static async Task AgentChecks(List<string> log)

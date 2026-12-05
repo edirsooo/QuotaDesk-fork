@@ -3,8 +3,7 @@ using System.Diagnostics;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// the window froze twice (Windows logged "Application Hang", no dump) and user had to end it in the
-/// Task Manager. This watcher pings the UI thread every 2 s from a background thread (one ping at a time). Once the
+/// This watcher pings the UI thread every 2 s from a background thread (one ping at a time). Once the
 /// window has answered at least once, a ping left unanswered for <see cref="HangSeconds"/> s writes a line to
 /// error.log and, at most once per process, a dump (hangs\quotadesk-travou.dmp, overwritten; only the newest kept),
 /// written by a second QuotaDesk process on its own thread. When the window answers again it logs how long it was
@@ -36,7 +35,7 @@ internal static class UiWatchdog
             var age = DateTime.UtcNow - info.LastWriteTimeUtc;
             if (age <= TimeSpan.FromHours(48) && info.Length <= 50L * 1024 * 1024) return;
             // Archive aged or oversized memory dumps cleanly to review trash when available, or shrink marker.
-            const string trash = @"C:\LIXEIRA do QuotaDesk";
+            var trash = DiskCleanup.DefaultFolder;
             if (Directory.Exists(trash))
             {
                 var day = Path.Combine(trash, DateTime.Now.ToString("yyyy-MM-dd"));
@@ -44,7 +43,7 @@ internal static class UiWatchdog
                 Directory.CreateDirectory(destDir);
                 var dest = Path.Combine(destDir, $"quotadesk-travou-{info.LastWriteTime:yyyyMMdd-HHmmss}.dmp");
                 File.Move(file, dest, overwrite: true);
-                File.AppendAllText(Path.Combine(day, "_O QUE ESTÁ AQUI.txt"), $"QuotaDesk\\hangs\\{Path.GetFileName(dest)} — dump antigo de travamento (>48h ou >50 MB), movido pelo UiWatchdog.\r\n", System.Text.Encoding.UTF8);
+                File.AppendAllText(Path.Combine(day, "LEIA-ME.txt"), $"QuotaDesk\\hangs\\{Path.GetFileName(dest)} — dump antigo de travamento (>48h ou >50 MB), movido pelo UiWatchdog.\r\n", System.Text.Encoding.UTF8);
             }
             else if (age > TimeSpan.FromHours(48))
             {
@@ -124,14 +123,9 @@ internal static class UiWatchdog
             // Threads, handles and stacks only by default (protects conversation privacy & keeps dump small).
             // Full private memory heap dump is created only when explicitly enabled via QUOTADESK_FULL_DUMP=1.
             var full = string.Equals(Environment.GetEnvironmentVariable("QUOTADESK_FULL_DUMP"), "1", StringComparison.Ordinal);
-#if PRO || SALE || COMMUNITY
-            const int type = 0x4 | 0x20 | 0x1000;   // WithHandleData | WithUnloadedModules | WithThreadInfo
-            _ = full;
-#else
             var type = full
                 ? (0x1 | 0x4 | 0x20 | 0x200 | 0x800 | 0x1000)   // opt-in full heap
                 : (0x4 | 0x20 | 0x1000);                         // default stack/thread-only (~few MB, no conversation text)
-#endif
             var temp = path + ".tmp";
             using (var fs = new FileStream(temp, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
                 if (!MiniDumpWriteDump(target.Handle, pid, fs.SafeFileHandle, type, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero)) return 4;

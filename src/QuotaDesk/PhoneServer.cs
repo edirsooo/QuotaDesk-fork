@@ -63,7 +63,7 @@ internal static class QuotaBoard
 /// <summary>
 /// A tiny web server on the local network: the phone page with the rooms and the cards (installable on the home
 /// screen), and the signed update feed other PCs on the local network read. Raw sockets: no admin rights, no URL reservation.
-/// The page needs the key in its address; the update feed is public on the network but signed with the licence key.
+/// The page needs the key in its address; the update feed is public on the network but signed with the update signing key.
 /// </summary>
 internal sealed class PhoneServer : IDisposable
 {

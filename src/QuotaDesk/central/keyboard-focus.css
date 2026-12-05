@@ -1,0 +1,5 @@
+/* Keep the keyboard indicator inside clipped toolbars and scrollable lists. */
+:where(button, a[href], select, input, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent, #91b9ff);
+  outline-offset: -2px;
+}

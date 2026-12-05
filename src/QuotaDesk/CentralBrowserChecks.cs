@@ -165,19 +165,19 @@ internal static class CentralBrowserChecks
         Check("com Sim, o envio sensível segue (uma pergunta a mais)", asked.Count == 4, "perguntas=" + asked.Count);
         Check("browser_type não ecoa o texto digitado", !typed.Text.Contains("olá mundo"));
 
-        // Item 19: external form.elements + aria-labelledby, custom Verificar role=button + Space/Enter, and mid-dialog context change refusal.
+        // External form.elements + aria-labelledby, custom Verificar role=button + Space/Enter, and mid-dialog context change refusal.
         var freshSens = await Tool("browser_read", new { maxChars = 6000 });
         var extBtn = Ref(freshSens.Text, "\"Continuar\"");
         var customVer = Ref(freshSens.Text, "\"Verificar\"");
         answer = false;
         var extRefused = await Tool("browser_click", new { @ref = extBtn });
         var extAfterNo = await Tool("browser_read", new { maxChars = 4000 });
-        Check("item 19: campo externo (form.elements + aria-labelledby) pede confirmação; Não = nada enviado",
+        Check("Campo externo (form.elements + aria-labelledby) pede confirmação; Não = nada enviado",
             extBtn is not null && extRefused.Error && extRefused.Text.Contains("recusou") && extAfterNo.Text.Contains("Ext parado"),
             extRefused.Text);
         // Focus Verificar role=button and trigger with Space (No then Yes).
         var customClickNo = await Tool("browser_click", new { @ref = customVer });
-        Check("item 19: botão customizado Verificar em contexto sensível pede confirmação",
+        Check("Botão customizado Verificar em contexto sensível pede confirmação",
             customVer is not null && customClickNo.Error && customClickNo.Text.Contains("recusou"),
             customClickNo.Text);
         var bCore = form.FindPage(CentralForm.BrowserId)?.View?.CoreWebView2;
@@ -186,7 +186,7 @@ internal static class CentralBrowserChecks
         answer = false;
         var spaceNo = await Tool("browser_key", new { key = "Space" });
         var afterSpaceNo = await Tool("browser_read", new { maxChars = 4000 });
-        Check("item 19: Espaço em botão Verificar sensível recusa sem ativar",
+        Check("Espaço em botão Verificar sensível recusa sem ativar",
             spaceNo.Error && spaceNo.Text.Contains("recusou") && afterSpaceNo.Text.Contains("Custom parado"),
             spaceNo.Text);
         answer = true;
@@ -194,7 +194,7 @@ internal static class CentralBrowserChecks
             await bCore.ExecuteScriptAsync("document.getElementById('custom_ver').focus()");
         var spaceYes = await Tool("browser_key", new { key = "Space" });
         var afterSpaceYes = await Tool("browser_read", new { maxChars = 4000 });
-        Check("item 19: Sim no botão Verificar com Espaço envia normalmente",
+        Check("Sim no botão Verificar com Espaço envia normalmente",
             !spaceYes.Error && afterSpaceYes.Text.Contains("Verificado custom"),
             spaceYes.Text);
         // Context change mid-dialog: swap target element while user confirms -> must abort without sending!
@@ -209,7 +209,7 @@ internal static class CentralBrowserChecks
         var extBtn2 = Ref(freshExt.Text, "\"Continuar\"");
         var swapped = await Tool("browser_click", new { @ref = extBtn2 });
         var afterSwap = await Tool("browser_read", new { maxChars = 4000 });
-        Check("item 19: troca de alvo/formulário durante diálogo cancela envio mesmo com Sim",
+        Check("Troca de alvo/formulário durante diálogo cancela envio mesmo com Sim",
             extBtn2 is not null && swapped.Error && (swapped.Text.Contains("mudou") || swapped.Text.Contains("Referência antiga")) && afterSwap.Text.Contains("Ext parado"),
             swapped.Text);
         CentralForm.ConfirmSensitiveHook = site => { asked.Add(site); return answer; };

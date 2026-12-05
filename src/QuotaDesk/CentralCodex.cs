@@ -208,8 +208,8 @@ internal sealed class CodexChat : ChatBackend
             if (ReferenceEquals(asker.Owner, owner)) _approvals.TryRemove(key, out _);
     }
 
-    // Each approval request shown on the page, under a name of the app's own that is never reused
-    //: the server's raw ids restart with each process, so a card left from an older server
+    // Each approval request shown on the page, under a name of the app's own that is never reused:
+    // the server's raw ids restart with each process, so a card left from an older server
     // could otherwise answer the same id on a newer one. The entry keeps the asking server and its raw id.
     private readonly ConcurrentDictionary<string, (Process Owner, string RawId)> _approvals = new();
     private static int _approvalSeq;
@@ -340,12 +340,12 @@ internal sealed class CodexChat : ChatBackend
                     turnObj.TryGetProperty("id", out var tidEl) ? tidEl.GetString() : null;
                 var status = turnObj.ValueKind == JsonValueKind.Object && turnObj.TryGetProperty("status", out var stEl) && stEl.ValueKind == JsonValueKind.String
                     ? stEl.GetString() : null;
-                // (item 17): emit explicit outcome ("completed" => true, "failed"/"interrupted" => false, else unknown).
+                // Emit explicit outcome ("completed" => true, "failed"/"interrupted" => false, else unknown).
                 bool? outcome = status switch { "completed" => true, "failed" or "interrupted" => false, _ => null };
                 bool accept, emitOutcome;
                 lock (_sync)
                 {
-                    // (item 9): accept terminal turn/completed only for the live server and active turn.
+                    // Accept terminal turn/completed only for the live server and active turn.
                     accept = ReferenceEquals(_server, process) && !_disposed && _busy &&
                         (completedId is null || _turn is null || completedId == _turn);
                     if (accept) { _turn = null; _busy = false; _stopWanted = false; _stopGuard?.Dispose(); _stopGuard = null; }
@@ -445,7 +445,7 @@ internal sealed class CodexChat : ChatBackend
         if (Executable is null) { OnError("O Codex não foi encontrado neste computador. Instale com: npm install -g @openai/codex"); OnRunning(false); return; }
         if (!Directory.Exists(Cwd)) { OnError("A pasta do projeto não existe mais: " + Cwd); OnRunning(false); return; }
         // The turn is reserved before anything is prepared: a second message at the same time (a handoff,
-        // /compact, a send) is refused out loud WITHOUT OnRunning(true), leaving running under the active turn (item 16).
+        // /compact, a send) is refused out loud WITHOUT OnRunning(true), leaving running under the active turn.
         int epoch;
         bool busy, disposed;
         lock (_sync)

@@ -1,13 +1,13 @@
 # QuotaDesk
 
-Painel para Windows que reúne cotas de IA, Central (Claude, Codex e sites), Mesa de equipe, Arsenal, navegador controlado pela IA e monitor do PC.
+Painel para Windows que reúne cotas de IA, Central (T3 Code e sites), Arsenal, navegador controlado pela IA e monitor do PC.
 
 ## Instalar ou atualizar
 1. Em **Releases**, baixe o `.zip` marcado como **Latest** e extraia tudo.
-2. Rode **INSTALAR.bat** (sem administrador) e escolha: **completo** (QuotaDesk + T3 Code + Habblaud) ou só o QuotaDesk. Sem os dois, ficam o painel de cotas e a Central clássica; dá para adicionar depois com o **EXTRAS.bat**. Ele cria os atalhos, liga o início com o Windows e guarda a versão anterior.
+2. Rode **INSTALAR.bat** (sem administrador) e escolha: **completo** (QuotaDesk + T3 Code + Habblaud) ou só o QuotaDesk. Sem os dois, ficam o painel de cotas e a Central com os sites; dá para adicionar depois com o **EXTRAS.bat**. Ele cria os atalhos, liga o início com o Windows e guarda a versão anterior.
 3. Entre com as suas contas dentro do app. Se já existir uma instalação, as preferências do perfil do Windows são mantidas.
 
-Para conferir sem instalar: `powershell -NoProfile -ExecutionPolicy Bypass -File INSTALAR.ps1 -VerifyOnly`
+Na pasta extraída do ZIP do Release, confira o pacote sem instalar: `powershell -NoProfile -ExecutionPolicy Bypass -File INSTALAR.ps1 -VerifyOnly`
 
 ## Atualizar
 Rode o **ATUALIZAR.bat** (vem no pacote; também está em `instalador`, para quem usa `git pull`). Ele baixa o último Release, confere a soma SHA-256 e instala por cima, mantendo as preferências.
@@ -39,6 +39,12 @@ O QuotaDesk reúne na mesma janela dois projetos independentes, que são instala
 - **[Habblaud](https://github.com/marmottajr/habblaud)**, de Márcio Junior (MIT).
 
 O Habblaud é baixado do autor e recebe o nosso `habblaud-quotadesk.patch` (câmera automática, textos maiores, logos, barra simples e aviso de espera do T3), sob a mesma licença MIT. O código do T3 Code não é alterado. O QuotaDesk é um projeto independente, sem vínculo com esses autores nem com as marcas citadas. Veja [TERCEIROS.md](TERCEIROS.md).
+
+## Mac remoto opcional
+Crie uma entrada `Host mac` em `~/.ssh/config`, com HostName e User do seu Mac e autenticação por chave. Teste com `ssh mac`. Para abrir arquivos compartilhados, defina QUOTADESK_MAC_EXCHANGE com o caminho local da pasta. A busca de temporários de projetos no Mac usa ~/Projects.
+
+## Configuração local
+Para mostrar o botão Link, defina QUOTADESK_LINK_URL com uma URL HTTP ou HTTPS e reinicie o aplicativo.
 
 ## Sons
 Os sons e as músicas não vêm no pacote. Para usar os seus, compile com arquivos `.mp3` em `src/QuotaDesk/assets/sounds` (nomes em `PanelSound.cs`).

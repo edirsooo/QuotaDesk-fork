@@ -60,7 +60,9 @@ internal static class CentralT3LiveChecks
         <a id=pair href="/pair#token=ROUBO" target=_blank>c</a><a id=pairtop href="/pair#token=ROUBO">d</a><a id=oauth href="/oauth/mcp/authorize" target=_blank>e</a>
         <a id=file href="/api/assets/tok/foto.svg" target=_blank>f</a><a id=att href="/api/assets/tok/anexo.bin" target=_blank>g</a>
         <a id=blob>h</a><a id=alias href="" target=_blank>i</a><a id=app href="/outra" target=_blank>j</a><button id=mic>k</button><button id=login>l</button><button data-testid=sidebar-working-shelf-toggle><span>Trabalhando</span></button><div data-sidebar-row><span id=bola class="inline-flex font-medium text-info-foreground"><svg width=9 height=9></svg>3min</span></div><a id=sumiu href="/api/assets/tok/sumiu.png" target=_blank>m</a>
+        <div role=dialog><div><input data-slot=autocomplete-input id=campo aria-describedby=enviar><button id=enviar onclick="enviados++"><span id=rotulo>Adicionar</span></button></div><div id=rodape data-slot=command-footer>x</div></div>
         <script>
+        window.enviados=0;document.documentElement.lang='pt-BR';
         blob.href=URL.createObjectURL(new Blob(['ola'],{type:'text/plain'}));blob.download='nota.txt';
         alias.href='http://localhost:'+location.port+'/api/assets/tok/foto.svg';
         login.onclick=async()=>{const t=window.open('','_blank');await fetch('/vazio');t?t.location.href='https://example.com/entrar':window.open('https://example.com/entrar','_blank','noopener,noreferrer')};
@@ -95,6 +97,7 @@ internal static class CentralT3LiveChecks
                     "/api/assets/tok/doc.pdf" => ("application/pdf", Pdf()),
                     "/api/assets/tok/previa.html" => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("<body style='margin:0;background:#ddd'><a id=x href='/outra' target=_blank style='display:block;height:40px'>app</a><a href='/api/assets/tok/foto.svg' target=_blank style='display:block;height:40px'>arquivo</a><a href='https://example.com/da-previa' target=_blank style='display:block;height:40px'>web</a><script>function b(u){const a=document.createElement('a');a.href=u;a.download='Setup.exe';document.body.append(a);a.click()}b('data:application/octet-stream;base64,TVqQ');b('data:image/png;base64,TVqQ');b(URL.createObjectURL(new Blob(['x'])));</script>")),
                     "/mic" => ("text/html", Encoding.UTF8.GetBytes("<body onload=\"navigator.mediaDevices.getUserMedia({audio:true}).then(()=>parent.frameMic='sim',e=>parent.frameMic='nao')\">")),
+                    "/fala" => ("text/html", Encoding.UTF8.GetBytes("<script>try{chrome.webview.postMessage(JSON.stringify({t:'pasta',id:1,v:'~/'}))}catch{}</script>")),
                     "/" or "/outra" => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page)),
                     _ => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("<title>tela:" + path + "</title>"))
                 };
@@ -120,6 +123,14 @@ internal static class CentralT3LiveChecks
         var told = new List<string>();
         string? answer = null;
         var alive = true;
+        var folders = new List<string>();
+        string? folderAnswer = null;
+        var sync = Path.Combine(folder, "sinc-" + Guid.NewGuid().ToString("N")[..6]);
+        Directory.CreateDirectory(sync);
+        var prefs = Path.Combine(sync, "prefs", "client-settings.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(prefs)!);
+        File.WriteAllText(prefs, """{"language":"pt-BR","fontSizeInterface":18,"fontSizePrompt":15,"fontSizeCode":14,"fontSizeTerminal":13,"notificationMode":"notifications"}""");
+        File.WriteAllText(Path.Combine(sync, "sincronia-app.json"), """{"t3code:theme":{"v":"ocean","t":1000}}""");
         var look = Path.Combine(folder, "barra-" + Guid.NewGuid().ToString("N")[..6] + ".css");
         var found = new CentralT3Discovery.T3Found(CentralT3Discovery.T3State.Ready, "", origin, Guid.NewGuid(), "0.1.13", 2, Environment.ProcessId, DateTime.UnixEpoch);
         using var form = new Form { Size = new Size(900, 700), StartPosition = FormStartPosition.Manual, Location = new Point(-32000, -32000), ShowInTaskbar = false };
@@ -132,7 +143,10 @@ internal static class CentralT3LiveChecks
             Tell = (_, text, ok) => told.Add((ok ? "ok " : "erro ") + text),
             Find = _ => Task.FromResult(alive ? found : found with { State = CentralT3Discovery.T3State.Stale, Origin = null }),
             Owned = _ => alive,
-            LookFile = look
+            LookFile = look,
+            SyncFolder = sync,
+            SettingsFile = prefs,
+            AskFolder = (_, start) => { folders.Add(start); return folderAnswer; }
         };
         form.Controls.Add(host);
         form.Shown += async (_, _) =>
@@ -198,6 +212,76 @@ internal static class CentralT3LiveChecks
             await Js("location.reload()");
             Check("barra do T3: continua depois de recarregar", await Soon(async () => await Js("window.antes===undefined&&document.readyState==='complete'") == "true" && (await Emoji()).Contains("GAMA", StringComparison.Ordinal)));
             await Task.Delay(500);
+
+            // ---- the bridge with the T3 app (folder window, preferences, theme)
+            async Task<string> Local(string key) => await Js($"localStorage.getItem('{key}')");
+            const string cfg = "t3code:client-settings:v1";
+            var appSide = Path.Combine(sync, "sincronia-app.json");
+            var centralSide = Path.Combine(sync, "sincronia-central.json");
+            void Swap(string file, string text) { File.WriteAllText(file + ".novo", text); File.Move(file + ".novo", file, true); }
+            string Text(string file) { try { return File.Exists(file) ? File.ReadAllText(file) : ""; } catch (IOException) { return ""; } }
+            Check("sincronia: ao abrir, a página recebe as preferências do app", await Soon(async () =>
+                (await Local(cfg)) is { } s0 && s0.Contains("fontSizeInterface\\\":18") && s0.Contains("fontSizePrompt\\\":15") &&
+                s0.Contains("fontSizeCode\\\":14") && s0.Contains("fontSizeTerminal\\\":13") && !s0.Contains("notificationMode")));
+            Check("sincronia: ao abrir, a página recebe o tema do app", await Soon(async () => await Local("t3code:theme") == "\"ocean\""));
+            await Js("window.eventos=[];addEventListener('storage',e=>eventos.push(e.key+'='+e.newValue))");
+            Swap(appSide, """{"t3code:theme":{"v":"ember","t":2000}}""");
+            Check("sincronia: tema trocado no app vale na Central na hora", await Soon(async () => await Local("t3code:theme") == "\"ember\"") && (await Js("eventos.join()")).Contains("t3code:theme=ember"));
+            Swap(prefs, """{"language":"pt-BR","fontSizeInterface":20,"fontSizePrompt":17,"fontSizeCode":16,"fontSizeTerminal":15,"notificationMode":"notifications"}""");
+            Check("sincronia: preferência trocada no app vale na Central na hora", await Soon(async () =>
+                (await Local(cfg)) is { } s1 && s1.Contains("fontSizeInterface\\\":20") && s1.Contains("fontSizePrompt\\\":17") &&
+                s1.Contains("fontSizeCode\\\":16") && s1.Contains("fontSizeTerminal\\\":15")) && (await Js("eventos.join()")).Contains(cfg));
+            await Js($"localStorage.setItem('{cfg}',JSON.stringify({{...JSON.parse(localStorage.getItem('{cfg}')),language:'en',fontSizeInterface:19,fontSizePrompt:16,fontSizeCode:15,fontSizeTerminal:14,notificationMode:'off'}}))");
+            Check("sincronia: preferência trocada na Central vai para o arquivo do app", await Until(() =>
+                Text(prefs) is { } pt && pt.Contains("\"language\":\"en\"") && pt.Contains("\"fontSizeInterface\":19") &&
+                pt.Contains("\"fontSizePrompt\":16") && pt.Contains("\"fontSizeCode\":15") && pt.Contains("\"fontSizeTerminal\":14")) && Text(prefs).Contains("\"notificationMode\":\"notifications\""));
+            await Js("localStorage.setItem('t3code:theme','grove');localStorage.setItem('t3code:typography-advanced','true');localStorage.setItem('t3code:composer-drafts:v1','x');localStorage.setItem('t3code:cloud-auth','x');sessionStorage.setItem('t3code:theme-halves:v1','x')");
+            Check("sincronia: tema e tipografia avançada trocados na Central saem para o app", await Until(() =>
+                CentralT3Sync.Read(Text(centralSide)) is var cs &&
+                cs.TryGetValue("t3code:theme", out var e) && e.Value == "grove" && e.Time > 2000 &&
+                cs.TryGetValue("t3code:typography-advanced", out var ta) && ta.Value == "true"));
+            await Task.Delay(300);
+            Check("sincronia: rascunho, sessão e o que não é combinado não saem", !Text(centralSide).Contains("draft") && !Text(centralSide).Contains("auth") && !Text(centralSide).Contains("halves"));
+            Swap(appSide, """{"t3code:theme":{"v":"iris","t":3000}}""");
+            await Task.Delay(900);
+            Check("sincronia: notícia velha do app não desfaz a troca mais nova", await Local("t3code:theme") == "\"grove\"");
+            await Js("localStorage.removeItem('t3code:theme')");
+            Check("sincronia: tema removido também sai", await Until(() => CentralT3Sync.Read(Text(centralSide)).TryGetValue("t3code:theme", out var e) && e.Value is null));
+            Swap(prefs, "{ quebrado");
+            await Js($"localStorage.setItem('{cfg}',JSON.stringify({{...JSON.parse(localStorage.getItem('{cfg}')),language:'fr'}}))");
+            await Task.Delay(900);
+            Check("sincronia: arquivo do app ilegível não é reescrito nem vai para a página", Text(prefs) == "{ quebrado" && (await Local(cfg)).Contains("fr"));
+
+            Check("pasta: sem caminho no campo não há botão", await Js("document.querySelector('[data-quotadesk-pasta]')===null") == "true");
+            async Task Type(string v, string label) => await Js($"document.getElementById('rotulo').textContent={JsonSerializer.Serialize(label)};campo.value={JsonSerializer.Serialize(v)};campo.dispatchEvent(new Event('input',{{bubbles:true}}))");
+            await Type("~/", "Adicionar");
+            Check("pasta: o botão aparece no rodapé da janela do T3", await Soon(async () => await Js("document.querySelector('#rodape>[data-quotadesk-pasta]')?.textContent") == "\"Abrir no Explorador de Arquivos\""));
+            await Js("document.querySelector('[data-quotadesk-pasta]').click()");
+            await Task.Delay(400);
+            Check("pasta: clique feito por script não abre janela", folders.Count == 0);
+            await Js("{const f=document.createElement('iframe');f.src='/fala';document.body.append(f)}");
+            await Task.Delay(900);
+            Check("pasta: quadro dentro da página não tem voz", folders.Count == 0);
+            await Js("document.querySelector('[data-quotadesk-pasta]').id='pasta'");
+            await Click("pasta");
+            Check("pasta: cancelar não muda nada", folders.Count == 1 && await Js("campo.value") == "\"~/\"" && await Js("window.enviados") == "0");
+            folderAnswer = @"E:\Pasta & Nome\Teste 'á'";
+            await Click("pasta");
+            Check("pasta: a escolhida entra no campo do T3", await Soon(async () => await Js("campo.value") == JsonSerializer.Serialize(folderAnswer + "\\").Replace("\\u0026", "&").Replace("\\u0027", "'").Replace("\\u00E1", "á")));
+            Check("pasta: com 'Adicionar' o projeto é adicionado, uma vez só", await Soon(async () => await Js("window.enviados") == "1"));
+            await Task.Delay(1200);
+            Check("pasta: não repete", await Js("window.enviados") == "1" && folders.Count == 2);
+            await Type("C:/", "Clonar");
+            await Click("pasta");
+            await Task.Delay(1500);
+            Check("pasta: ao clonar, só preenche; a pessoa confirma", folders.Count == 3 && await Js("window.enviados") == "1" && (await Js("campo.value")).Contains("Teste"));
+            await Type("C:/", "Adicionar");
+            await Js("campo.addEventListener('input',()=>{rotulo.textContent='Criar e adicionar'},{once:true})");
+            await Click("pasta");
+            await Task.Delay(1500);
+            Check("pasta: se o T3 não vê a pasta ('Criar e adicionar'), nada é enviado", folders.Count == 4 && await Js("window.enviados") == "1");
+            await Type("https://github.com/a/b", "Continuar");
+            Check("pasta: some fora da escolha de pasta", await Soon(async () => await Js("document.querySelector('[data-quotadesk-pasta]')===null") == "true"));
 
             await Click("ext");
             Check("link em nova aba vai para o navegador", opened.SequenceEqual(["https://example.com/pagina"]) && await OnApp());
@@ -324,5 +408,37 @@ internal static class CentralT3LiveChecks
         foreach (var a in at) text.Append($"{a:D10} 00000 n \n");
         text.Append($"trailer<</Size {objects.Length + 1}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF");
         return Encoding.ASCII.GetBytes(text.ToString());
+    }
+}
+
+/// <summary>The rules of the bridge between the Central's T3 page and the T3 app, without a browser.</summary>
+internal static class CentralT3SyncChecks
+{
+    internal static IEnumerable<(string Name, bool Ok)> Run()
+    {
+        const string file = """{"language":"pt-BR","fontSizeInterface":18,"notificationMode":"notifications","voiceMicrophone":"app","favorites":[]}""";
+        var merged = CentralT3Sync.Merge(file, """{"language":"pt-BR","fontSizeInterface":16,"notificationMode":"off"}""", """{"language":"en","fontSizeInterface":16,"notificationMode":"off","voiceMicrophone":"central"}""");
+        yield return ("T3 sincronia: só o que mudou na Central vai para o app", merged is not null && merged.Contains("\"language\":\"en\"") && merged.Contains("\"fontSizeInterface\":18") && merged.Contains("\"favorites\":[]"));
+        yield return ("T3 sincronia: microfone e avisos do Windows ficam de cada janela", merged is not null && merged.Contains("\"notificationMode\":\"notifications\"") && merged.Contains("\"voiceMicrophone\":\"app\""));
+        yield return ("T3 sincronia: nada mudou = nada gravado", CentralT3Sync.Merge(file, file, file) is null && CentralT3Sync.Merge(file, "{}", """{"notificationMode":"off"}""") is null);
+        yield return ("T3 sincronia: arquivo ausente ou quebrado nunca é reescrito", new[] { null, "", "{", "[]", "\"x\"" }.All(f => CentralT3Sync.Merge(f, "{}", """{"language":"en"}""") is null));
+        yield return ("T3 sincronia: página sem baseline ou com preferências inválidas não grava",
+            CentralT3Sync.Merge(file, null, """{"language":"en"}""") is null &&
+            CentralT3Sync.Merge(file, "", """{"language":"en"}""") is null &&
+            new[] { null, "", "{", "[]" }.All(a => CentralT3Sync.Merge(file, file, a) is null));
+        yield return ("T3 sincronia: formato antigo com \"settings\" é preservado", CentralT3Sync.Merge("""{"settings":{"a":1},"v":2}""", """{"a":1}""", """{"a":3}""") is """{"settings":{"a":3},"v":2}""");
+        yield return ("T3 sincronia: acentos continuam legíveis no arquivo", CentralT3Sync.Merge("""{"a":"x"}""", """{"a":"x"}""", """{"a":"ação"}""") is """{"a":"ação"}""");
+        yield return ("T3 sincronia: a página recebe o arquivo sem o que é de cada janela", CentralT3Sync.ForPage(file) is { } page && page.Contains("fontSizeInterface") && !page.Contains("notificationMode") && !page.Contains("voiceMicrophone") && CentralT3Sync.ForPage("{") is null);
+        var entries = CentralT3Sync.Read("""{"t3code:theme":{"v":"ocean","t":5},"t3code:themes:v1":{"v":null,"t":6},"t3code:typography-advanced":{"v":"true","t":8},"t3code:cloud-auth":{"v":"x","t":9},"t3code:theme-halves:v1":{"v":1,"t":7},"t3code:theme-follow-system":{"v":"a"}}""");
+        yield return ("T3 sincronia: só as chaves combinadas, e bem formadas", entries.Count == 3 && CentralT3Sync.Keys.Contains("t3code:typography-advanced") && entries["t3code:theme"] == new CentralT3Sync.Entry("ocean", 5) && entries["t3code:themes:v1"] == new CentralT3Sync.Entry(null, 6) && entries["t3code:typography-advanced"] == new CentralT3Sync.Entry("true", 8));
+        yield return ("T3 sincronia: nenhuma chave de sessão, código ou rascunho", !CentralT3Sync.Keys.Any(k => k.Contains("auth") || k.Contains("draft") || k.Contains("stash") || k.Contains("connection")));
+        yield return ("T3 sincronia: ida e volta do arquivo", CentralT3Sync.Read(CentralT3Sync.Write(entries)).OrderBy(e => e.Key).SequenceEqual(entries.OrderBy(e => e.Key)));
+        yield return ("T3 sincronia: arquivo quebrado = nada", new[] { null, "", "{", "[]", "1" }.All(t => CentralT3Sync.Read(t).Count == 0));
+        var mine = new Dictionary<string, CentralT3Sync.Entry> { ["t3code:theme"] = new("grove", 5), ["t3code:themes:v1"] = new(null, 1) };
+        yield return ("T3 sincronia: vale o mais recente e o próprio eco não volta", CentralT3Sync.Newer(mine, entries).Select(n => n.Key).ToHashSet().SetEquals(["t3code:themes:v1", "t3code:typography-advanced"]));
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        yield return ("T3 pasta: começa no que está no campo, ou na pasta da pessoa", CentralT3Sync.StartFolder("~/") == home + "\\" && CentralT3Sync.StartFolder("") == home && CentralT3Sync.StartFolder(null) == home
+            && CentralT3Sync.StartFolder(home.Replace('\\', '/') + "/nao-existe-" + Guid.NewGuid().ToString("N") + "/x") == home);
+        yield return ("T3 pasta: caminho de rede nunca é tocado", new[] { @"\\servidor\pasta", "//servidor/pasta", @"\\?\C:\", "file:///c:/", "relativo" }.All(p => CentralT3Sync.StartFolder(p) == home));
     }
 }

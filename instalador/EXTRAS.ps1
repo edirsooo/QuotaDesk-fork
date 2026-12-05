@@ -6,7 +6,7 @@
 param([ValidateSet('t3','habblaud','todos')][string]$Quais = 'todos', [switch]$Simular, [string]$SoPreparar, [switch]$SoAnalisar, [string]$Casa = $env:USERPROFILE)
 $ErrorActionPreference = 'Stop'
 $HABTAG = 'v1.0.3'; $HABCOMMIT = 'faa1a012b5fbf632c66dc6801c5383e53a542406'
-$PATCHSHA = 'A3B768D424125F38417FC513A702148F70652651A958C698BB2B5FF5460FD9D4'
+$PATCHSHA = 'BE1D3E3023C79E663D19011ED2E926B994BB6ACFD9851842313F200E36347E6C'
 $env:Path = $env:Path + ";$env:ProgramFiles\Docker\Docker\resources\bin;$env:ProgramFiles\nodejs;$env:ProgramFiles\Git\cmd"
 function Diz($t) { Write-Host $t }
 function Tem($c) { $g = Get-Command $c -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($g) { $g.Source } }
@@ -127,7 +127,7 @@ function Habblaud {
         $e = @(Estado-Habblaud (Tem 'git.exe') $dest)
         if ($SoAnalisar) { Diz ("ESTADO: " + ($e -join ' | ')); return }
         if ($e[0] -eq 'atual') { Diz 'Habblaud: ja esta com as adaptacoes mais novas, nada foi mudado.'; return }
-        if ($e[0] -eq 'fica') { Diz "Habblaud: nada foi mudado na pasta $dest ($($e[1]))."; Diz 'O que esta instalado continua funcionando. Para atualizar, veja "Habblaud com mudancas suas" no README.'; return }
+        if ($e[0] -eq 'fica') { Diz "Habblaud: nada foi mudado na pasta $dest ($($e[1]))."; Diz 'O que esta instalado continua funcionando. Para atualizar, veja "Habblaud com mudancas suas" em ATUALIZACOES.md.'; return }
         $troca = $true
         if ($e[0] -eq 'oficial') { Diz 'Habblaud: aplicando o visual do QuotaDesk (camera automatica, textos maiores e logos). Seus dados ficam.' }
         else { Diz 'Habblaud: atualizando as adaptacoes do QuotaDesk. Seus dados e as suas opcoes ficam.' }

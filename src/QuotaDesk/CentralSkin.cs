@@ -12,7 +12,9 @@ namespace AIUsageMonitor;
 internal static class CentralSkin
 {
     private static readonly List<WeakReference<CoreWebView2>> Cores = [];
-    private static readonly Dictionary<CoreWebView2, string> ScriptIds = new(ReferenceEqualityComparer.Instance);
+    // keyed weakly. A plain dictionary kept every page ever opened alive (each conversation switched, each
+    // Central closed), with the handlers that hold its tab and window; nothing ever removed an entry.
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CoreWebView2, string> ScriptIds = new();
 
     private const string Script = """
         (() => {
@@ -94,7 +96,7 @@ internal static class CentralSkin
         try
         {
             if (ScriptIds.TryGetValue(core, out var old)) core.RemoveScriptToExecuteOnDocumentCreated(old);
-            ScriptIds[core] = await core.AddScriptToExecuteOnDocumentCreatedAsync(ScriptFor(Theme.Modern));
+            ScriptIds.AddOrUpdate(core, await core.AddScriptToExecuteOnDocumentCreatedAsync(ScriptFor(Theme.Modern)));
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException) { }
     }

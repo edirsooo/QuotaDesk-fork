@@ -39,6 +39,7 @@ internal sealed class AntigravityAgent : IAgentSource
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        MacQuota.Start();
         _ = PollAsync();
     }
 
@@ -80,6 +81,8 @@ internal sealed class AntigravityAgent : IAgentSource
         {
             if (force) _failedPids = "";
             if (_port == 0 || !Alive()) await DiscoverAsync();
+            // closed here, the Antigravity open on the Mac answers (MacQuota, over SSH).
+            if (_port == 0 && MacQuota.Antigravity is { } mac) { UseMac(mac.Summary, mac.Activity, mac.At); return; }
             if (_port == 0) throw new IOException("Antigravity fechado. Abra o aplicativo para atualizar a cota.");
 
             // Read activity first: when a turn is running or just finished, we want a fresh quota reading right away.
@@ -175,8 +178,60 @@ internal sealed class AntigravityAgent : IAgentSource
                 _quota = _quota with { Stale = _quota.Windows.Count > 0, Error = ex is IOException ? ex.Message : "Não foi possível consultar o servidor local do Antigravity." };
             }
         }
-        finally { _gate.Release(); Changed?.Invoke(); }
+        finally
+        {
+            _gate.Release();
+            // the panel is told only when what the card shows changed. A look every 3 s (10 s hidden) that found
+            // the same state, or Antigravity still closed, used to make every window collect and repaint each time.
+            bool changed;
+            lock (_sync)
+            {
+                changed = Differs(_published, _state, _detail, _quota);
+                if (changed) _published = (_state, _detail, _quota);
+            }
+            if (changed) Changed?.Invoke();
+        }
     }
+
+    private DateTimeOffset _macSeen;
+
+    /// <summary>The reading the Mac sent, shown like a local one; a reading already shown is not applied again.</summary>
+    private void UseMac(JsonElement? summary, JsonElement? activity, DateTimeOffset at)
+    {
+        if (at == _macSeen) return;
+        var suspended = new List<WindowKind>();
+        var windows = summary is { } s ? ParseQuotaSummary(s, suspended) : [];
+        if (windows.Count == 0) return;
+        _macSeen = at;
+        var state = activity is { } a ? ParseActivity(a) : ActivityState.Unknown;
+        string? suggested;
+        int generation;
+        lock (_sync)
+        {
+            _state = state;
+            _detail = state == ActivityState.Working ? "Execução ativa no Antigravity do Mac."
+                : state == ActivityState.Waiting ? "Aguardando interação no Antigravity do Mac."
+                : state == ActivityState.Idle ? "Nenhuma execução ativa no Antigravity do Mac."
+                : "Antigravity do Mac; atividade não informada.";
+            generation = ModelChoice.Generation;
+            suggested = RecordGroupUsage(windows, autoSelect: true);
+            _quota = new("Antigravity", windows, at.ToLocalTime(), Source: "Antigravity · Mac",
+                Note: "Lida no Antigravity aberto no Mac; cota por grupo de modelos, com limite de 5 horas e semanal.")
+            { Suspended = suspended.Count > 0 ? suspended : null };
+        }
+        if (suggested is not null) ModelChoice.SelectGroupIf(suggested, generation);
+        _lastQuota = DateTimeOffset.UtcNow;
+        SaveCache();
+    }
+
+    private (ActivityState State, string Detail, ProviderSnapshot Quota)? _published;
+
+    /// <summary>
+    /// What the card shows is not what the last notice carried. The lists inside the quota are compared by reference:
+    /// a new reading always brings new ones (and a new time), a failed one keeps the ones it had.
+    /// </summary>
+    internal static bool Differs((ActivityState State, string Detail, ProviderSnapshot Quota)? last, ActivityState state, string detail, ProviderSnapshot quota) =>
+        last is not { } seen || seen.State != state || seen.Detail != detail || !seen.Quota.Equals(quota);
 
     /// <summary>
     /// Tracks usage per quota group ("Gemini", "Claude e GPT", "Gemini 4 Argon"…). When the user switches models inside
@@ -231,7 +286,7 @@ internal sealed class AntigravityAgent : IAgentSource
         try
         {
             using var process = Process.GetProcessById(pid);
-            if (!string.Equals(process.ProcessName, expectedName, StringComparison.OrdinalIgnoreCase)) return false;
+            if (!HostSystem.SameProgram(process.ProcessName, expectedName)) return false;
             try { return !process.HasExited; }
             catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or NotSupportedException)
             {
@@ -245,6 +300,7 @@ internal sealed class AntigravityAgent : IAgentSource
 
     private void SaveCache()
     {
+        if (HostSystem.ReadOnly) return;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(CachePath)!);
@@ -264,7 +320,7 @@ internal sealed class AntigravityAgent : IAgentSource
     /// </summary>
     internal static (int Pid, int Port, string Token)? FromDaemonFiles(string? folder = null)
     {
-        folder ??= Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".gemini", "antigravity", "daemon");
+        folder ??= Path.Combine(HostSystem.Home, ".gemini", "antigravity", "daemon");
         try
         {
             if (!Directory.Exists(folder)) return null;
@@ -289,15 +345,16 @@ internal sealed class AntigravityAgent : IAgentSource
     private async Task DiscoverAsync()
     {
         _port = 0; _csrf = null;
+        if (HostSystem.FilesOnly) return;   // the Probe on sample data: the Antigravity that is really open is not asked
         if (FromDaemonFiles() is { } hub) { (_pid, _port, _csrf) = hub; return; }
-        var running = Process.GetProcessesByName("language_server");
+        var running = HostSystem.ProcessesNamed("language_server");
         var pids = string.Join(",", running.Select(p => p.Id).Order());
         var direct = new List<(int Pid, string? Path, string? Command)>();
         foreach (var candidate in running.OrderByDescending(p => p.Id))
         {
             string? path = null;
             try { path = candidate.MainModule?.FileName; } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-            direct.Add((candidate.Id, path, PcMonitor.CommandLine(candidate.Id)));
+            direct.Add((candidate.Id, path, HostSystem.CommandLine(candidate.Id)));
             candidate.Dispose();
         }
         if (running.Length == 0) return;
@@ -309,6 +366,8 @@ internal sealed class AntigravityAgent : IAgentSource
             (_failedPids, _failedAt) = (pids, DateTime.UtcNow);
             return;
         }
+        // Asking WMI is the Windows way around "access denied"; elsewhere what the system gave above is all there is.
+        if (!OperatingSystem.IsWindows()) { (_failedPids, _failedAt) = (pids, DateTime.UtcNow); return; }
         var shell = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
         var start = new ProcessStartInfo(shell) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
         start.ArgumentList.Add("-NoProfile"); start.ArgumentList.Add("-NonInteractive"); start.ArgumentList.Add("-Command");
@@ -340,11 +399,11 @@ internal sealed class AntigravityAgent : IAgentSource
         var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "antigravity", "resources", "bin", "language_server.exe");
         foreach (var entry in entries)
         {
-            if (!string.Equals(entry.Path, expected, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!IsServer(entry.Path, expected)) continue;
             var command = entry.Command ?? "";
             var token = Regex.Match(command, "--csrf_token(?:=|\\s+)\"?([^\\s\"]+)");
             if (!token.Success) continue;
-            var log = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Antigravity", "logs", "language_server.log");
+            var log = Path.Combine(HostSystem.RoamingData, "Antigravity", "logs", "language_server.log");
             if (!File.Exists(log)) continue;
             int port = 0;
             var logLength = new FileInfo(log).Length;
@@ -376,6 +435,18 @@ internal sealed class AntigravityAgent : IAgentSource
             return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// The language server that belongs to the installed Antigravity. On Windows it is one known file. On macOS and Linux
+    /// the binary carries the system in its name and sits inside the app,
+    /// wherever it was installed: any "language_server*" under a folder named after Antigravity counts.
+    /// </summary>
+    internal static bool IsServer(string? path, string expected)
+    {
+        if (OperatingSystem.IsWindows()) return string.Equals(path, expected, StringComparison.OrdinalIgnoreCase);
+        return path is not null && Path.GetFileName(path).StartsWith("language_server", StringComparison.OrdinalIgnoreCase)
+            && path.Contains("antigravity", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

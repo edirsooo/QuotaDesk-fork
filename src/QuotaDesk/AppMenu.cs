@@ -37,6 +37,7 @@ internal static class AppMenu
             Tag = scale,
         };
         Round(menu);
+        AttachDismiss(menu);
         return menu;
     }
 
@@ -159,6 +160,306 @@ internal static class AppMenu
             _dwmCorners = ok;
         }
         if (drop.IsHandleCreated) Apply(); else drop.HandleCreated += (_, _) => Apply();
+    }
+
+    // ---------------------------------------------------------------- outside-click & WebView2 dismiss guard
+
+    internal static void AttachDismiss(ContextMenuStrip menu) => DismissGuard.Attach(menu);
+
+    /// <summary>Dismisses any open AppMenu when an embedded WebView2 receives focus.</summary>
+    internal static void DismissActiveForWebViewFocus() => DismissGuard.DismissAll(ToolStripDropDownCloseReason.AppFocusChange);
+
+    internal static bool HasActiveMenuForTests => DismissGuard.HasActive;
+
+    internal static bool HandleOutsideClickForTests(Point screenPoint) => DismissGuard.HandleOutsideClick(screenPoint);
+
+    internal static bool HandleExternalFocusForTests(IntPtr hwnd) => DismissGuard.HandleExternalFocus(hwnd);
+
+    private static class DismissGuard
+    {
+        private const uint EventSystemForeground = 0x0003;
+        private const uint EventObjectFocus = 0x8005;
+        private const uint WinEventOutOfContext = 0x0000;
+        private const int ObjIdCursor = -9;
+        private const int ObjIdCaret = -8;
+
+        private const int WmLButtonDown = 0x0201;
+        private const int WmRButtonDown = 0x0204;
+        private const int WmMButtonDown = 0x0207;
+        private const int WmNcLButtonDown = 0x00A1;
+        private const int WmNcRButtonDown = 0x00A4;
+        private const int WmNcMButtonDown = 0x00A7;
+        private const int WmParentNotify = 0x0210;
+        private const int WmMouseActivate = 0x0021;
+
+        private delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out int lpdwProcessId);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+        private sealed class ClickFilter : IMessageFilter
+        {
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (_open.Count == 0 || _dismissing) return false;
+                var msg = m.Msg;
+                if (msg == WmParentNotify)
+                {
+                    var sub = unchecked((int)(m.WParam.ToInt64() & 0xFFFF));
+                    if (sub is not (WmLButtonDown or WmRButtonDown or WmMButtonDown)) return false;
+                }
+                else if (msg is not (WmLButtonDown or WmRButtonDown or WmMButtonDown or WmNcLButtonDown or WmNcRButtonDown or WmNcMButtonDown or WmMouseActivate))
+                    return false;
+
+                if (IsHandleInMenuTree(m.HWnd)) return false;
+                var pt = msg is WmLButtonDown or WmRButtonDown or WmMButtonDown ? ScreenPoint(m.HWnd, m.LParam) : Cursor.Position;
+                HandleOutsideClick(pt);
+                return false;
+            }
+        }
+
+        private static readonly List<ContextMenuStrip> _open = [];
+        private static readonly HashSet<Form> _owners = [];
+        private static readonly ClickFilter _filter = new();
+        // Pinned delegates so GC never collects callbacks while WinEvent hooks are live.
+        private static readonly WinEventDelegate _fgProc = OnWinEvent;
+        private static readonly WinEventDelegate _focusProc = OnWinEvent;
+        private static IntPtr _fgHook;
+        private static IntPtr _focusHook;
+        private static System.Windows.Forms.Timer? _mouseTimer;
+        private static int _prevButtons;
+        private static bool _filterAdded;
+        private static bool _dismissing;
+
+        internal static bool HasActive
+        {
+            get
+            {
+                Prune();
+                return _open.Count > 0;
+            }
+        }
+
+        internal static void Attach(ContextMenuStrip menu)
+        {
+            menu.Opened += (_, _) => Register(menu);
+            menu.Closed += (_, _) => Unregister(menu);
+            menu.Disposed += (_, _) => Unregister(menu);
+        }
+
+        private static void Register(ContextMenuStrip menu)
+        {
+            if (menu.IsDisposed) return;
+            Prune();
+            if (!_open.Contains(menu)) _open.Add(menu);
+            // Release stray capture on a custom strip (e.g. tab right-click inside OnMouseDown).
+            if (menu.SourceControl is { IsDisposed: false, Capture: true } src) src.Capture = false;
+            var owner = menu.SourceControl?.FindForm() ?? Form.ActiveForm;
+            if (owner is { IsDisposed: false } && _owners.Add(owner))
+            {
+                owner.Deactivate += OnOwnerDismiss;
+                owner.LocationChanged += OnOwnerDismiss;
+                owner.SizeChanged += OnOwnerDismiss;
+                owner.Disposed += OnOwnerDisposed;
+            }
+            if (owner is null && !menu.IsDisposed && menu.IsHandleCreated)
+            {
+                var fg = GetForegroundWindow();
+                if (fg != IntPtr.Zero)
+                {
+                    GetWindowThreadProcessId(fg, out var fgPid);
+                    if (fgPid == Environment.ProcessId) SetForegroundWindow(menu.Handle);
+                }
+            }
+            StartWatch();
+        }
+
+        private static void Unregister(ContextMenuStrip menu)
+        {
+            _open.Remove(menu);
+            Prune();
+            if (_open.Count == 0) StopWatch();
+        }
+
+        private static void StartWatch()
+        {
+            if (!_filterAdded)
+            {
+                Application.AddMessageFilter(_filter);
+                _filterAdded = true;
+            }
+            if (_fgHook == IntPtr.Zero)
+                _fgHook = SetWinEventHook(EventSystemForeground, EventSystemForeground, IntPtr.Zero, _fgProc, 0, 0, WinEventOutOfContext);
+            if (_focusHook == IntPtr.Zero)
+                _focusHook = SetWinEventHook(EventObjectFocus, EventObjectFocus, IntPtr.Zero, _focusProc, 0, 0, WinEventOutOfContext);
+            _prevButtons = CurrentButtonsMask();
+            if (_mouseTimer is null)
+            {
+                _mouseTimer = new System.Windows.Forms.Timer { Interval = 25 };
+                _mouseTimer.Tick += (_, _) => PollMouseClick();
+            }
+            if (!_mouseTimer.Enabled) _mouseTimer.Start();
+        }
+
+        private static void StopWatch()
+        {
+            _mouseTimer?.Stop();
+            if (_fgHook != IntPtr.Zero) { UnhookWinEvent(_fgHook); _fgHook = IntPtr.Zero; }
+            if (_focusHook != IntPtr.Zero) { UnhookWinEvent(_focusHook); _focusHook = IntPtr.Zero; }
+            if (_filterAdded)
+            {
+                Application.RemoveMessageFilter(_filter);
+                _filterAdded = false;
+            }
+            foreach (var f in _owners.ToArray()) UnhookOwner(f);
+            _owners.Clear();
+        }
+
+        private static void UnhookOwner(Form f)
+        {
+            if (f.IsDisposed) return;
+            f.Deactivate -= OnOwnerDismiss;
+            f.LocationChanged -= OnOwnerDismiss;
+            f.SizeChanged -= OnOwnerDismiss;
+            f.Disposed -= OnOwnerDisposed;
+        }
+
+        private static void OnOwnerDisposed(object? sender, EventArgs e)
+        {
+            if (sender is Form f) _owners.Remove(f);
+        }
+
+        private static void OnOwnerDismiss(object? sender, EventArgs e)
+        {
+            if (_open.Count > 0) DismissAll(ToolStripDropDownCloseReason.AppFocusChange);
+        }
+
+        private static void OnWinEvent(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+        {
+            if (_open.Count == 0 || _dismissing || hwnd == IntPtr.Zero) return;
+            if (eventType == EventObjectFocus && (idObject == ObjIdCursor || idObject == ObjIdCaret)) return;
+            HandleExternalFocus(hwnd);
+        }
+
+        private static void PollMouseClick()
+        {
+            if (_open.Count == 0 || _dismissing) { StopWatch(); return; }
+            var now = CurrentButtonsMask();
+            var newlyPressed = now & ~_prevButtons;
+            _prevButtons = now;
+            if (newlyPressed == 0) return;
+            HandleOutsideClick(Cursor.Position);
+        }
+
+        private static int CurrentButtonsMask() =>
+            ((GetAsyncKeyState(0x01) & 0x8000) != 0 ? 1 : 0) |
+            ((GetAsyncKeyState(0x02) & 0x8000) != 0 ? 2 : 0) |
+            ((GetAsyncKeyState(0x04) & 0x8000) != 0 ? 4 : 0);
+
+        private static Point ScreenPoint(IntPtr hwnd, IntPtr lParam)
+        {
+            var raw = lParam.ToInt64();
+            var pt = new Point(unchecked((short)(raw & 0xFFFF)), unchecked((short)((raw >> 16) & 0xFFFF)));
+            var ctrl = Control.FromHandle(hwnd);
+            return ctrl is not null ? ctrl.PointToScreen(pt) : Cursor.Position;
+        }
+
+        internal static bool HandleOutsideClick(Point screenPoint)
+        {
+            Prune();
+            if (_open.Count == 0 || PointInsideMenuTree(screenPoint)) return false;
+            DismissAll(ToolStripDropDownCloseReason.AppClicked);
+            return true;
+        }
+
+        internal static bool HandleExternalFocus(IntPtr hwnd)
+        {
+            Prune();
+            if (_open.Count == 0 || hwnd == IntPtr.Zero || IsHandleInMenuTree(hwnd)) return false;
+            DismissAll(ToolStripDropDownCloseReason.AppFocusChange);
+            return true;
+        }
+
+        internal static void DismissAll(ToolStripDropDownCloseReason reason)
+        {
+            if (_dismissing) return;
+            Prune();
+            if (_open.Count == 0) { StopWatch(); return; }
+            _dismissing = true;
+            try
+            {
+                foreach (var menu in _open.ToArray())
+                {
+                    if (!menu.IsDisposed && menu.Visible) menu.Close(reason);
+                }
+                _open.Clear();
+                StopWatch();
+            }
+            finally { _dismissing = false; }
+        }
+
+        private static void Prune() => _open.RemoveAll(m => m.IsDisposed || !m.Visible);
+
+        private static bool PointInsideMenuTree(Point screenPoint)
+        {
+            foreach (var menu in _open)
+            {
+                if (IsPointInDropDown(menu, screenPoint)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsPointInDropDown(ToolStripDropDown drop, Point screenPoint)
+        {
+            if (drop.IsDisposed || !drop.Visible) return false;
+            if (drop.Bounds.Contains(screenPoint)) return true;
+            foreach (ToolStripItem item in drop.Items)
+            {
+                if (item is ToolStripDropDownItem { HasDropDownItems: true, DropDown: { Visible: true } sub } && IsPointInDropDown(sub, screenPoint))
+                    return true;
+            }
+            return false;
+        }
+
+        private static bool IsHandleInMenuTree(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return false;
+            foreach (var menu in _open)
+            {
+                if (IsHandleInDropDown(menu, hwnd)) return true;
+            }
+            return false;
+        }
+
+        private static bool IsHandleInDropDown(ToolStripDropDown drop, IntPtr hwnd)
+        {
+            if (drop.IsDisposed || !drop.Visible || !drop.IsHandleCreated) return false;
+            if (hwnd == drop.Handle || IsChild(drop.Handle, hwnd)) return true;
+            foreach (ToolStripItem item in drop.Items)
+            {
+                if (item is ToolStripDropDownItem { HasDropDownItems: true, DropDown: { Visible: true } sub } && IsHandleInDropDown(sub, hwnd))
+                    return true;
+            }
+            return false;
+        }
     }
 
     /// <summary>Paints the menus with the palette of the style on screen.</summary>

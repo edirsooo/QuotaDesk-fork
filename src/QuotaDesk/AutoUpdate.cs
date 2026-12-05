@@ -7,7 +7,7 @@ namespace AIUsageMonitor;
 
 /// <summary>
 /// Updates for other PCs on the local network without sending a package.
-/// One PC publishes each build (build.ps1 → --publish-update) as a manifest signed with the update key, and serves it on
+/// One PC publishes each build (--publish-update) as a manifest signed with the update key, and serves it on
 /// the local network (PhoneServer). The other reads it every few hours, checks the signature and every file's SHA-256, and
 /// swaps the whole folder while the app restarts (the previous folder is kept as "QuotaDesk.anterior").
 /// </summary>
@@ -81,16 +81,12 @@ internal static class UpdateFeed
     {
         try
         {
-#if COMMUNITY
-            return null;
-#else
             var pubKey = !string.IsNullOrWhiteSpace(UpdateSigningKey) ? UpdateSigningKey! : SigningKey;
             using var key = ECDsa.Create();
             key.ImportSubjectPublicKeyInfo(Convert.FromBase64String(pubKey), out _);
             if (!key.VerifyData(manifest, Convert.FromBase64String(signature.Trim()), HashAlgorithmName.SHA256)) return null;
             var m = JsonSerializer.Deserialize<Manifest>(manifest, Json);
             return m is { Product: "QuotaDesk", Files.Count: > 10 } && m.Files.All(f => Shipped(f.P) && f.H.Length == 64) ? m : null;
-#endif
         }
         catch (Exception ex) when (ex is FormatException or JsonException or CryptographicException) { return null; }
     }

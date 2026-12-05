@@ -6,10 +6,29 @@ namespace AIUsageMonitor;
 /// <summary>Reads Codex rate limits through the local `codex app-server` (account/rateLimits/read). No prompts are sent.</summary>
 internal static class CodexClient
 {
+    private sealed record Resolved(string Path, string? Configured, long At);
+    private static Resolved? _resolved;
+
+    /// <summary>
+    /// The answer is kept for 10 minutes while the file is still there. Every reading of the quota (and every
+    /// conversation of the Central) used to look into each folder of the PATH and then walk the Codex app's folder.
+    /// </summary>
     public static string? ResolveExecutable()
     {
         var configured = Environment.GetEnvironmentVariable("AI_MONITOR_CODEX_EXE");
+        if (_resolved is { } known && known.Configured == configured && Environment.TickCount64 - known.At < 600_000 && File.Exists(known.Path)) return known.Path;
+        var found = Find(configured);
+        _resolved = found is null ? null : new(found, configured, Environment.TickCount64);
+        return found;
+    }
+
+    private static string? Find(string? configured)
+    {
         if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured)) return configured;
+        // macOS and Linux: "codex" with no ".exe", from the PATH or from where npm, Homebrew and the Node
+        // version managers put it, then inside the desktop app (place not checked on a real machine).
+        if (!OperatingSystem.IsWindows())
+            return HostSystem.FindProgram("codex") ?? new[] { "/Applications/Codex.app/Contents/Resources/codex", Path.Combine(HostSystem.Home, "Applications", "Codex.app", "Contents", "Resources", "codex") }.FirstOrDefault(File.Exists);
         foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
             try
@@ -34,6 +53,7 @@ internal static class CodexClient
     public static async Task<ProviderSnapshot> ReadAsync(CancellationToken cancellationToken)
     {
         const string source = "codex app-server · account/rateLimits/read";
+        if (HostSystem.FilesOnly) return ProviderSnapshot.Unavailable("Codex", "Codex CLI não consultado: leitura só dos arquivos.", source);
         var exe = ResolveExecutable();
         if (exe is null) return ProviderSnapshot.Unavailable("Codex", "Codex CLI não encontrado.", source);
         try
@@ -53,11 +73,7 @@ internal static class CodexClient
             };
             // The real program (an npm wrapper's Node and script, or the .exe) with ArgumentList; a configured .cmd/.bat
             // whose path cmd would alter (a literal %, for one) is refused with the reason.
-#if PRO
-            try { ChatBackend.Target(info, exe, ["app-server", "--stdio"]); }
-            catch (InvalidOperationException ex) { return ProviderSnapshot.Unavailable("Codex", "Não foi possível iniciar o Codex CLI: " + ex.Message, source); }
-#else
-            if (exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase))
+            if (OperatingSystem.IsWindows() && (exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)))
             {
                 info.FileName = "cmd.exe";
                 info.ArgumentList.Add("/c");
@@ -66,7 +82,8 @@ internal static class CodexClient
             else info.FileName = exe;
             info.ArgumentList.Add("app-server");
             info.ArgumentList.Add("--stdio");
-#endif
+            // An app opened from the Dock or the menu does not get the terminal's PATH, and the npm "codex" needs node.
+            if (!OperatingSystem.IsWindows()) info.Environment["PATH"] = HostSystem.SearchPath;
             using var process = new Process { StartInfo = info };
             process.Start();
             // Normal priority: it lives ~2 s, and below normal it starved behind renders.
@@ -194,7 +211,7 @@ internal static class CodexClient
     /// The "rate_limits" object Codex writes into its own session log on every token count (snake_case:
     /// used_percent, window_minutes, resets_at). Only the general "codex" bucket counts.
     /// </summary>
-    internal static List<LimitWindow> ParseLogLimits(JsonElement limits)
+    internal static List<LimitWindow> ParseLogLimits(JsonElement limits, DateTimeOffset? now = null)
     {
         var windows = new List<LimitWindow>();
         if (limits.ValueKind != JsonValueKind.Object) return windows;
@@ -204,7 +221,7 @@ internal static class CodexClient
             if (!limits.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.Object) continue;
             var minutes = value.TryGetProperty("window_minutes", out var duration) && duration.TryGetInt32(out var n) ? n : 0;
             var window = LimitParsing.ParseWindow(value, LimitParsing.LabelForMinutes(minutes), "used_percent", LimitParsing.KindForMinutes(minutes));
-            if (window is not null && (window.ResetsAt is null || window.ResetsAt > DateTimeOffset.Now)) windows.Add(window);
+            if (window is not null && (window.ResetsAt is null || window.ResetsAt > (now ?? DateTimeOffset.Now))) windows.Add(window);
         }
         return windows;
     }

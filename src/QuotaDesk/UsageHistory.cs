@@ -159,45 +159,16 @@ internal sealed class UsageHistory
             var saved = 0;
             try
             {
+                if (HostSystem.ReadOnly) return 0;
                 Directory.CreateDirectory(_folder);
-                // Write per month idempotently via sibling temp + atomic replace, deduplicating existing keys on retry.
+                // Per month, idempotent: a point already in the file (a retry) is not written twice.
                 foreach (var month in _pending.GroupBy(p => FileFor(p.At)).ToList())
                 {
                     var batch = month.ToList();
-                    var monthPath = month.Key;
-                    var existingLines = new List<string>();
-                    var existingKeys = new HashSet<(long UtcTicks, string Key, string? Group)>();
-                    if (File.Exists(monthPath))
-                    {
-                        foreach (var rawLine in File.ReadAllLines(monthPath))
-                        {
-                            existingLines.Add(rawLine);
-                            try
-                            {
-                                if (JsonSerializer.Deserialize<Point>(rawLine, Json) is { } ep)
-                                    existingKeys.Add((ep.At.UtcTicks, ep.Key, ep.Group));
-                            }
-                            catch (JsonException) { }
-                        }
-                    }
-                    var addedCount = 0;
-                    foreach (var p in batch)
-                    {
-                        var id = (p.At.UtcTicks, p.Key, p.Group);
-                        if (existingKeys.Add(id))
-                        {
-                            existingLines.Add(JsonSerializer.Serialize(p, Json));
-                            addedCount++;
-                        }
-                    }
-                    if (addedCount > 0 || !File.Exists(monthPath))
-                    {
-                        var tmpPath = monthPath + ".tmp";
-                        File.WriteAllLines(tmpPath, existingLines);
-                        File.Move(tmpPath, monthPath, overwrite: true);
-                    }
+                    var addedCount = AppendLocked(month.Key, batch);
                     foreach (var p in batch) _last[Slot(p)] = p;      // only after the commit
-                    _pending.RemoveAll(batch.Contains);
+                    var written = batch.ToHashSet();
+                    _pending.RemoveAll(written.Contains);
                     saved += addedCount;
                 }
                 _lastWriteError = null;
@@ -208,6 +179,82 @@ internal sealed class UsageHistory
             }
             return saved;
         }
+    }
+
+    // the month's file used to be read whole, every line parsed, and written whole again for each sample
+    // (megabytes by the end of a month, every few minutes). Now the new lines go to its end. To still never write a point
+    // twice, the instants already in each file are kept in memory (read once per file, and again if somebody else
+    // changed its size); only a point whose instant is already there makes the file be compared line by line, as before.
+    private sealed class MonthIndex
+    {
+        public readonly HashSet<long> Instants = [];
+        public long Length;
+    }
+
+    private readonly Dictionary<string, MonthIndex> _months = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Text.UTF8Encoding Utf8 = new(false);
+
+    /// <summary>How many times a month's file was read whole to write to it (tests).</summary>
+    internal int MonthReads { get; private set; }
+
+    private int AppendLocked(string path, List<Point> batch)
+    {
+        try
+        {
+            // Readers may go on reading; another writer (or a file somebody holds) fails here and the points wait.
+            using var stream = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read, bufferSize: 1);
+            if (!_months.TryGetValue(path, out var index) || index.Length != stream.Length)
+            {
+                if (_months.Count >= 3) _months.Clear();   // the month in use and, at a turn of month, the one before
+                index = new MonthIndex();
+                foreach (var known in ReadPoints(stream)) index.Instants.Add(known.At.UtcTicks);
+                index.Length = stream.Length;
+                _months[path] = index;
+                MonthReads++;
+            }
+            HashSet<(long, string, string?)>? inFile = null;
+            var inBatch = new HashSet<(long, string, string?)>();
+            var text = new System.Text.StringBuilder();
+            var added = 0;
+            foreach (var p in batch)
+            {
+                var id = (p.At.UtcTicks, p.Key, p.Group);
+                if (!inBatch.Add(id)) continue;
+                if (index.Instants.Contains(p.At.UtcTicks))
+                {
+                    if (inFile is null) { inFile = ReadPoints(stream).Select(e => (e.At.UtcTicks, e.Key, e.Group)).ToHashSet(); MonthReads++; }
+                    if (inFile.Contains(id)) continue;
+                }
+                text.Append(JsonSerializer.Serialize(p, Json)).Append(Environment.NewLine);
+                added++;
+            }
+            if (added > 0)
+            {
+                // A last line cut short (power loss) must not swallow the first new one.
+                var cut = false;
+                if (stream.Length > 0) { stream.Seek(-1, SeekOrigin.End); cut = stream.ReadByte() != '\n'; }
+                stream.Seek(0, SeekOrigin.End);
+                stream.Write(Utf8.GetBytes(cut ? Environment.NewLine + text : text.ToString()));   // one write: whole lines or nothing
+                stream.Flush();
+                foreach (var (instant, _, _) in inBatch) index.Instants.Add(instant);
+            }
+            index.Length = stream.Length;
+            return added;
+        }
+        catch { _months.Remove(path); throw; }
+    }
+
+    private static List<Point> ReadPoints(Stream stream)
+    {
+        stream.Seek(0, SeekOrigin.Begin);
+        var list = new List<Point>();
+        using var reader = new StreamReader(stream, Utf8, true, 64 * 1024, leaveOpen: true);
+        while (reader.ReadLine() is { } line)
+        {
+            try { if (JsonSerializer.Deserialize<Point>(line, Json) is { } p) list.Add(p); }
+            catch (JsonException) { }   // a line cut by a power loss
+        }
+        return list;
     }
 
     private void TrimPendingLocked()
@@ -264,14 +311,11 @@ internal sealed class UsageHistory
         {
             var file = Path.Combine(_folder, $"usage-{month:yyyy-MM}.jsonl");
             if (!File.Exists(file)) continue;
-            string[] lines;
-            try { lines = File.ReadAllLines(file); }
+            List<Point> saved;
+            // Read beside the writer.
+            try { using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); saved = ReadPoints(stream); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
-            foreach (var line in lines)
-            {
-                try { if (JsonSerializer.Deserialize<Point>(line, Json) is { } p && p.At >= from && p.At <= to) list.Add(p); }
-                catch (JsonException) { }   // a line cut by a power loss
-            }
+            foreach (var p in saved) if (p.At >= from && p.At <= to) list.Add(p);
         }
         return list.OrderBy(p => p.At).ToList();
     }

@@ -13,7 +13,6 @@ internal sealed class SettingsHost
     /// <summary>"Embaixo" or "À direita", applied to an open Central too; without it the choice is only saved.</summary>
     public Action<string>? SetCardsPosition { get; init; }
 #endif
-    public Action OpenSupporter { get; init; } = () => { };
     public required Func<bool> GetTopMost { get; init; }
     public required Action<bool> SetTopMost { get; init; }
     public required Action<bool> SetSideDock { get; init; }
@@ -163,6 +162,8 @@ internal sealed class SettingsForm : DarkForm
 
     /// <summary>Previews: switch tab without a click.</summary>
     internal void ShowTab(string name) { _tab = name; Build(); }
+    /// <summary>For the previews: the last rows of the tab (the list scrolled to the end).</summary>
+    internal void ScrollToEnd() { _body.PerformLayout(); _body.AutoScrollPosition = new Point(0, _body.DisplayRectangle.Height); _body.VerticalScroll.Value = _body.VerticalScroll.Maximum; _body.PerformLayout(); }
 
     internal ComboBox? FindCreditComboForTests()
     {
@@ -366,8 +367,7 @@ internal sealed class SettingsForm : DarkForm
                 rows.Add(ToggleRow("Clima real na janela", "Open-Meteo; envia só a localização aproximada da cidade",
                     s.WeatherEnabled, on =>
                     {
-                        // No city yet: the city is asked first, and the switch then shows what was really saved
-                        //.
+                        // No city yet: the city is asked first, and the switch then shows what was really saved.
                         if (on && s.Latitude is null) BeginInvoke(async () => { await _host.ChooseCity(); if (!IsDisposed) Build(); });
                         else
                         {
@@ -419,14 +419,11 @@ internal sealed class SettingsForm : DarkForm
                         ModelChoice.Options.ToArray(), ModelChoice.Index, i => ModelChoice.Step(i - ModelChoice.Index)));
                 break;
             case "Central":
-#if PRO || SALE
-                rows.Add(ActionRow("Assinatura de apoiador", License.StatusSummary(), "Gerenciar", () => { _host.OpenSupporter(); Build(); }));
-#endif
 #if WITH_CENTRAL
                 rows.Add(Info("Abas ao abrir a Central", "Deixe ao menos uma marcada. Feche e reabra a Central para aplicar."));
                 rows.Add(CentralTabList());
 #else
-                rows.Add(ActionRow("Central, Mesa e Arsenal", "Recursos do plano Apoiador (R$ 9,99/mês na Hotmart) na edição oficial. O Monitor é 100% gratuito e open source.", "Conhecer", _host.OpenSupporter));
+                rows.Add(Info("Central", "Indisponível nesta compilação."));
 #endif
                 break;
             case "PC":
@@ -456,6 +453,22 @@ internal sealed class SettingsForm : DarkForm
                 rows.Add(Limit("Alerta de temperatura da GPU", "Mantida por mais de 2 minutos", [80, 85, 90], "°C", () => s.PcGpuTempLimit, v => s.PcGpuTempLimit = v));
                 rows.Add(Limit("Alerta de temperatura da CPU", "Mantida por mais de 3 minutos fora de um render (durante o render o calor é esperado)",
                     [90, 95, 97, 100], "°C", () => s.PcCpuTempLimit, v => s.PcCpuTempLimit = v));
+                if (MacQuota.Enabled)
+                {
+                    // The Mac: address and user from ~/.ssh/config ("Host mac"); the T3 page typed here or found in Tailscale.
+                    rows.Add(Section(MacConfig.Name));
+                    rows.Add(Info("Endereço do Mac", $"{MacConfig.Host}{(MacConfig.User is { } u ? " · usuário " + u : "")} (do ssh config, alias \"mac\")"));
+                    var t3 = MacConfig.Normalize(s.MacT3Url);
+                    rows.Add(ActionRow("Endereço do T3 do Mac", t3 ?? "Automático pelo Tailscale (aba T3 Mac na Central)", "Alterar", () =>
+                    {
+                        var typed = TextPrompt.Ask(this, "T3 do Mac", "Endereço do T3 do Mac (ex.: https://nome-do-mac.exemplo.ts.net). Vazio = achar pelo Tailscale.", s.MacT3Url ?? "");
+                        if (typed is null) return;
+                        if (typed.Length > 0 && MacConfig.Normalize(typed) is null) { MessageBox.Show(this, "Endereço inválido.", "QuotaDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+                        s.MacT3Url = MacConfig.Normalize(typed);
+                        s.Save();
+                        Rebuild(() => { });
+                    }));
+                }
                 rows.Add(Section("Armazenamento"));
                 rows.Add(ActionRow("Pasta de revisão (lixeira)", s.CleanupFolder ?? DiskCleanup.DefaultFolder, "Abrir", () =>
                 {
@@ -586,7 +599,10 @@ internal sealed class SettingsForm : DarkForm
                 var visible = settings.StartupTabs().Select(tab => tab.Id).ToHashSet();
                 list.Items.Clear();
                 foreach (var tab in settings.OrderedTabs())
-                    list.Items.Add(new ListViewItem(tab.Title) { Tag = tab, Checked = visible.Contains(tab.Id), ToolTipText = tab.Url ?? tab.Title });
+                    list.Items.Add(tab.Id == CentralForm.HabblaudId
+                        // Habblaud: only its place in the row is chosen here; it opens by its own button.
+                        ? new ListViewItem("Habblaud (abre pelo botão dele)") { Tag = tab, ToolTipText = "Só a posição: o Habblaud começa minimizado e abre pelo botão dele" }
+                        : new ListViewItem(tab.Title) { Tag = tab, Checked = visible.Contains(tab.Id), ToolTipText = tab.Url ?? tab.Title });
             }
             finally { list.EndUpdate(); loading = false; }
             var item = list.Items[Math.Clamp(index, 0, list.Items.Count - 1)];
@@ -638,6 +654,7 @@ internal sealed class SettingsForm : DarkForm
             var visible = settings.StartupTabs().Select(tab => tab.Id).ToHashSet();
             var item = list.Items[e.Index];
             var id = ((CentralTabChoice)item.Tag!).Id;
+            if (id == CentralForm.HabblaudId) { e.NewValue = e.CurrentValue; return; }   // only its place is chosen here
             if (e.NewValue == CheckState.Checked) visible.Add(id);
             else visible.Remove(id);
             if (visible.Count == 0) { e.NewValue = e.CurrentValue; return; }

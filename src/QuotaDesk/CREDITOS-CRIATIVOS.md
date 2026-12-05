@@ -1,4 +1,4 @@
-# Créditos criativos no QuotaDesk 0.4
+# Créditos criativos no QuotaDesk
 
 O personagem Criativos reúne Magnific e Higgsfield. A roda do mouse troca o serviço; um clique nas metades do cartão também alterna quando há uma barra disponível. O botão direito abre conexão e configuração. Sem dados, o clique abre a mesma janela. O menu da bandeja oferece **Créditos criativos · conectar e configurar**.
 
@@ -32,7 +32,7 @@ O monitor registra somente saldo normalizado, créditos do plano, consumo inform
 
 Os comandos `--selftest-credits`, `--selftest-credits-ui` e `--selftest-mcp` recebem o caminho de um relatório. O teste MCP usa HTTP simulado e credenciais fictícias isoladas, sem login e sem acesso a contas. `--preview-credits <pasta>` produz quatro imagens identificadas como dados simulados. A autenticação e o saldo de cada conta real precisam ser validados após o usuário autorizar a conexão.
 
-## Mais serviços (21/11/2026)
+## Mais serviços
 
 O cartão Criativos agora reúne também ElevenLabs, HeyGen, Suno e Adobe Firefly (ligados por padrão) e Kling, Runway e Leonardo (desligados; ligue em **Mostrar no cartão Criativos** na janela de créditos). A roda do mouse passa só pelos serviços ligados.
 

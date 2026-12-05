@@ -133,11 +133,20 @@ internal sealed class AppSettings
     public int PanelWidth { get; set; }
     public int PanelHeight { get; set; }
 
+    /// <summary>the Mac card (read over SSH). Null = on wherever ~/.ssh/config has a "Host mac" entry.</summary>
+    public bool? MacMonitor { get; set; }
+    /// <summary>The Mac's T3 page (https://<name>.ts.net/); empty = found through Tailscale (MacConfig.T3Url).</summary>
+    public string? MacT3Url { get; set; }
+
     /// <summary>Name on the PC card; empty = the model read from the firmware ("Meu PC").</summary>
     public string? PcName { get; set; }
 
     /// <summary>Review folder the cleanup buttons work with: the sweep moves things there, "empty" deletes its contents.</summary>
+#if QUOTADESK_CORE
+    public string? CleanupFolder { get; set; }   // the disk cleanup is not part of the cross-platform core
+#else
     public string? CleanupFolder { get; set; } = DiskCleanup.DefaultFolder;
+#endif
 
     public int PcGpuTempLimit { get; set; } = 85;
     /// <summary>Some CPUs run hot under load by design; only the edge of its limit is worth an alert.</summary>

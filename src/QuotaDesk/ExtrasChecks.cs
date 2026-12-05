@@ -16,6 +16,12 @@ internal static class ExtrasChecks
         var now = DateTimeOffset.Now;
 
         foreach (var (name, ok) in NoticePopupChecks.Run()) Check(name, ok);
+#if WITH_CENTRAL
+        foreach (var (name, ok) in ApprovalBarChecks.Run()) Check(name, ok);
+        foreach (var (name, ok) in T3ApprovalsChecks.Run()) Check(name, ok);
+        foreach (var (name, ok) in MacApprovalsChecks.Run()) Check(name, ok);
+        foreach (var (name, ok) in MacMirrorChecks.Run()) Check(name, ok);
+#endif
 
         // Expiring credits.
         ProviderSnapshot Q(double available, double? allowance, DateTimeOffset? renews, DateTimeOffset? at = null) =>
@@ -60,6 +66,47 @@ internal static class ExtrasChecks
         }
         finally { Theme.Modern = look; }
 
+        // the office redraws only the windows of its base and composes a frame once (see VoxelOffice.Checks).
+        foreach (var (name, ok) in VoxelOffice.Checks()) Check(name, ok);
+
+        // a piece of the panel painted on its own (the refresh button's spin, the card the pointer came to)
+        // leaves out what stands outside it. Each piece must come out as the same piece of the panel painted whole.
+        var clock = AnimClock.Fixed;
+        try
+        {
+            AnimClock.Fixed = 1000;   // cats and blinks stand still between the two paintings
+            foreach (var modern in new[] { true, false })
+            {
+                Theme.Modern = modern;
+                var name = modern ? "Moderno" : "Escritório";
+                using var panel = new MonitorForm();
+                panel.ShowData(new[] { ("codex", "Codex"), ("claude", "Claude Code"), ("antigravity", "Antigravity"), ("creative", "Criativos") }
+                    .Select(x => new AgentStatus(x.Item1, x.Item2, ActivityState.Working, false, "", "", Q(380, 1000, now.AddDays(2)))).ToList());
+                panel.ShowTodo(true, TodoView.Empty);
+                panel.ShowPc(true, new PcSnapshot(now, 28, null, 75, true, "GPU", 40, 59, null, null, null, 0, 22.1, 32,
+                    [new("E", 1024, 409, null, null, 0), new("C", 512, 184, null, null, 0)], false, null, [], [], [], null, [], PcVerdict.Free), [], new PcLimits(85, 97, 90, 50));
+                _ = panel.Handle;
+                string[] items = ["refresh", "close", "gear", "sound", "central", "card0", "card1", "info2", "card3", "org", "pc"];
+                void Pieces(string label, int tile, System.Drawing.Size? fit)
+                {
+                    var pieces = panel.ClipDiffs(tile, items, fit);
+                    if (pieces.Diffs > 0) { panel.ClipDiffsSeen.Clear(); pieces = panel.ClipDiffs(tile, items, fit); }   // the minute may turn between two paintings
+                    var same = pieces.Pieces > 30 && pieces.Diffs == 0 && pieces.LeftOut > 0;
+                    Check(label + (same ? "" : $" [{pieces.Pieces} pedaços, {pieces.Diffs} pixels diferentes, {pieces.LeftOut} partes deixadas de fora; {string.Join(" | ", panel.ClipDiffsSeen)}]"), same);
+                    panel.ClipDiffsSeen.Clear();
+                }
+                Pieces($"pedaço pintado sozinho é igual ao mesmo pedaço do painel inteiro: {name}", 80, null);
+                // The other arrangements: a room above each card (tall window), rooms beside the cards, the narrow column.
+                foreach (var (shape, fit) in new[] { ("em pé", new System.Drawing.Size(1052, 1423)), ("deitada", new System.Drawing.Size(1920, 1080)), ("estreita", new System.Drawing.Size(700, 1400)), ("baixa", new System.Drawing.Size(1500, 560)) })
+                    Pieces($"pedaço pintado sozinho, janela {shape}: {name}", 128, fit);
+                Check($"giro do botão de atualizar não pinta salas nem cartões: {name}", panel.HoverPixels("refresh") is { IsEmpty: false } spin && panel.PaintsFor(spin) == (0, 0));
+                Check($"mouse num cartão repinta o cartão, não as salas: {name}",
+                    panel.HoverPixels("card1") is { IsEmpty: false } card && panel.PaintsFor(card) is (0, >= 1 and <= 3));
+                Check($"sala sem realce não pede repintura: {name}", panel.HoverPixels("scene") is { IsEmpty: true });
+            }
+        }
+        finally { Theme.Modern = look; AnimClock.Fixed = clock; }
+
         // Read health.
         ReadHealth.Missed("suno", now, root);
         ReadHealth.Missed("suno", now.AddMinutes(10), root);
@@ -68,6 +115,20 @@ internal static class ExtrasChecks
         Check("duas visitas sem saldo = leitura quebrada", ReadHealth.Broken("suno", root));
         ReadHealth.Read("suno", now.AddMinutes(51), root);
         Check("uma leitura boa encerra a falha", !ReadHealth.Broken("suno", root));
+
+        // the 5 s clock opens a health file again only when it changed (MonitorContext.HealthOf).
+        File.SetLastWriteTimeUtc(Path.Combine(root, "suno-health.json"), DateTime.UtcNow.AddMinutes(-2));
+        var healthReads = MonitorContext.HealthReads;
+        var healthFirst = MonitorContext.HealthOf("suno", root);
+        var healthSecond = MonitorContext.HealthOf("suno", root);
+        Check("saúde da leitura: arquivo parado é aberto uma vez só", MonitorContext.HealthReads == healthReads + 1 && ReferenceEquals(healthFirst, healthSecond) && healthFirst == ReadHealth.Load("suno", root));
+        ReadHealth.Missed("suno", now.AddHours(3), root);
+        Check("saúde da leitura: arquivo regravado é lido de novo, na hora", MonitorContext.HealthOf("suno", root) is { LastFail: not null } && MonitorContext.HealthOf("suno", root) == ReadHealth.Load("suno", root));
+        File.SetLastWriteTimeUtc(Path.Combine(root, "suno-health.json"), DateTime.UtcNow.AddMinutes(-2));
+        MonitorContext.HealthOf("suno", root);
+        ReadHealth.Read("suno", now.AddHours(4), root);
+        Check("saúde da leitura: a leitura boa depois de guardada a falha aparece na hora", MonitorContext.HealthOf("suno", root) is { FirstFail: null, LastRead: not null });
+        Check("saúde da leitura: serviço sem arquivo continua sem falha", MonitorContext.HealthOf("nenhum", root) is { FirstFail: null, Visits: 0, LastRead: null });
 
         // History.
         var history = new UsageHistory(Path.Combine(root, "history"));
@@ -148,7 +209,7 @@ internal static class ExtrasChecks
             Check("assinatura de outra chave é recusada", UpdateFeed.Verify(bytes, File.ReadAllText(Path.Combine(root, "update-feed", "manifest.sig"))) is null);
         }
         Check("manifesto sem assinatura é recusado", UpdateFeed.Verify("{}"u8.ToArray(), "AAAA") is null);
-        Check("endereço do outro PC vira a URL do feed", string.Equals(AutoUpdater.Normalize("Autor"), "http://autor:8790/update/", StringComparison.OrdinalIgnoreCase) && AutoUpdater.Normalize("http://192.168.0.5:9000") == "http://192.168.0.5:9000/update/");
+        Check("endereço do outro PC vira a URL do feed", string.Equals(AutoUpdater.Normalize("pc-exemplo"), "http://pc-exemplo:8790/update/", StringComparison.OrdinalIgnoreCase) && AutoUpdater.Normalize("http://192.168.0.5:9000") == "http://192.168.0.5:9000/update/");
         Check("instalação nova recusa um feed antigo", AutoUpdater.OwnBuild is { Length: 14 } own && AutoUpdater.IsOlder("20261125000000", AutoUpdater.Newest(null, own)) && AutoUpdater.Newest("20991231000000", own) == "20991231000000" && AutoUpdater.Newest(null, null) is null);
         {
             using var typed = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual, Location = new Point(-9000, -9000), Opacity = 0 };
@@ -174,7 +235,7 @@ internal static class ExtrasChecks
             return sb.ToString();
         }).Distinct().Count() == Enum.GetValues<NoticeKind>().Length);
 
-        // Item 26: history retry under file lock, renewal peak preservation, month rollover, and zero duplicates.
+        // History retry under file lock, renewal peak preservation, month rollover, and zero duplicates.
         var retryDir = Path.Combine(root, "history-retry");
         var retryHistory = new UsageHistory(retryDir);
         var m1End = new DateTimeOffset(2026, 10, 31, 23, 40, 0, TimeSpan.FromHours(-3));
@@ -194,7 +255,7 @@ internal static class ExtrasChecks
         var savedAfterUnlock = retryHistory.Record([new(m1End.AddMinutes(15), "claude:weekly", 98, ResetsAt: m1End.AddMinutes(25))]);
         var retriedPoints = retryHistory.Load(m1End.AddMinutes(-1), m2Start.AddMinutes(5));
         var retriedCycles = UsageHistory.Cycles(retriedPoints, "claude:weekly");
-        Check("item 26: bloqueio no mês novo preserva fila, desbloqueio grava pico e renovação sem duplicar",
+        Check("Bloqueio no mês novo preserva fila, desbloqueio grava pico e renovação sem duplicar",
             savedBeforeLock == 1 && savedWhileLocked == 1 && retryHistory.PendingCount == 0 && savedAfterUnlock == 1 &&
             retriedPoints.Count == 3 && retriedCycles is [{ Peak: 98 }]);
 
@@ -212,11 +273,11 @@ internal static class ExtrasChecks
         }
         pressureHistory.Record([]);
         var afterPressure = pressureHistory.Load(new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero), new DateTimeOffset(2026, 12, 31, 0, 0, 0, TimeSpan.Zero));
-        Check("item 26: pressão acima de 4000 sinaliza descarte e preserva pico de renovação",
+        Check("Pressão acima de 4000 sinaliza descarte e preserva pico de renovação",
             pressureHistory.DroppedCount > 0 && pressureHistory.QueuePressured && pressureHistory.QueueWarning is not null &&
             UsageHistory.Cycles(afterPressure, "codex:weekly").Any(c => Math.Abs(c.Peak - 95) < 0.01));
 
-        // Item 28: DockForm shares one visual state and coalesces UI-cycle redraws.
+        // DockForm shares one visual state and coalesces UI-cycle redraws.
         DockForm.ClockOverrideForTests = () => now;
         try
         {
@@ -265,12 +326,12 @@ internal static class ExtrasChecks
             System.Windows.Forms.Application.DoEvents();
             var limDiff = dock.RedrawBitmapCountForTests - bLim;
 
-            Check("item 28: dock não redesenha com estado idêntico e consolida atualizações do mesmo ciclo",
+            Check("Dock não redesenha com estado idêntico e consolida atualizações do mesmo ciclo",
                 sameCount == 0 && coalesceCount == 1 && hoverDiff == 1 && targetDiff == 1 && limDiff == 1);
         }
         finally { DockForm.ClockOverrideForTests = null; }
 
-        // Item 30: MonitorForm keyboard navigation uses stable IDs; Rotina opens TodoOpenRequested instead of toggling tasks;
+        // MonitorForm keyboard navigation uses stable IDs; Rotina opens TodoOpenRequested instead of toggling tasks;
         // tasks toggle only on their own action; focus survives resize and dialog return.
         {
             var t1 = new TodoView.Line("t1", "Revisar roteiro", false, "09:00", false);
@@ -319,18 +380,18 @@ internal static class ExtrasChecks
             acc.GetChild(orgIdx)?.DoDefaultAction();
             var item30Ok = atOrg && orgSafe && atTask1 && taskToggled && shiftTabBack && keptAfterResize && keptAfterDialog &&
                 openedTodo == 3 && toggledTasks.SequenceEqual(["t1"]);
-            Check($"item 30: teclado e acessibilidade no Rotina chamam TodoOpenRequested, tarefa alterna só por sua ação e foco sobrevive" +
+            Check($"Teclado e acessibilidade no Rotina chamam TodoOpenRequested, tarefa alterna só por sua ação e foco sobrevive" +
                 (item30Ok ? "" : $" [atOrg={atOrg},orgSafe={orgSafe},atTask1={atTask1},taskToggled={taskToggled},shift={shiftTabBack},resize={keptAfterResize},dlg={keptAfterDialog},key={panel.KeyNavIdForTests},opened={openedTodo},toggled={string.Join(',', toggledTasks)}]"),
                 item30Ok);
         }
 
-        // Item 15: HistoryForm keeps bounds on DpiChanged and unhooks SystemEvents on Dispose without FormClosed.
+        // HistoryForm keeps bounds on DpiChanged and unhooks SystemEvents on Dispose without FormClosed.
         {
             var h = new UsageHistory(Path.Combine(root, "hist-item15"));
             var hf = new HistoryForm(h, () => [], AppSettings.Load(Path.Combine(root, "hist-settings.json")));
             var unhookedField = typeof(HistoryForm).GetField("_eventsUnsubscribed", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
             hf.Dispose();
-            Check("item 15: Dispose do Histórico remove SystemEvents mesmo sem FormClosed", unhookedField?.GetValue(hf) is true);
+            Check("Dispose do Histórico remove SystemEvents mesmo sem FormClosed", unhookedField?.GetValue(hf) is true);
         }
 
         // a refusal of Telegram is not a message sent; a monitor unplugged does not keep the panel off screen.

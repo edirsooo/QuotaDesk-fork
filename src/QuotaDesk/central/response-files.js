@@ -75,7 +75,7 @@ function trackFile(file) {
 function deliveredPaths(text) {
   const body = el("div");
   body.innerHTML = markdown(text);
-  // (item 32): mantem caminhos literais ("docs/100%20.md", Windows, <...>) intactos ate o resolvedor; apenas URIs file:/// sao decodificadas (uma vez).
+  // Mantem caminhos literais ("docs/100%20.md", Windows, <...>) intactos ate o resolvedor; apenas URIs file:/// sao decodificadas (uma vez).
   const paths = [...body.querySelectorAll(".local-path")].map(a => a.dataset.path);
   let fence = null;
   for (const line of text.split("\n")) {

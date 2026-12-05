@@ -16,7 +16,6 @@ internal sealed partial class CentralForm
     public const string BrowserId = "navegador";
     private Task<CoreWebView2Environment>? _browserEnvironment;
     private CentralBrowserServer? _bridge;
-    private readonly Button _browserButton = ToolbarButton("Navegador", Theme.Green);
     private int _aiBusy;
     private string? _aiAction;
     private bool _confirming;
@@ -48,11 +47,8 @@ internal sealed partial class CentralForm
             _browserArguments is null ? null : new CoreWebView2EnvironmentOptions(_browserArguments));
     }
 
-    private void SetUpBrowserButton()
+    private void SetUpBrowser()
     {
-        _browserButton.AccessibleName = "Navegador da IA";
-        _browserButton.Click += (_, _) => BrowserHome();
-        Bar.Controls.Add(_browserButton);
         BrowserBridge.SiteFree = AiFree;
         FormClosed += (_, _) => { ClosePanels(); SetAiBrowser(false); };
         SetUpFloat();
@@ -568,6 +564,13 @@ internal sealed partial class CentralForm
     {
         using var png = new MemoryStream();
         await core.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, png);
+        // decoding, reducing and the JPEG run away from the window's thread (the same picture, byte for byte).
+        return (await Task.Run(() => ShrinkToJpeg(png)), "image/jpeg");
+    }
+
+    /// <summary>A PNG as the JPEG the agent gets: at most 1280 px wide, quality 82.</summary>
+    internal static byte[] ShrinkToJpeg(Stream png)
+    {
         png.Position = 0;
         using var source = Image.FromStream(png);
         var scale = Math.Min(1.0, 1280.0 / source.Width);
@@ -582,7 +585,7 @@ internal sealed partial class CentralForm
         quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 82L);
         using var output = new MemoryStream();
         small.Save(output, jpeg, quality);
-        return (output.ToArray(), "image/jpeg");
+        return output.ToArray();
     }
 
     // ---------------------------------------------------------------- page scripts (fixed; only serialized values go in)
@@ -696,7 +699,7 @@ internal sealed partial class CentralForm
           const site = location.host || location.href;
           const docToken = window.__qdDoc || '';
           const href = location.href || '';
-          // (item 19): WeakMap keys bind identity to the live DOM object itself, not copyable HTML attributes.
+          // WeakMap keys bind identity to the live DOM object itself, not copyable HTML attributes.
           const nodeIds = window.__qdNodeIds || (window.__qdNodeIds = new WeakMap());
           const stamp = node => {
             if (!node) return '';
@@ -724,7 +727,7 @@ internal sealed partial class CentralForm
             // Verification codes: otp/mfa/token must start a word ("otpCode", "mfa_token"), so
             // "footprint" stays out.
             const codeWords = /(^|[^a-z])(otp|2fa|mfa|token)|c[oó]digo|verification|verifica[cç][aã]o|one[-_ ]?time/i;
-            // (item 19): include aria-labelledby and form.elements for externally associated controls.
+            // Include aria-labelledby and form.elements for externally associated controls.
             const labelled = n => {
               const ids = (n.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean);
               return ids.map(id => document.getElementById(id)?.innerText || '').join(' ');

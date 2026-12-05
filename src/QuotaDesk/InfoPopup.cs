@@ -74,6 +74,8 @@ internal static class InfoSheets
         foreach (var (kind, label) in kinds)
         {
             if (quota.Windows.Count == 0) break;
+            // The Claude plan may have no 5-hour limit at all: no row instead of "não informado".
+            if (quota.Find(kind) is null && kind == WindowKind.FiveHour && agent.Id == "claude") continue;
             if (quota.Find(kind) is not { } w) { rows.Add(new InfoRow(label, "não informado", null, Theme.TextDim)); continue; }   // TextDim: >= 4.5:1
             rows.Add(new InfoRow(label, $"{w.UsedRounded}% usado", Reset(w, now), UsageTone(w.UsedPercent)));
             if (Pace(w, now, quota.Stale) is { } pace) rows.Add(pace);
@@ -82,7 +84,9 @@ internal static class InfoSheets
                     resets.Expirations.Count > 0 ? "validade: " + string.Join(", ", resets.Expirations.Where(x => x > now).Select(x => x.LocalDateTime.ToString("dd/MM HH:mm"))) : null));
         }
         foreach (var w in quota.Windows.Where(w => w.Kind == WindowKind.Other))
-            rows.Add(new InfoRow(w.Label.Length > 14 ? w.Label[..14] : w.Label, $"{w.UsedRounded}% usado", w.ResetText(now), UsageTone(w.UsedPercent)));
+            rows.Add(w.Model is { } model
+                ? new InfoRow(model.Length > 14 ? model[..14] : model, $"{w.UsedRounded}% usado", "só este modelo · " + w.ResetText(now), UsageTone(w.UsedPercent))
+                : new InfoRow(w.Label.Length > 14 ? w.Label[..14] : w.Label, $"{w.UsedRounded}% usado", w.ResetText(now), UsageTone(w.UsedPercent)));
 
         if (quota.UpdatedAt is { } at)
             notes.Add(ReadingLine.Full(at, now) + (creative && ReadingLine.FromPage(quota) ? $" · só muda quando você abre {CreditChoice.Label} na Central" : "") + (quota.Source is { } source ? " · " + source : ""));

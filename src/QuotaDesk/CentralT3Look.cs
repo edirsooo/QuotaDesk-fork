@@ -14,7 +14,56 @@ namespace AIUsageMonitor;
 internal static class CentralT3Look
 {
     internal const int MaxLength = 100_000;
+    internal const int PatchVersion = 4;
     internal static readonly string UserFile = Path.Combine(CentralT3Discovery.Home, "personalizacao", "barra-lateral.css");
+    internal static string PersonalizationDir => Path.GetDirectoryName(UserFile)!;
+    internal static string ApplyScript => Path.Combine(PersonalizationDir, "apply-theme.bat");
+    internal static string StateFile => Path.Combine(PersonalizationDir, "estado-instalado.json");
+
+    /// <summary>True when T3's app.asar or server.asar changed (e.g., after an update) or the v4 patch was not recorded yet.</summary>
+    internal static bool NeedsReapply(string? installFolder = null, string? personalizationDir = null)
+    {
+        var appDir = installFolder ?? CentralT3Discovery.InstallFolder;
+        var dir = personalizationDir ?? PersonalizationDir;
+        var py = Path.Combine(dir, "apply_theme.py");
+        var bat = Path.Combine(dir, "apply-theme.bat");
+        var appAsar = Path.Combine(appDir, "resources", "app.asar");
+        var serverAsar = Path.Combine(appDir, "resources", "server.asar");
+        if (!File.Exists(py) || !File.Exists(bat) || !File.Exists(appAsar) || !File.Exists(serverAsar)) return false;
+        try
+        {
+            var appInfo = new FileInfo(appAsar);
+            var srvInfo = new FileInfo(serverAsar);
+            var statePath = Path.Combine(dir, "estado-instalado.json");
+            var raw = File.Exists(statePath) ? File.ReadAllText(statePath) : null;
+            return !MatchesState(raw, appInfo.Length, MtimeMs(appInfo), srvInfo.Length, MtimeMs(srvInfo));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return true; }
+    }
+
+    private static long MtimeMs(FileInfo info) => new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds();
+
+    internal static bool MatchesState(string? stateJson, long appSize, long appMtimeMs, long serverSize, long serverMtimeMs)
+    {
+        if (string.IsNullOrWhiteSpace(stateJson)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(stateJson);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("version", out var ver) || !ver.TryGetInt32(out var v) || v < PatchVersion) return false;
+            return SameFile(root, "appAsar", appSize, appMtimeMs) && SameFile(root, "serverAsar", serverSize, serverMtimeMs);
+        }
+        catch (JsonException) { return false; }
+    }
+
+    private static bool SameFile(JsonElement root, string prop, long size, long mtimeMs)
+    {
+        if (!root.TryGetProperty(prop, out var entry) || entry.ValueKind != JsonValueKind.Object) return false;
+        if (!entry.TryGetProperty("size", out var sEl) || !sEl.TryGetInt64(out var s) || s != size) return false;
+        if (!entry.TryGetProperty("mtimeMs", out var tEl) || !tEl.TryGetInt64(out var t)) return false;
+        return Math.Abs(t - mtimeMs) <= 2000;
+    }
 
     /// <summary>The same limits T3 puts on a theme's styles: nothing that loads a file.</summary>
     internal static bool Accepts(string css) =>

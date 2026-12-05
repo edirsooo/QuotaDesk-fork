@@ -56,6 +56,8 @@ internal sealed class CentralSettings
     /// <summary>Site chat paid by the user's own API credit instead of the plan; off at first. The keys are never here.</summary>
     public bool SiteClaudeApi { get; set; }
     public bool SiteCodexApi { get; set; }
+    /// <summary>Saves and autofills passwords via WebView2's own encrypted store on regular tabs (never exposed to AI).</summary>
+    public bool BrowserSavePasswords { get; set; } = true;
     public int FloatWidth { get; set; } = 430;           // ... its width (side panel or corner), in 100% pixels
     public List<ChatChoice> ClaudeModels { get; set; } = [];
     public int[]? Bounds { get; set; }          // x, y, width, height of the restored window
@@ -69,8 +71,8 @@ internal sealed class CentralSettings
     public List<string> CreativeStartupTabs { get; set; } = [];
     /// <summary>
     /// T3 Code is the Central's first tab: set once, the first time the Central opens on
-    /// a computer that has the T3 desktop app. Mesa, Claude and Codex go to the hidden tabs then (nothing is deleted:
-    /// "+" and Configurações bring them back, and "Usar Central clássica" on the T3 tab).
+    /// a computer that has the T3 desktop app. Mesa, Claude and Codex leave the row then (nothing is deleted).
+    ///  nothing brings them back while T3 is adopted: the conversations live in T3.
     /// </summary>
     public bool T3Adopted { get; set; }
     /// <summary>
@@ -91,7 +93,7 @@ internal sealed class CentralSettings
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { settings = new(); readable = false; }
         settings.AiEverywhereAdopted = true;
         // Only after a good read (or on a computer with no file yet): an unreadable file is never overwritten by the
-        // switch (Codex review 3).
+        // switch.
         if (readable && File.Exists(CentralT3Discovery.DesktopExe)) settings.AdoptT3();
         return settings;
     }
@@ -111,6 +113,14 @@ internal sealed class CentralSettings
     }
 
     internal static readonly string[] ClassicIds = ["mesa", "claude", "codex"];
+
+    /// <summary>Whether Orca's tab exists here; a check sets its own answer.</summary>
+    internal static Func<bool> OrcaInstalled { get; set; } = () => CentralOrcaDiscovery.Installed;
+
+    /// <summary>Whether Habblaud takes a place in the order; a check sets its own answer.</summary>
+    internal static Func<bool> HabblaudInstalled { get; set; } = () => HabblaudClient.Installed;
+
+    internal static readonly CentralTabChoice HabblaudChoice = new(CentralForm.HabblaudId, "Habblaud", Color.FromArgb(120, 160, 240));
 
     internal static CentralSettings FromJson(string json)
     {
@@ -157,18 +167,28 @@ internal sealed class CentralSettings
 
     internal CentralTabChoice[] OrderedTabs()
     {
-        var defaults = CentralForm.FixedTabs.Where(tab => T3Adopted || tab.Id != CentralForm.T3Id).Concat(SavedTabs()).ToArray();
+        // Orca: only on a computer that has it; the first time it lands right after T3.
+        var fixedTabs = CentralForm.FixedTabs.Where(tab => (T3Adopted || tab.Id != CentralForm.T3Id) && (tab.Id != CentralForm.OrcaId || OrcaInstalled())).ToList();
+        // Habblaud: T3, Orca, then Habblaud; it opens by its own button, but keeps its place in the row.
+        var habblaud = HabblaudInstalled();
+        if (habblaud) fixedTabs.Insert(fixedTabs.FindLastIndex(tab => tab.Id is CentralForm.T3Id or CentralForm.OrcaId) + 1, HabblaudChoice);
+        var defaults = fixedTabs.Concat(SavedTabs()).ToArray();
         var catalog = defaults.ToDictionary(tab => tab.Id);
-        return TabOrder.Concat(defaults.Select(tab => tab.Id)).Distinct()
-            .Where(id => id is not null && catalog.ContainsKey(id)).Select(id => catalog[id]).ToArray();
+        var order = TabOrder.ToList();
+        if (!order.Contains(CentralForm.OrcaId) && order.IndexOf(CentralForm.T3Id) is var t3 and >= 0) order.Insert(t3 + 1, CentralForm.OrcaId);
+        if (habblaud && !order.Contains(CentralForm.HabblaudId) && Math.Max(order.IndexOf(CentralForm.OrcaId), order.IndexOf(CentralForm.T3Id)) is var anchor and >= 0)
+            order.Insert(anchor + 1, CentralForm.HabblaudId);
+        return order.Concat(defaults.Select(tab => tab.Id)).Distinct()
+            .Where(id => id is not null && catalog.ContainsKey(id) && !(T3Adopted && ClassicIds.Contains(id))).Select(id => catalog[id]).ToArray();
     }
 
     internal CentralTabChoice[] StartupTabs()
     {
-        var ordered = OrderedTabs().Where(tab => !CentralForm.IsCreativeUrl(tab.Url)).ToArray();
+        var ordered = OrderedTabs().Where(tab => !CentralForm.IsCreativeUrl(tab.Url) && tab.Id != CentralForm.HabblaudId).ToArray();   // Habblaud starts minimized
         var visible = ordered.Where(tab => !HiddenTabs.Contains(tab.Id)).ToArray();
-        var regular = visible.Length > 0 ? visible : [ordered[0]];
-        return regular.Concat(CentralForm.CreativeTabChoices().Where(tab => CreativeStartupTabs.Contains(tab.Id) && CreditChoice.InCentral(tab.Id))).ToArray();
+        var creative = CentralForm.CreativeTabChoices().Where(tab => CreativeStartupTabs.Contains(tab.Id) && CreditChoice.InCentral(tab.Id)).ToArray();
+        var regular = visible.Length > 0 || creative.Length > 0 ? visible : [ordered[0]];
+        return regular.Concat(creative).ToArray();
     }
 
     internal string StartupTabId(IReadOnlyList<CentralTabChoice> visible) =>
@@ -602,8 +622,8 @@ internal sealed class ClaudeChat : ChatBackend
 
     /// <summary>
     /// Closes the current run. With <paramref name="only"/>, only when that run is still the current one and
-    /// <paramref name="still"/> (checked under the same lock) holds: an older run's timer never closes a newer process
-    ///. True when something was closed.
+    /// <paramref name="still"/> (checked under the same lock) holds: an older run's timer never closes a newer process.
+    /// True when something was closed.
     /// </summary>
     private bool Close(Run? only = null, Func<bool>? still = null)
     {
@@ -688,8 +708,8 @@ internal sealed class ClaudeChat : ChatBackend
         if (WriteInstructions(joined) is { } file) { args.Add("--append-system-prompt-file"); args.Add(file); }
         else
         {
-            // Fallback when the file cannot be written: the text inline, exactly as written. A bare
-            // .cmd/.bat launcher (not an npm shim) cannot carry line breaks, quotes or %: rather than send changed
+            // Fallback when the file cannot be written: the text inline, exactly as written. A bare launcher
+            // (.cmd/.bat) (not an npm shim) cannot carry line breaks, quotes or %: rather than send changed
             // instructions, the start is refused with the reason.
             if ((exe.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || exe.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)) && NpmShim(exe) is null)
             {
@@ -898,7 +918,7 @@ internal sealed class ClaudeChat : ChatBackend
         if (disposed) return;
         if (busy)
         {
-            // (item 16): refuse duplicate send without emitting OnRunning(true), leaving running governed by the active turn.
+            // Refuse duplicate send without emitting OnRunning(true), leaving running governed by the active turn.
             const string msg = "O Claude ainda está respondendo a outra mensagem; esta não foi enviada. Envie de novo quando ele terminar.";
             OnError(msg);
             OnInfo(Json(new { t = "sendRefused", text = msg, busy = true }));
@@ -956,7 +976,7 @@ internal sealed class ClaudeChat : ChatBackend
             if (!_turn && !_sending) return;
             if (!_turn && _sending)
             {
-                // (item 9): Stop arriving while Send is inside Ensure() invalidates the pending launch.
+                // Stop arriving while Send is inside Ensure() invalidates the pending launch.
                 _sendCancelled = true;
                 _launchGen++;
                 pendingSendOnly = true;
@@ -1082,6 +1102,100 @@ internal sealed class ClaudeChat : ChatBackend
     }
 }
 
+/// <summary>
+/// The walk of a tool's folders, kept while nothing changed under them. The Central asked for the stamp of
+/// every conversation file each two seconds, which listed thousands of files with nothing new most of the time. Windows
+/// now tells when something under those folders is created, removed, renamed or written (its size or write time), and
+/// only then, or after <see cref="Reserve"/> without a walk, the files are listed again. A folder that cannot be
+/// watched (missing, a failed watcher) is walked every time, as before.
+/// </summary>
+internal sealed class FolderWatch : IDisposable
+{
+    /// <summary>The longest a kept walk is trusted: what Windows did not report is seen by then.</summary>
+    internal static TimeSpan Reserve = TimeSpan.FromSeconds(10);
+    internal static int WalksForTests;
+    private static readonly Dictionary<string, FolderWatch> All = new(StringComparer.Ordinal);
+
+    private readonly string _key;
+    private readonly List<FileSystemWatcher> _watchers = [];
+    private long _version;
+    private volatile bool _blind;
+    private string? _part;
+    private long _walkedVersion = -1, _walkedAt;
+
+    private FolderWatch(string key, IReadOnlyList<string> roots)
+    {
+        _key = key;
+        try
+        {
+            foreach (var root in roots)
+            {
+                var watcher = new FileSystemWatcher(root)
+                {
+                    IncludeSubdirectories = true,
+                    InternalBufferSize = 64 * 1024,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size
+                };
+                _watchers.Add(watcher);
+                watcher.Changed += Bump;
+                watcher.Created += Bump;
+                watcher.Deleted += Bump;
+                watcher.Renamed += Bump;
+                // More news than fit: something changed, the watcher goes on. Anything else: it is no longer trusted.
+                watcher.Error += (_, e) => { if (e.GetException() is not InternalBufferOverflowException) _blind = true; Interlocked.Increment(ref _version); };
+                watcher.EnableRaisingEvents = true;
+            }
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or PlatformNotSupportedException) { _blind = true; }
+    }
+
+    private void Bump(object? sender, FileSystemEventArgs e) => Interlocked.Increment(ref _version);
+
+    /// <summary>
+    /// <paramref name="walk"/>'s answer for these folders: the kept one while nothing changed, a new one otherwise. The
+    /// version is read before the walk, so what changes during it asks for another one.
+    /// </summary>
+    internal static string Walked(string kind, IReadOnlyList<string> roots, Func<string> walk, bool fresh = false)
+    {
+        var key = string.Join("|", roots);
+        FolderWatch? watch;
+        lock (All)
+        {
+            if (!All.TryGetValue(kind, out watch) || !string.Equals(watch._key, key, StringComparison.OrdinalIgnoreCase))
+            {
+                watch?.Dispose();
+                All[kind] = watch = new FolderWatch(key, roots);
+            }
+            if (!fresh && !watch._blind && watch._part is { } kept && Interlocked.Read(ref watch._version) == watch._walkedVersion &&
+                Environment.TickCount64 - watch._walkedAt < Reserve.TotalMilliseconds)
+                return kept;
+        }
+        var version = Interlocked.Read(ref watch._version);
+        var part = walk();
+        Interlocked.Increment(ref WalksForTests);
+        lock (All) { (watch._part, watch._walkedVersion, watch._walkedAt) = (part, version, Environment.TickCount64); }
+        return part;
+    }
+
+    /// <summary>Nobody is looking (the Central closed, in the tray or minimized): the folders are let go; the next look starts over.</summary>
+    internal static void StopAll()
+    {
+        lock (All)
+        {
+            foreach (var watch in All.Values) watch.Dispose();
+            All.Clear();
+        }
+    }
+
+    public void Dispose()
+    {
+        foreach (var watcher in _watchers)
+            try { watcher.EnableRaisingEvents = false; watcher.Dispose(); }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or InvalidOperationException) { }
+        _watchers.Clear();
+    }
+}
+
 /// <summary>The conversations each tool keeps on this computer: listed for the sidebar, and read back to show them.</summary>
 internal static class ChatSessions
 {
@@ -1201,19 +1315,22 @@ internal static class ChatSessions
     /// <summary>Changes whenever a conversation is created, renamed, archived or written to (mtime or length): invalidates index caches.</summary>
     public static string ClaudeStamp()
     {
-        try
-        {
-            long count = 0, newest = 0, hash = 0;
-            foreach (var file in ClaudeFiles().Values.Concat(AppSessionFiles()))
-            {
-                count++;
-                var ticks = file.LastWriteTimeUtc.Ticks;
-                newest = Math.Max(newest, ticks);
-                hash ^= unchecked((file.FullName.GetHashCode(StringComparison.OrdinalIgnoreCase) * 397L) ^ ticks ^ (file.Length * 0x9E3779B1L));
-            }
-            return $"{count}:{newest}:{hash}:{AppSidebar.Stamp("claude")}";
-        }
+        try { return $"{ClaudeWalk()}:{AppSidebar.Stamp("claude")}"; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    /// <summary>The part of the stamp that walks every conversation file of Claude Code and of the Claude app.</summary>
+    private static string ClaudeWalk()
+    {
+        long count = 0, newest = 0, hash = 0;
+        foreach (var file in ClaudeFiles().Values.Concat(AppSessionFiles()))
+        {
+            count++;
+            var ticks = file.LastWriteTimeUtc.Ticks;
+            newest = Math.Max(newest, ticks);
+            hash ^= unchecked((file.FullName.GetHashCode(StringComparison.OrdinalIgnoreCase) * 397L) ^ ticks ^ (file.Length * 0x9E3779B1L));
+        }
+        return $"{count}:{newest}:{hash}";
     }
 
     public static string CodexStamp()
@@ -1221,18 +1338,54 @@ internal static class ChatSessions
         try
         {
             var root = Path.Combine(CodexChat.Home, "sessions");
-            if (!Directory.Exists(root)) return "";
-            long count = 0, newest = 0, hash = 0;
-            foreach (var file in new DirectoryInfo(root).EnumerateFiles("rollout-*.jsonl", SearchOption.AllDirectories))
-            {
-                count++;
-                var ticks = file.LastWriteTimeUtc.Ticks;
-                newest = Math.Max(newest, ticks);
-                // (item 22): include per-file length + ticks so a growing file with unchanged max folder mtime invalidates the index.
-                hash ^= unchecked((file.FullName.GetHashCode(StringComparison.OrdinalIgnoreCase) * 397L) ^ ticks ^ (file.Length * 0x9E3779B1L));
-            }
-            var index = new FileInfo(Path.Combine(CodexChat.Home, "session_index.jsonl"));
-            return $"{count}:{newest}:{hash}:{(index.Exists ? index.LastWriteTimeUtc.Ticks ^ index.Length : 0)}:{AppSidebar.Stamp("codex")}";
+            return Directory.Exists(root) ? $"{CodexWalk(root)}:{CodexLoose()}" : "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    private static string CodexWalk(string root)
+    {
+        long count = 0, newest = 0, hash = 0;
+        foreach (var file in new DirectoryInfo(root).EnumerateFiles("rollout-*.jsonl", SearchOption.AllDirectories))
+        {
+            count++;
+            var ticks = file.LastWriteTimeUtc.Ticks;
+            newest = Math.Max(newest, ticks);
+            // Include per-file length + ticks so a growing file with unchanged max folder mtime invalidates the index.
+            hash ^= unchecked((file.FullName.GetHashCode(StringComparison.OrdinalIgnoreCase) * 397L) ^ ticks ^ (file.Length * 0x9E3779B1L));
+        }
+        return $"{count}:{newest}:{hash}";
+    }
+
+    /// <summary>What is read with one look each (the names' file and the app's own arrangement): never kept.</summary>
+    private static string CodexLoose()
+    {
+        var index = new FileInfo(Path.Combine(CodexChat.Home, "session_index.jsonl"));
+        return $"{(index.Exists ? index.LastWriteTimeUtc.Ticks ^ index.Length : 0)}:{AppSidebar.Stamp("codex")}";
+    }
+
+    /// <summary>
+    /// The same stamps for the look of every two seconds: the walk of every conversation file is kept while
+    /// Windows reports nothing new under those folders (see <see cref="FolderWatch"/>), and done again at least every
+    /// ten seconds. <paramref name="fresh"/> walks now (a change made by this window).
+    /// </summary>
+    internal static string ClaudeStampWatched(bool fresh = false)
+    {
+        try
+        {
+            var roots = new List<string> { ClaudeProjects };
+            roots.AddRange(AppSessionRoots().Select(r => r.FullName));
+            return $"{FolderWatch.Walked("claude", roots, ClaudeWalk, fresh)}:{AppSidebar.Stamp("claude")}";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    internal static string CodexStampWatched(bool fresh = false)
+    {
+        try
+        {
+            var root = Path.Combine(CodexChat.Home, "sessions");
+            return Directory.Exists(root) ? $"{FolderWatch.Walked("codex", [root], () => CodexWalk(root), fresh)}:{CodexLoose()}" : "";
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
     }
@@ -1240,7 +1393,7 @@ internal static class ChatSessions
     private static readonly Dictionary<string, (long Length, long Ticks, bool Working)> WorkingCache = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
-    /// a
+    /// A
     /// conversation is working when its file was written in the last seconds OR its last turn is still open — Claude:
     /// the last assistant record stopped for a tool (or the last record is the user's prompt/tool result), with no
     /// "stop_hook_summary"/"turn_duration" after it; Codex: the last turn event is "task_started". A long tool call
@@ -1461,7 +1614,7 @@ internal static class ChatSessions
         try
         {
             var payload = new UTF8Encoding(false).GetBytes(text.Replace(oldId, newId, StringComparison.OrdinalIgnoreCase));
-            // (item 2): FileMode.CreateNew guarantees collision never overwrites an existing file.
+            // FileMode.CreateNew guarantees collision never overwrites an existing file.
             using var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write, FileShare.None);
             dst.Write(payload, 0, payload.Length);
             dst.Flush(flushToDisk: true);
@@ -2002,7 +2155,7 @@ internal static class ChatSessions
 }
 
 /// <summary>
-/// Quick checks of the audit fixes of (items 2, 9, 10 and 22), with no tool started and no real
+/// Checks conversation and approval handling, with no tool started and no real
 /// conversation touched. Returns the names of the checks that failed (empty: all passed).
 /// </summary>
 internal static class CentralChatSelfTest

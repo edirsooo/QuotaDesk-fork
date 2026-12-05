@@ -10,8 +10,7 @@ namespace AIUsageMonitor;
 /// </summary>
 internal static class T3Usage
 {
-    public static string ClaudePath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
-        ".t3", "caches", "claudeAgent.json");
+    public static string ClaudePath => Path.Combine(HostSystem.T3Home, "caches", "claudeAgent.json");
     private static readonly TimeSpan FreshFor = TimeSpan.FromMinutes(30);
     private static string? _stamp;
     private static (DateTimeOffset At, List<LimitWindow> Windows)? _cached;
@@ -35,8 +34,8 @@ internal static class T3Usage
             }
             // A reading dated in the future (wrong clock) would look fresh forever.
             if (_cached is not { } c || c.At - now > TimeSpan.FromMinutes(5)) return null;
-            // Windows whose resets all passed no longer describe current usage. While one is still valid, the others stay
-            //: WithRenewals shows them waiting for a new reading, and the plan did not lose them.
+            // Windows whose resets all passed no longer describe current usage. While one is still valid, the others stay:
+            // WithRenewals shows them waiting for a new reading, and the plan did not lose them.
             var windows = c.Windows.Any(w => w.ResetsAt is null || w.ResetsAt > now) ? c.Windows.ToArray() : [];
             if (windows.Length == 0) return null;
             var stale = now - c.At > FreshFor;
@@ -56,17 +55,33 @@ internal static class T3Usage
         foreach (var item in list.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.String) continue;
-            // Per-model windows (e.g. "seven_day_fable") are not the plan's limit and are left out.
             var (label, kind) = id.GetString() switch
             {
                 "five_hour" => ("5 horas", WindowKind.FiveHour),
                 "seven_day" => ("Semanal", WindowKind.Weekly),
                 _ => ("", WindowKind.Other)
             };
+            // Per-model windows: shown as "Semanal · Fable", never as the plan's limit.
+            var model = label.Length == 0 ? ModelOf(id.GetString()!) : null;
+            if (model is { } m) label = m.Window + " · " + m.Name;
             if (label.Length == 0) continue;
-            if (LimitParsing.ParseWindow(item, label, "usedPercent", kind) is { } window) windows.Add(window);
+            if (LimitParsing.ParseWindow(item, label, "usedPercent", kind) is { } window) windows.Add(window with { Model = model?.Name });
         }
         return (at, windows);
+    }
+
+    /// <summary>"seven_day_fable" → ("Semanal", "Fable"); null for anything else (other formats are left out).</summary>
+    internal static (string Window, string Name)? ModelOf(string id)
+    {
+        foreach (var (prefix, window) in new[] { ("seven_day_", "Semanal"), ("five_hour_", "5 horas") })
+        {
+            if (!id.StartsWith(prefix, StringComparison.Ordinal)) continue;
+            var name = id[prefix.Length..];
+            if (name.Length is 0 or > 24 || !name.All(c => char.IsAsciiLetterOrDigit(c) || c == '_')) return null;
+            var words = name.Split('_', StringSplitOptions.RemoveEmptyEntries);
+            return words.Length == 0 ? null : (window, string.Join(' ', words.Select(w => char.ToUpperInvariant(w[0]) + w[1..])));
+        }
+        return null;
     }
 
     /// <summary>The exact source to use: the newest of the Claude Code statusLine and T3 Code that has data.</summary>
@@ -80,8 +95,10 @@ internal static class T3Usage
     {
         if (newest.UpdatedAt - other.UpdatedAt > FreshFor) return newest;
         bool Expired(LimitWindow w) => w.ResetsAt <= now;
-        var extra = other.Windows.Where(w => w.ResetsAt > now && (newest.Find(w.Kind) is not { } own || Expired(own)))
+        // Matched by window and model: "Semanal" and "Semanal · Fable" are different limits.
+        static bool Same(LimitWindow a, LimitWindow b) => a.Kind == b.Kind && a.Model == b.Model;
+        var extra = other.Windows.Where(w => w.ResetsAt > now && (newest.Windows.FirstOrDefault(n => Same(n, w)) is not { } own || Expired(own)))
             .Select(w => w with { SampledAt = w.SampledAt ?? other.UpdatedAt }).ToArray();
-        return newest with { Windows = newest.Windows.Where(w => extra.All(x => x.Kind != w.Kind)).Concat(extra).ToArray() };
+        return newest with { Windows = newest.Windows.Where(w => extra.All(x => !Same(x, w))).Concat(extra).ToArray() };
     }
 }

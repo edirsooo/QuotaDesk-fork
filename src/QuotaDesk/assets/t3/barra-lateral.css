@@ -20,3 +20,50 @@
   0%, 100% { opacity: 1; }
   50% { opacity: 0.15; }
 }
+
+/* As cores acompanham a seção; seleção e foco continuam independentes. */
+[data-testid="sidebar-working-header"],
+[data-testid="sidebar-snoozed-header"],
+[data-testid="sidebar-settled-header"] { margin-block-start: .375rem; }
+
+[data-testid="sidebar-working-shelf-toggle"], [data-sidebar-parent="shelf:working"] { --cor-secao: #4297e8; }
+[data-testid="sidebar-snoozed-shelf-toggle"], [data-sidebar-parent="shelf:snoozed"] { --cor-secao: #d6a82e; }
+[data-testid="sidebar-settled-shelf-toggle"], [data-sidebar-parent="shelf:settled"] { --cor-secao: #45ac79; }
+
+[data-testid^="sidebar-"][data-testid$="-shelf-toggle"],
+[data-sidebar-parent^="shelf:"][data-sidebar-row] {
+  border-inline-start: 3px solid var(--cor-secao, transparent);
+  background-color: color-mix(in srgb, var(--cor-secao, transparent) 9%, transparent);
+}
+[data-testid^="sidebar-"][data-testid$="-shelf-toggle"] {
+  background-color: color-mix(in srgb, var(--cor-secao, transparent) 20%, transparent);
+  font-weight: 650;
+}
+[data-sidebar-parent^="shelf:"][aria-current]:not([aria-current="false"]),
+[data-sidebar-parent^="shelf:"][data-sidebar-row]:hover {
+  background-color: color-mix(in srgb, var(--cor-secao, transparent) 24%, transparent);
+}
+[data-effort-row][aria-checked="true"] {
+  background-color: color-mix(in srgb, #4297e8 22%, transparent);
+  box-shadow: inset 3px 0 #4297e8;
+  font-weight: 650;
+}
+
+/* O estado vem do botão nativo do Ultracode. */
+.flex-wrap.border-t > .rounded-lg > button[aria-pressed]::after {
+  content: "";
+  width: 1.65rem;
+  height: 1rem;
+  flex: none;
+  border-radius: 1rem;
+  background: radial-gradient(circle at .5rem center, white 0 .32rem, transparent .35rem), #626872;
+}
+.flex-wrap.border-t > .rounded-lg > button[aria-pressed="true"]::after {
+  background: radial-gradient(circle at calc(100% - .5rem) center, white 0 .32rem, transparent .35rem), #19854f;
+}
+@media (max-width: 640px) {
+  [data-effort-row], [data-model-slug], .flex-wrap.border-t > .rounded-lg > button { min-height: 2.75rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-sidebar-row] span.inline-flex.font-medium.text-info-foreground::before { animation: none !important; }
+}

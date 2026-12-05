@@ -752,8 +752,7 @@ internal static class CentralSiteChecks
             Check("sem extensões: central.json antigo continua sendo lido", legacy is { PopWidth: 333, AiSites.Count: 1 });
             Check("nova janela: página de extensão é recusada", !CentralForm.OpensWindow("chrome-extension://abc/p.html") && !CentralForm.OpensWindow("CHROME-EXTENSION://abc/") && CentralForm.OpensWindow(origin + "/") && CentralForm.OpensWindow("about:blank"));
 
-            // A site opening a window of its own, and the same with the opener closed before the new one is ready
-            //.
+            // A site opening a window of its own, and the same with the opener closed before the new one is ready.
             async Task<CentralTab> Opener()
             {
                 var opener = form.AddTab(origin + "/");

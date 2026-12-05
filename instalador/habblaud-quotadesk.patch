@@ -614,7 +614,7 @@ index 0000000000000000000000000000000000000000..20faca48bee8ac707283eb3a4942de60
 --- /dev/null
 +++ b/client/src/quotadesk/index.ts
 @@ -0,0 +1,124 @@
-+// A cara do QuotaDesk no Habblaud (personalização local, 29/11/2026). Tudo aqui é acréscimo: se algo falhar, a página
++// A cara do QuotaDesk no Habblaud. Tudo aqui é acréscimo: se algo falhar, a página
 +// volta ao visual original. Animações, personagens e o escritório não são tocados.
 +import './quotadesk.css';
 +import { setUpCamera, type CameraStore } from './camera-ui';
@@ -1164,7 +1164,7 @@ index 0000000000000000000000000000000000000000..ccb214311740557c74245ce2d64210a5
 +
 +/* ------------------------------------------------------------------ cotas */
 +
-+/* As cotas ficam nos cartões do QuotaDesk, que são mais completos: aqui a fileira só repetia (29/11/2026). */
++/* As cotas ficam nos cartões do QuotaDesk, que são mais completos: aqui a fileira só repetia. */
 +html.qd #ui.ui-root .ui-topbar .ui-usage {
 +  display: none !important;
 +}
@@ -1236,7 +1236,7 @@ index 0000000000000000000000000000000000000000..ccb214311740557c74245ce2d64210a5
 +/* ------------------------------------------------------------------ contadores em qualquer largura */
 +
 +/* O original escondia os contadores em telas estreitas para dar lugar às cotas, que aqui saíram: todos ficam, no
-+   monitor deitado e no vertical (29/11/2026). Se a linha não der, quem desce são eles, na largura toda. */
++   monitor deitado e no vertical. Se a linha não der, quem desce são eles, na largura toda. */
 +html.qd #ui.ui-root .ui-topbar .ui-counters {
 +  display: flex;
 +  padding: 3px;
@@ -1914,7 +1914,7 @@ index 0000000000000000000000000000000000000000..51d7f25278f7d82b05fcc09af6abc91d
 --- /dev/null
 +++ b/server/sources/antigravity.ts
 @@ -0,0 +1,358 @@
-+// Fonte do Antigravity (mod pessoal, só leitura): acompanha brain/<id>/.system_generated/logs/transcript.jsonl do app e
++// Fonte do Antigravity (adaptação do QuotaDesk, só leitura): acompanha brain/<id>/.system_generated/logs/transcript.jsonl do app e
 +// do Antigravity que roda dentro do T3 Code. Não há registro de "sessão aberta": vale a conversa mexida há pouco.
 +import { Pace } from './quotadesk-pace'; // quotadesk
 +import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -2303,7 +2303,7 @@ index 0000000000000000000000000000000000000000..ecba6fd40c8d110d2c091966cab21499
 --- /dev/null
 +++ b/server/sources/quotadesk-pace.ts
 @@ -0,0 +1,37 @@
-+// Ritmo das leituras (personalização local do QuotaDesk, 29/11/2026). As pastas chegam pelo Docker no Windows e cada
++// Ritmo das leituras. As pastas chegam pelo Docker no Windows e cada
 +// consulta é síncrona: com o PC carregado, uma volta passava de 1 s e a seguinte começava em cima, sem sobrar tempo
 +// para responder às páginas. Depois de uma volta lenta, descansa o dobro do que ela levou (até 10 s).
 +const SLOW_MS = 200;
@@ -2346,7 +2346,7 @@ index 0000000000000000000000000000000000000000..5638b258bd5d1aca6e519e7f2bf7e8bc
 --- /dev/null
 +++ b/server/sources/quotadesk-waits.ts
 @@ -0,0 +1,79 @@
-+// Esperas do T3 Code (personalização local do QuotaDesk, 29/11/2026). O QuotaDesk lê no T3 quem espera a aprovação da
++// Esperas do T3 Code. O QuotaDesk lê no T3 quem espera a aprovação da
 +// pessoa e deixa aqui, na pasta do uso (já montada, só leitura), um arquivo pequeno: conversa, tipo e desde quando. Nada do
 +// conteúdo da conversa passa por aqui, e aprovar continua sendo no T3.
 +import { readFileSync, statSync } from 'node:fs';

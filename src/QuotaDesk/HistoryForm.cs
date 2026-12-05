@@ -287,15 +287,121 @@ internal sealed class HistoryForm : DarkForm
     /// <summary>The window is called again while open: the same period, with what was recorded since.</summary>
     internal void Reread() => SetPeriod(_period);
 
+    // the month files are read on a worker thread (they were read and parsed on the window's own thread
+    // every time it opened, changed period or was called again, and they grow with the history). The window waits a
+    // moment for them, so the usual load still opens it complete, as before; a longer one arrives a little later and
+    // meanwhile the charts keep the period they had (or say that the history is loading, the first time).
+    private sealed record Loaded(int Generation, DateTime From, DateTime To, IReadOnlyList<UsageHistory.Point> Points);
+    private readonly object _arrivalSync = new();
+    private Loaded? _arrived;              // left by the worker, taken by the window's thread
+    private int _loadGeneration;           // only the last period asked for is ever shown
+    private bool _ready;                   // a first load was applied
+    private DateTime _viewFrom, _viewTo;   // the period of _points: what the charts show (local time; _viewTo is exclusive)
+    /// <summary>How long the window's thread waits for the worker before going on without it (ms). Checks: 0 never waits.</summary>
+    internal static int LoadWait = 50;
+    /// <summary>Checks only: a load is on its way.</summary>
+    internal bool Loading => !_ready || _shownGeneration != _loadGeneration;
+    private int _shownGeneration;
+    /// <summary>Checks only: how many points the charts have.</summary>
+    internal int PointCount => _points.Count;
+
+    /// <summary>
+    /// Checks only: the scrolling part and the fixed strip painted into a picture, with no window on screen. Returns the
+    /// picture's fingerprint: two equal ones are the same picture pixel by pixel.
+    /// </summary>
+    internal string PaintForChecks()
+    {
+        using var picture = new Bitmap(Math.Max(1, _canvas.Width), Math.Max(1, _canvas.Height), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(picture)) { g.Clear(Surface); PaintBody(g); }
+        using var strip = new Bitmap(Math.Max(1, _header.Width), Math.Max(1, _header.Height), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(strip)) { g.Clear(Surface); PaintHeader(g); }
+        using var bytes = new MemoryStream();
+        picture.Save(bytes, System.Drawing.Imaging.ImageFormat.Png);
+        strip.Save(bytes, System.Drawing.Imaging.ImageFormat.Png);
+        return $"{picture.Width}x{picture.Height}+{strip.Width}x{strip.Height}:" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes.ToArray()));
+    }
+
     private void Reload()
     {
+        var generation = ++_loadGeneration;
+        DateTime from = _from, to = _to;
         // 35 days before the start: a cycle that closes inside the period may have begun before it.
-        _points = _history.Load(From.AddDays(-35), To.AddMinutes(1));
+        DateTimeOffset first = From.AddDays(-35), last = To.AddMinutes(1);
+        var history = _history;
+        // Previews draw right after asking: they read here, as always (a check that sets LoadWait to 0 asks for the worker).
+        if (ForcedScale is not null && LoadWait > 0) { Apply(new Loaded(generation, from, to, history.Load(first, last))); return; }
+        var work = Task.Run(() =>
+        {
+            IReadOnlyList<UsageHistory.Point> points;
+            try { points = history.Load(first, last); }
+            catch (Exception) { points = []; }   // never left waiting: an unreadable history shows as an empty one
+            return new Loaded(generation, from, to, points);
+        });
+        if (LoadWait > 0 && work.Wait(LoadWait)) { Apply(work.Result); return; }
+        work.ContinueWith(done =>
+        {
+            lock (_arrivalSync) if (_arrived is null || done.Result.Generation > _arrived.Generation) _arrived = done.Result;
+            PostArrived();
+        }, TaskScheduler.Default);
         Layout2();
         _canvas?.Invalidate();
     }
 
-    private IReadOnlyList<Costs.Line> CostLines() => Costs.Lines(_agents(), _points, _settings.Prices, DateTimeOffset.Now);
+    private void Apply(Loaded loaded)
+    {
+        if (loaded.Generation != _loadGeneration) return;   // another period was asked for meanwhile
+        _points = loaded.Points;
+        (_viewFrom, _viewTo) = (loaded.From, loaded.To);
+        _ready = true;
+        _shownGeneration = loaded.Generation;
+        Layout2();
+        _canvas?.Invalidate();
+    }
+
+    /// <summary>From the worker: the window's thread takes the load, now or as soon as the window has a handle.</summary>
+    private void PostArrived()
+    {
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(TakeArrived); }
+        catch (InvalidOperationException) { }   // closing
+    }
+
+    private void TakeArrived()
+    {
+        Loaded? loaded;
+        lock (_arrivalSync) (loaded, _arrived) = (_arrived, null);
+        if (loaded is not null && !IsDisposed) Apply(loaded);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        bool waiting;
+        lock (_arrivalSync) waiting = _arrived is not null;
+        if (waiting) BeginInvoke(TakeArrived);
+    }
+
+    // the rows of Custos were worked out again (some 25 passes over every point loaded) by each paint of the
+    // fixed strip, each paint of the list and each layout, so scrolling or dragging the window's edge did it many times
+    // a second. They are kept while nothing they come from changed (agents, history, prices, services on the card), and
+    // for 2 s at most, since the projections also move with the clock.
+    private IReadOnlyList<Costs.Line>? _lines;
+    private (IReadOnlyList<AgentStatus>? Agents, IReadOnlyList<UsageHistory.Point>? Points, IReadOnlyList<string>? Shown, string Prices, long At) _linesOf;
+    /// <summary>Checks only: how many times the rows of Custos were worked out.</summary>
+    internal int CostBuilds { get; private set; }
+
+    private IReadOnlyList<Costs.Line> CostLines()
+    {
+        if (!_ready) return [];   // no figure is worked out from a history that has not arrived yet
+        var agents = _agents();
+        var prices = string.Join(";", _settings.Prices.Select(p => p.Key + "=" + p.Value.ToString("R", CultureInfo.InvariantCulture)));
+        var tick = Environment.TickCount64;
+        if (_lines is { } kept && ReferenceEquals(_linesOf.Agents, agents) && ReferenceEquals(_linesOf.Points, _points)
+            && ReferenceEquals(_linesOf.Shown, CreditChoice.Options) && _linesOf.Prices == prices && tick - _linesOf.At < 2000) return kept;
+        CostBuilds++;
+        _linesOf = (agents, _points, CreditChoice.Options, prices, tick);
+        return _lines = Costs.Lines(agents, _points, _settings.Prices, DateTimeOffset.Now);
+    }
 
     // The rows as laid out: when the live list gains or loses a row, the layout is redone before painting it.
     private IReadOnlyList<Costs.Line> _costLines = [];
@@ -461,8 +567,8 @@ internal sealed class HistoryForm : DarkForm
 
     private List<DateOnly> Days()
     {
-        var first = DateOnly.FromDateTime(_from.Date);
-        var last = DateOnly.FromDateTime(_to.AddTicks(-1).Date);
+        var first = DateOnly.FromDateTime(_viewFrom.Date);
+        var last = DateOnly.FromDateTime(_viewTo.AddTicks(-1).Date);
         var list = new List<DateOnly>();
         for (var d = first; d <= last && list.Count < 400; d = d.AddDays(1)) list.Add(d);
         return list;
@@ -471,21 +577,72 @@ internal sealed class HistoryForm : DarkForm
     private static int Step(int days) => days <= 8 ? 1 : days <= 16 ? 2 : days <= 40 ? 5 : days <= 90 ? 10 : 30;
     private static string DayFormat(int days) => days <= 8 ? "ddd dd" : "dd/MM";
 
+    // The newest Antigravity series recorded depends only on the points: looked up once per load.
+    private IReadOnlyList<UsageHistory.Point>? _recordedOf;
+    private string? _recorded;
+
     /// <summary>The Antigravity series on its card now (group and window), or the newest one recorded.</summary>
-    private string? AntigravitySeries() => UsageHistory.AntigravitySeries(_agents(), _points);
+    private string? AntigravitySeries()
+    {
+        if (UsageHistory.AntigravitySeries(_agents(), []) is { } onCard) return onCard;
+        if (!ReferenceEquals(_recordedOf, _points)) (_recordedOf, _recorded) = (_points, UsageHistory.AntigravitySeries([], _points));
+        return _recorded;
+    }
 
     private static IEnumerable<UsageHistory.Point> OnlySeries(IEnumerable<UsageHistory.Point> points, string? series) =>
         UsageHistory.FilterAntigravitySeries(points, series);
 
-    private void PaintHistory(Graphics g)
+    private static readonly string[] QuotaKeys = ["claude:weekly", "codex:weekly", "antigravity:model"];
+
+    /// <summary>
+    /// What the Histórico tab draws, already worked out. Every paint used to filter the series, close the
+    /// cycles of three keys and add up the credits per day over all the points loaded; scrolling did all of it again.
+    /// It is now done once per load of a period (and again only if the Antigravity series on the card changes); the
+    /// paint just draws. The same figures a view on another toolkit will need.
+    /// </summary>
+    private sealed record HistoryModel(IReadOnlyList<UsageHistory.Point> Source, DateTime ViewFrom, DateTime ViewTo, string? Series,
+        DateTimeOffset From, DateTimeOffset To, List<DateOnly> Days,
+        List<(string Key, List<UsageHistory.Point> Series, string Name)> Legend, List<UsageHistory.Cycle> Closed,
+        List<string> CreditKeys, Dictionary<string, Dictionary<DateOnly, double>> PerDay, double Top);
+
+    private HistoryModel? _model;
+    /// <summary>Checks only: how many times the figures of Histórico were worked out.</summary>
+    internal int ModelBuilds { get; private set; }
+
+    private HistoryModel Model()
     {
-        var from = From;
-        var to = To;
+        var series = AntigravitySeries();
+        if (_model is { } kept && ReferenceEquals(kept.Source, _points) && kept.ViewFrom == _viewFrom && kept.ViewTo == _viewTo && kept.Series == series) return kept;
+        ModelBuilds++;
+        var from = new DateTimeOffset(_viewFrom);
+        var to = new DateTimeOffset(_viewTo);
         // Every Antigravity group is recorded now: the chart and the renewals show the one on its card.
-        var all = OnlySeries(_points, AntigravitySeries()).ToList();
+        var all = OnlySeries(_points, series).ToList();
         var points = all.Where(p => p.At >= from && p.At <= to).ToList();
         var days = Days();
+        var legend = QuotaKeys.Select(key =>
+        {
+            var line = points.Where(p => p.Key == key && p.Used is not null).ToList();
+            return (Key: key, Series: line, Name: UsageHistory.Label(key) + (line.Count == 0 ? " (sem dados)" : $" · agora {line[^1].Used:0}%"));
+        }).ToList();
+        var closed = QuotaKeys.SelectMany(k => UsageHistory.Cycles(all, k)).Where(c => c.End >= from && c.End <= to).OrderByDescending(c => c.End).ToList();
+        // Balances differ by orders of magnitude (100 000 characters against 4 000 credits): each service in % of its allowance.
+        var allowance = _points.Where(p => p.Key.StartsWith("credit:") && p.Allowance is > 0).GroupBy(p => p.Key).ToDictionary(gr => gr.Key, gr => gr.Last().Allowance!.Value);
+        var creditKeys = allowance.Keys.ToList();
+        var perDay = creditKeys.ToDictionary(k => k, k => UsageHistory.SpentPerDay(points, k).ToDictionary(d => d.Key, d => d.Value / allowance[k] * 100));
+        var top = Math.Max(1, days.Max(d => perDay.Values.Sum(v => v.GetValueOrDefault(d))));
+        return _model = new(_points, _viewFrom, _viewTo, series, from, to, days, legend, closed, creditKeys, perDay, top);
+    }
+
+    private void PaintHistory(Graphics g)
+    {
         using var dim = new SolidBrush(Theme.TextDim);
+        // Only until the first load arrives, when it took longer than the window waits for it.
+        if (!_ready) { g.DrawString("Carregando o histórico…", Body, dim, 28, 62); return; }
+        var model = Model();
+        var from = model.From;
+        var to = model.To;
+        var days = model.Days;
         using var text = new SolidBrush(Theme.Text);
         using var green = new SolidBrush(Theme.Green);
 
@@ -497,15 +654,10 @@ internal sealed class HistoryForm : DarkForm
         g.DrawString("uso da janela semanal · tracejado verde = 95%, cota bem aproveitada", Small, dim, 28 + g.MeasureString("COTAS DAS IAS", Head).Width + 10, 102);
         var chart = new RectangleF(76, 130, Wd - 76 - 32, 186);
         PaintAxes(g, chart, from, to, days.Count, dim);
-        var keys = new[] { "claude:weekly", "codex:weekly", "antigravity:model" };
         using (var dash = new Pen(Color.FromArgb(150, Theme.Green), 1.4f) { DashStyle = DashStyle.Dash })
             g.DrawLine(dash, chart.Left, Y(chart, 95, 100), chart.Right, Y(chart, 95, 100));
         float lx = 76;
-        var legend = keys.Select(key =>
-        {
-            var series = points.Where(p => p.Key == key && p.Used is not null).ToList();
-            return (Key: key, Series: series, Name: UsageHistory.Label(key) + (series.Count == 0 ? " (sem dados)" : $" · agora {series[^1].Used:0}%"));
-        }).ToList();
+        var legend = model.Legend;
         // Three names that do not fit the chart are written smaller.
         var gap = 32f;
         float LegendEnd(Font font) => lx + legend.Sum(l => 20 + g.MeasureString(l.Name, font).Width + gap) - gap;
@@ -523,7 +675,7 @@ internal sealed class HistoryForm : DarkForm
         g.DrawString("JANELAS QUE RENOVARAM", Head, text, 28, 386);
         g.DrawString("quanto foi usado antes de cada renovação", Small, dim, 28 + g.MeasureString("JANELAS QUE RENOVARAM", Head).Width + 10, 390);
         var cy = 416f;
-        var closed = keys.SelectMany(k => UsageHistory.Cycles(all, k)).Where(c => c.End >= from && c.End <= to).OrderByDescending(c => c.End).ToList();
+        var closed = model.Closed;
         if (closed.Count == 0) g.DrawString("Nenhuma renovação registrada neste período (o histórico começou a ser gravado há pouco tempo).", Body, dim, 28, cy);
         foreach (var c in closed.Take(5))
         {
@@ -541,11 +693,9 @@ internal sealed class HistoryForm : DarkForm
         g.DrawString("CRÉDITOS CRIATIVOS GASTOS POR DIA", Head, text, 28, 600);
         g.DrawString("em % da franquia de cada serviço", Small, dim, 28 + g.MeasureString("CRÉDITOS CRIATIVOS GASTOS POR DIA", Head).Width + 10, 604);
         var bars = new RectangleF(76, 640, Wd - 76 - 32, 98);
-        // Balances differ by orders of magnitude (100 000 characters against 4 000 credits): each service in % of its allowance.
-        var allowance = _points.Where(p => p.Key.StartsWith("credit:") && p.Allowance is > 0).GroupBy(p => p.Key).ToDictionary(gr => gr.Key, gr => gr.Last().Allowance!.Value);
-        var creditKeys = allowance.Keys.ToList();
-        var perDay = creditKeys.ToDictionary(k => k, k => UsageHistory.SpentPerDay(points, k).ToDictionary(d => d.Key, d => d.Value / allowance[k] * 100));
-        var top = Math.Max(1, days.Max(d => perDay.Values.Sum(v => v.GetValueOrDefault(d))));
+        var creditKeys = model.CreditKeys;
+        var perDay = model.PerDay;
+        var top = model.Top;
         using (var axis = new Pen(Color.FromArgb(56, 64, 96))) g.DrawLine(axis, bars.Left, bars.Bottom, bars.Right, bars.Bottom);
         using (var grid = new Pen(Color.FromArgb(30, 36, 58))) g.DrawLine(grid, bars.Left, bars.Top, bars.Right, bars.Top);
         using (var far = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
@@ -582,7 +732,7 @@ internal sealed class HistoryForm : DarkForm
     }
 
     /// <summary>
-    /// the readings change by 1% at a time, and a segment per reading drew a
+    /// The readings change by 1% at a time, and a segment per reading drew a
     /// staircase. Points closer than 6 px are merged, the line is drawn as one smooth path with a soft area under it, and
     /// its last value is marked. A renewal (a drop of 15 points or more) still breaks the line.
     /// </summary>
@@ -675,9 +825,11 @@ internal sealed class HistoryForm : DarkForm
     /// <summary>The fixed part of Custos: the two totals, the hint and the column heads.</summary>
     private void PaintCostsHead(Graphics g)
     {
+        using var dim = new SolidBrush(Theme.TextDim);
+        // Only until the first load arrives: totals of an empty history would be wrong figures.
+        if (!_ready) { g.DrawString("Carregando o histórico…", Body, dim, 28, 66); return; }
         var lines = PaintedCostLines();
         var (monthly, waste) = Costs.Totals(lines);
-        using var dim = new SolidBrush(Theme.TextDim);
         using var text = new SolidBrush(Theme.Text);
         using var amber = new SolidBrush(Theme.Amber);
         // Two big figures instead of one long line.

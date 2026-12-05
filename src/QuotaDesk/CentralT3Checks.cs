@@ -63,8 +63,20 @@ internal static class CentralT3Checks
             !CentralT3Look.Accepts("@import 'x'") && !CentralT3Look.Accepts("a{background:url(https://x)}") && !CentralT3Look.Accepts("a{background:UrL /**/ (x)}") &&
             !CentralT3Look.Accepts("a{background:u\\72l(x)}") && !CentralT3Look.Accepts("a{background:image-set('x' 1x)}") && !CentralT3Look.Accepts("@font-face{src:local(x)}") && !CentralT3Look.Accepts(new string(' ', CentralT3Look.MaxLength + 1)));
         yield return ("T3: folha ausente = a de fábrica", CentralT3Look.Load(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "x.css")) == CentralT3Look.BuiltIn);
+        const string stateOk = """{"version":4,"appAsar":{"size":100,"mtimeMs":5000},"serverAsar":{"size":200,"mtimeMs":9000}}""";
+        yield return ("T3: estado instalado confere versão 4 e arquivos iguais",
+            CentralT3Look.MatchesState(stateOk, 100, 5500, 200, 8500) &&
+            !CentralT3Look.MatchesState("""{"version":3,"appAsar":{"size":100,"mtimeMs":5000},"serverAsar":{"size":200,"mtimeMs":9000}}""", 100, 5000, 200, 9000) &&
+            !CentralT3Look.MatchesState(stateOk, 101, 5000, 200, 9000) &&
+            !CentralT3Look.MatchesState(stateOk, 100, 5000, 200, 15000) &&
+            !CentralT3Look.MatchesState(null, 100, 5000, 200, 9000) &&
+            !CentralT3Look.MatchesState("{", 100, 5000, 200, 9000));
         foreach (var check in CentralT3PolicyChecks.Run()) yield return check;
+        foreach (var check in CentralT3SyncChecks.Run()) yield return check;
         foreach (var check in CentralHabblaudNoticesChecks.Run()) yield return check;
         yield return ("T3: porta sem ninguém = sem dono", CentralT3Discovery.Pick([], 3773) is { Pid: null, Exposed: false });
+        // on screen the watch looks at every tick (3 s); out of sight, only every 15 s.
+        yield return ("T3: vigia a cada tique na tela e a cada 15 s fora da vista",
+            CentralT3Host.WatchDue(true, TimeSpan.Zero) && !CentralT3Host.WatchDue(false, TimeSpan.FromSeconds(12)) && CentralT3Host.WatchDue(false, TimeSpan.FromSeconds(15)));
     }
 }

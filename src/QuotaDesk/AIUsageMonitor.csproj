@@ -24,33 +24,15 @@
     <SatelliteResourceLanguages>pt-BR;en</SatelliteResourceLanguages>
   </PropertyGroup>
 
-  <!--
-    Three editions from one clean codebase:
-      (default / pessoal)  Monitor + Central + Mesa + Arsenal + 3 casts (personal, female, male)
-      -p:Edicao=pro        Official installer: Monitor (free forever) + Central/Mesa/Arsenal (Supporter R$ 9,99/mo Hotmart) + female & male casts
-      -p:Edicao=community  Open-source MIT build: Monitor + female & male casts (no Central, no WebView2, no licence code, no personal assets)
-  -->
-  <PropertyGroup Condition="'$(Edicao)' == '' or '$(Edicao)' == 'pessoal'">
+  <PropertyGroup>
     <DefineConstants>$(DefineConstants);WITH_CENTRAL;WITH_ARSENAL</DefineConstants>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(Edicao)' == 'pro' or '$(Edicao)' == 'venda'">
-    <DefineConstants>$(DefineConstants);PRO;SALE;WITH_CENTRAL;WITH_ARSENAL</DefineConstants>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(SealArt)' == 'true'">
-    <DefineConstants>$(DefineConstants);SEALED_ART</DefineConstants>
-  </PropertyGroup>
-
-  <PropertyGroup Condition="'$(Edicao)' == 'community'">
-    <DefineConstants>$(DefineConstants);COMMUNITY</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
     <AssemblyMetadata Include="BuildStamp" Value="$([System.DateTime]::UtcNow.ToString('yyyyMMddHHmmss'))" />
     <Content Include="integrations\quotadesk_render.py" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="assets\fonts\*.ttf;assets\fonts\OFL-*.txt" Link="fonts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-    <Content Include="central\*.*" Condition="'$(Edicao)' != 'community'" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="central\*.*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <EmbeddedResource Include="assets\antigravity-logo.png" />
     <EmbeddedResource Include="assets\codex-logo.png" />
     <EmbeddedResource Include="assets\claude-logo.png" />
@@ -63,33 +45,8 @@
     <EmbeddedResource Include="assets\male-voxel-*.png" />
     <EmbeddedResource Include="assets\sounds\*.mp3" />
     <EmbeddedResource Include="assets\t3\barra-lateral.css" LogicalName="t3.barra-lateral.css" />
-    <!-- as trilhas (112 kbps, volume igualado às lo-fi), copiadas para a pasta de dados só quando tocam. -->
+    <!-- As trilhas são copiadas para a pasta de dados quando tocam. -->
     <EmbeddedResource Include="assets\music\*.mp3" LogicalName="music.%(Filename).mp3" />
-  </ItemGroup>
-
-  <!-- Public editions (Community and Pro): characters of other builds never enter the build. -->
-  <ItemGroup Condition="'$(Edicao)' == 'pro' or '$(Edicao)' == 'venda' or '$(Edicao)' == 'community'">
-    <EmbeddedResource Remove="assets\voxel-codex-*.png;assets\voxel-claude-*.png;assets\voxel-antigravity-*.png;assets\voxel-pc-tech-*.png" />
-    <EmbeddedResource Remove="assets\voxel-creative-*.png;assets\voxel-org-*.png" />
-    <EmbeddedResource Include="assets\voxel-creative-studio*.png;assets\voxel-org-room*.png" />
-    <AssemblyMetadata Include="CheckoutUrl" Value="$(CheckoutUrl)" Condition="'$(CheckoutUrl)' != ''" />
-    <AssemblyMetadata Include="ReleasesUrl" Value="$(ReleasesUrl)" Condition="'$(ReleasesUrl)' != ''" />
-  </ItemGroup>
-
-  <!-- Pro edition: licence server endpoint embedded at publish time (-p:LicencaUrl=https://...). -->
-  <ItemGroup Condition="'$(Edicao)' == 'pro' or '$(Edicao)' == 'venda'">
-    <AssemblyMetadata Include="LicencaUrl" Value="$(LicencaUrl)" Condition="'$(LicencaUrl)' != ''" />
-  </ItemGroup>
-
-  <!-- Community edition: compiles cleanly without Central, License or WebView2. -->
-  <ItemGroup Condition="'$(Edicao)' == 'community'">
-    <!-- the Flaticon UIcons font is licensed to the owner, not redistributable in the MIT repo; Icons.cs falls back to the drawn shapes. -->
-    <Content Remove="assets\fonts\QuotaDeskIcons-*.ttf" />
-    <Compile Remove="Central*.cs" />
-    <Compile Remove="License.cs" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(Edicao)' != 'community'">
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
   </ItemGroup>
 </Project>

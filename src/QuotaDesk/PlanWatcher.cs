@@ -49,7 +49,12 @@ internal sealed class PlanWatcher
     {
         _path = path ?? DefaultPath;
         _store = Load(_path);
-        if (path is null) _shared = _store;
+        if (path is null)
+        {
+            _shared = _store;
+            // What waits for the next writing (see Check) is not lost when the app closes.
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => Flush();
+        }
     }
 
     private static string DefaultPath => Path.Combine(ClaudeIntegration.DataDirectory, "plan-watch.json");
@@ -88,21 +93,53 @@ internal sealed class PlanWatcher
         }
     }
 
+    /// <summary>
+    /// This runs on the screen's thread at every refresh of the panel, and used to turn the whole state into
+    /// text each time to see whether it had changed, writing the file there. Now what changed is noticed field by field:
+    /// anything a notice depends on goes to the file at once, on another thread; the time of the last reading and the
+    /// weekly percentage, which move with every reading and only matter in hours, at most every 2 minutes (and when
+    /// the app closes). Nothing changed, nothing is done.
+    /// </summary>
     public IReadOnlyList<Change> Check(IEnumerable<AgentStatus> agents, DateTimeOffset now)
     {
         var changes = new List<Change>();
+        bool write;
         lock (_store)
         {
-            foreach (var (key, name, snapshot) in Accounts(agents)) CheckOne(key, name, snapshot, now, changes);
+            var important = false;
+            foreach (var (key, name, snapshot) in Accounts(agents))
+            {
+                var known = _store.Entries.TryGetValue(key, out var entry);
+                var (before, moving) = known ? (Fixed(entry!), Moving(entry!)) : default;
+                CheckOne(key, name, snapshot, now, changes);
+                entry = _store.Entries[key];
+                if (!known || before != Fixed(entry)) important = true;
+                else if (moving != Moving(entry)) _waiting = true;
+            }
             if (changes.Count > 0)
             {
                 _store.History.AddRange(changes);
                 if (_store.History.Count > 40) _store.History.RemoveRange(0, _store.History.Count - 40);
+                important = true;
             }
+            var ticks = Environment.TickCount64;
+            write = important || _waiting && (_writtenAt is not { } at || ticks - at >= MovingEvery);
+            if (write) (_waiting, _writtenAt) = (false, ticks);
         }
-        Save();
+        if (write) SaveSoon();
         return changes;
     }
+
+    private const long MovingEvery = 120_000;
+    private bool _waiting;
+    private long? _writtenAt;
+
+    /// <summary>What a notice depends on, or that says one was already given.</summary>
+    private static (string?, string?, DateTimeOffset?, DateTimeOffset?, string?, DateTimeOffset?, int?, DateTimeOffset?, bool) Fixed(Entry e) =>
+        (e.Shape, e.Pending, e.PendingReading, e.PendingSeenAt, e.WeeklyGroup, e.WeeklyResetsAt, e.ResetCredits, e.CycleRestartAt, e.SilenceNotified);
+
+    /// <summary>What moves with every reading.</summary>
+    private static (DateTimeOffset?, double?) Moving(Entry e) => (e.LastFresh, e.WeeklyUsed);
 
     private static bool IsFresh(ProviderSnapshot s) =>
         s.UpdatedAt is not null && !s.Stale && s.Error is null && (s.Windows.Count > 0 || s.Credits is not null);
@@ -271,20 +308,55 @@ internal sealed class PlanWatcher
     }
 
     private string? _saved;
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
+    private readonly object _fileGate = new(), _queueGate = new();
+    private Task _writing = Task.CompletedTask;
+    private int _queued;
+
+    /// <summary>How many times the file was really written (tests).</summary>
+    internal int Writes { get; private set; }
+
+    /// <summary>One writing after the other, off the screen's thread; the one that waits takes the newest state.</summary>
+    private void SaveSoon()
+    {
+        if (_path is null || Interlocked.Exchange(ref _queued, 1) == 1) return;
+        lock (_queueGate)
+            _writing = _writing.ContinueWith(_ => { Volatile.Write(ref _queued, 0); Save(); }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+    }
+
+    /// <summary>Everything that still waits goes to the file before this returns (closing the app, tests).</summary>
+    internal void Flush()
+    {
+        Task pending;
+        lock (_queueGate) pending = _writing;
+        try { pending.Wait(TimeSpan.FromSeconds(5)); } catch (AggregateException) { }
+        Save();
+    }
 
     private void Save()
     {
-        if (_path is null) return;
-        try
+        if (_path is null || HostSystem.ReadOnly) return;
+        lock (_fileGate)
         {
-            string json;
-            lock (_store) json = JsonSerializer.Serialize(_store, new JsonSerializerOptions { WriteIndented = true });
-            if (json == _saved) return; // the panel refreshes several times a second; write only what changed
-            _saved = json;
-            if (Path.GetDirectoryName(_path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
-            File.WriteAllText(_path + ".tmp", json);
-            File.Move(_path + ".tmp", _path, true);
+            try
+            {
+                string json;
+                lock (_store) json = JsonSerializer.Serialize(_store, Indented);
+                if (json == _saved) return;
+                if (Path.GetDirectoryName(_path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+                File.WriteAllText(_path + ".tmp", json);
+                File.Move(_path + ".tmp", _path, true);
+                // only what reached the file counts as saved. Marked before the writing, a writing that
+                // failed (file held by an antivirus or a backup, disk full) was never tried again: the next call saw
+                // "nothing new" and the change was lost, even in the last writing when the app closes.
+                _saved = json;
+                Writes++;
+            }
+            // Not saved: the next look at the accounts tries again, even if nothing else changes (and so does closing the app).
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                lock (_store) (_waiting, _writtenAt) = (true, null);
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }

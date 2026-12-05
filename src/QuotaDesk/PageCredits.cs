@@ -51,11 +51,17 @@ internal static class PageCredits
         return null;
     }
 
-    public static Reading? Load(string id, string? root = null)
+    // kept in memory between the card's 5 s ticks (see SavedReadings).
+    private static readonly SavedReadings<Reading> Saved = new();
+    /// <summary>Checks only: how many times a reading's file was really opened.</summary>
+    internal static int FileReads => Saved.FileReads;
+
+    public static Reading? Load(string id, string? root = null) => Saved.Get(PathFor(id, root), Read);
+
+    private static Reading? Read(string path)
     {
         try
         {
-            var path = PathFor(id, root);
             return File.Exists(path) && JsonSerializer.Deserialize<Reading>(File.ReadAllText(path)) is { } r &&
                    double.IsFinite(r.Available) && r.Available >= 0 && (r.Total is null || double.IsFinite(r.Total.Value) && r.Total > 0) ? r : null;
         }
@@ -67,12 +73,14 @@ internal static class PageCredits
     {
         // Delete directly: File.Exists returns false on access denied and would hide the failure.
         // A missing file or folder already means "forgotten"; Changed fires only after success.
-        try { File.Delete(PathFor(id, root)); }
+        var path = PathFor(id, root);
+        try { File.Delete(path); }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             throw new IOException("Não foi possível apagar a leitura salva (o arquivo está em uso ou sem permissão). Tente de novo.", ex);
         }
+        finally { Saved.Drop(path); }
         Changed?.Invoke();
     }
 
@@ -248,6 +256,7 @@ internal static class PageCredits
                 File.Move(path + ".tmp", path, true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+            finally { Saved.Drop(path); }   // the next question reads the file just written
         }
         Changed?.Invoke();
     }
@@ -403,4 +412,48 @@ internal static class PageCredits
                 cycle ? null : "informe a renovação") { StartsAt = cycle ? start : null });
         return new(name, windows, reading.At, Source: Source, Stale: stale, Note: string.Join("\n", lines)) { Credits = new CreditFigures(reading.Available, total, spent, true) { AllowanceManual = total is not null && reading.Total is null }, RenewsAt = cycle ? end : null };
     }
+}
+
+/// <summary>
+/// The Criativos card asks for every saved reading on each 5 s tick, more than once, and each answer opened,
+/// read and parsed the file again (some 35 files per tick, also with the panel hidden). A reading now stays in memory with
+/// the date and size of its file: asking again costs one look at the folder entry, and the file is opened only when it
+/// changed. The app's own writes drop the entry, and a file written in the last seconds is never kept (two writes in the
+/// same clock tick can carry the same date), so a change made by anybody shows as soon as it did before.
+/// </summary>
+internal sealed class SavedReadings<T> where T : class
+{
+    private static readonly TimeSpan Settled = TimeSpan.FromSeconds(5);
+    private readonly Dictionary<string, (DateTime Written, long Length, T? Value)> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private int _reads;
+
+    /// <summary>Checks only: how many times a file was really opened.</summary>
+    internal int FileReads => Volatile.Read(ref _reads);
+
+    /// <summary>What <paramref name="read"/> gives for the file, asked again only when the file is another one.</summary>
+    public T? Get(string path, Func<string, T?> read)
+    {
+        (DateTime Written, long Length)? stamp = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) { Drop(path); return null; }   // what File.Exists answered before: no reading
+            stamp = (info.LastWriteTimeUtc, info.Length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        if (stamp is { } now)
+            lock (_seen)
+                if (_seen.TryGetValue(path, out var kept) && kept.Written == now.Written && kept.Length == now.Length) return kept.Value;
+        Interlocked.Increment(ref _reads);
+        var value = read(path);
+        lock (_seen)
+        {
+            // No reading is never kept: it may be a file somebody held open for a moment, and the next look must try again.
+            if (value is not null && stamp is { } seen && DateTime.UtcNow - seen.Written > Settled) _seen[path] = (seen.Written, seen.Length, value);
+            else _seen.Remove(path);
+        }
+        return value;
+    }
+
+    public void Drop(string path) { lock (_seen) _seen.Remove(path); }
 }

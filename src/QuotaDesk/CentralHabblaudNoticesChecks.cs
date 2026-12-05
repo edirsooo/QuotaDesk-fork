@@ -58,5 +58,74 @@ internal static class CentralHabblaudNoticesChecks
         File.WriteAllText(Path.Combine(folder, "lixo.sqlite"), new string('x', 5000));
         yield return ("Esperas do T3: banco ausente ou ilegível não vira 'ninguém espera'", T3Waits.Read(Path.Combine(folder, "nada.sqlite"), now) is null && T3Waits.Read(Path.Combine(folder, "lixo.sqlite"), now) is null);
         yield return ("Habblaud avisos: desligado de fábrica", !new AppSettings().NotifyHabblaud);
+
+        // the switch and the sound in one trip to the page; one reading for the tray and the Central.
+        yield return ("Habblaud avisos: chave e som lidos numa ida só à página", HabblaudNotices.Both("[true,\"1|60\"]") is ("true", "\"1|60\"") && HabblaudNotices.Both("[null,null]") is ("null", "null")
+            && HabblaudNotices.Both("null") is null && HabblaudNotices.Both("[true]") is null && HabblaudNotices.Both("x") is null && HabblaudNotices.Both(null) is null
+            && HabblaudNotices.Switch(HabblaudNotices.Both("[false,null]")?.Switch) == false
+            && HabblaudNotices.ReadBoth.Contains(HabblaudNotices.ReadSwitch) && HabblaudNotices.ReadBoth.Contains(HabblaudSound.Read));
+        yield return ("Habblaud avisos: página lida a cada 700 ms em uso e a cada 2,5 s em outra janela", HabblaudNotices.SwitchInterval(true) == 700 && HabblaudNotices.SwitchInterval(false) == 2500);
+        var origin = new Uri("http://127.0.0.1:9/");
+        var gate = new TaskCompletionSource<HabblaudClient.Look>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (asked, told) = (0, 0);
+        void Told(Uri at, HabblaudClient.Look look) { if (at == origin) Interlocked.Increment(ref told); }
+        var reading = At(5, W("a"));
+        bool shared, mapped;
+        HabblaudClient.Looked += Told;
+        try
+        {
+            HabblaudClient.LookOverrideForTests = at => { if (at != origin) return null; Interlocked.Increment(ref asked); return gate.Task; };
+            var tray = HabblaudClient.TryWaitingAsync(origin, CancellationToken.None);
+            var central = HabblaudClient.WaitingAsync(origin, CancellationToken.None);
+            var third = HabblaudClient.LookAsync(origin);
+            gate.SetResult(new(HabblaudClient.Status.Ready, reading));
+            var (up, who) = central.GetAwaiter().GetResult();
+            shared = ReferenceEquals(tray.GetAwaiter().GetResult(), reading) && up && ReferenceEquals(who, reading.Who) && ReferenceEquals(third.GetAwaiter().GetResult().Reading, reading)
+                && Volatile.Read(ref asked) == 1 && Volatile.Read(ref told) == 1;
+            HabblaudClient.LookOverrideForTests = at => at != origin ? null : Task.FromResult(new HabblaudClient.Look(HabblaudClient.Status.Ready, null));
+            var noCount = HabblaudClient.WaitingAsync(origin, CancellationToken.None).GetAwaiter().GetResult();
+            var trayNoCount = HabblaudClient.TryWaitingAsync(origin, CancellationToken.None).GetAwaiter().GetResult();
+            HabblaudClient.LookOverrideForTests = at => at != origin ? null : Task.FromResult(new HabblaudClient.Look(HabblaudClient.Status.OtherProgram, null));
+            var other = HabblaudClient.WaitingAsync(origin, CancellationToken.None).GetAwaiter().GetResult();
+            HabblaudClient.LookOverrideForTests = at => at != origin ? null : throw new HttpRequestException("fora do ar");
+            var broken = HabblaudClient.LookAsync(origin).GetAwaiter().GetResult();
+            var trayBroken = HabblaudClient.TryWaitingAsync(origin, CancellationToken.None).GetAwaiter().GetResult();
+            mapped = noCount is (true, { Count: 0 }) && trayNoCount is null && other is (false, { Count: 0 })
+                && broken is { Up: false, Status: HabblaudClient.Status.NotAnswering, Reading: null } && trayBroken is null;
+        }
+        finally
+        {
+            HabblaudClient.LookOverrideForTests = null;
+            HabblaudClient.Looked -= Told;
+        }
+        yield return ("Habblaud avisos: bandeja e Central pedindo juntas fazem uma leitura só, entregue às duas", shared);
+        yield return ("Habblaud avisos: contagem que falha não vira 'fora do ar'; outro programa ou erro não acende nada", mapped);
+        // an error nobody expected ends that reading only. Were it kept as "in flight", every later look would
+        // get the same broken answer until the app was opened again.
+        var unlucky = new Uri("http://127.0.0.1:10/");
+        var (tries, failed, recovered) = (0, 0, false);
+        try
+        {
+            HabblaudClient.LookOverrideForTests = at =>
+            {
+                if (at != unlucky) return null;
+                // Once before there is a task to wait for, once inside it.
+                return Interlocked.Increment(ref tries) switch
+                {
+                    1 => throw new NotSupportedException("teste"),
+                    2 => Task.FromException<HabblaudClient.Look>(new NotSupportedException("teste")),
+                    _ => Task.FromResult(new HabblaudClient.Look(HabblaudClient.Status.Ready, reading))
+                };
+            };
+            for (var i = 0; i < 3; i++)
+                try { recovered = ReferenceEquals(HabblaudClient.LookAsync(unlucky).GetAwaiter().GetResult().Reading, reading); }
+                catch (NotSupportedException) { failed++; }
+        }
+        finally { HabblaudClient.LookOverrideForTests = null; }
+        yield return ("Habblaud avisos: um erro inesperado não prende a leitura seguinte", tries == 3 && failed == 2 && recovered);
+        yield return ("Habblaud avisos: a Central lê a cada 3,5 s (30 s com ele fora e o painel fechado) e espera 5 s depois da leitura de outro",
+            CentralForm.HabblaudWait(true, true) == 3.5 && CentralForm.HabblaudWait(false, true) == 30 && CentralForm.HabblaudWait(true, false) == 5 && CentralForm.HabblaudWait(false, false) == 30);
+        yield return ("Habblaud avisos: duas falhas seguidas continuam separadas por 3,5 s, venha a leitura de quem vier",
+            CentralForm.HabblaudMissCounts(true, TimeSpan.Zero) && !CentralForm.HabblaudMissCounts(false, TimeSpan.FromSeconds(1)) && CentralForm.HabblaudMissCounts(false, TimeSpan.FromSeconds(4)));
     }
 }

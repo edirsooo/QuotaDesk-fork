@@ -14,7 +14,7 @@ internal static class Theme
     public static Color Track => Skin(Color.FromArgb(30, 33, 60));
     public static Color Text => Skin(Color.FromArgb(234, 238, 255));
     public static Color TextDim => Skin(Color.FromArgb(152, 160, 196));
-    public static Color TextFaint => Skin(Color.FromArgb(104, 110, 150));
+    public static Color TextFaint => Skin(Color.FromArgb(144, 153, 182));
     public static readonly Color Cyan = Color.FromArgb(0, 229, 255);
     public static readonly Color Purple = Color.FromArgb(157, 92, 255);
     public static readonly Color Magenta = Color.FromArgb(255, 46, 196);
@@ -27,7 +27,7 @@ internal static class Theme
     public static Color Card => Modern ? ModernCard : VoxelCard;
 
     /// <summary>
-    /// in the modern panel the
+    /// In the modern panel the
     /// office's navy-tinted greys (low chroma, blue cast) turn into neutral greys of the same lightness, the darkest a
     /// little lifted toward the modern surfaces. Saturated colours (each tool's accent, alerts) pass unchanged.
     /// </summary>

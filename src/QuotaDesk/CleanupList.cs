@@ -116,7 +116,7 @@ internal sealed class CleanupList : Control
     }
 
     /// <summary>
-    /// Item 24: reuses any unchanged group segment by key/reference, even between two changed groups
+    /// Reuses any unchanged group segment by key/reference, even between two changed groups
     /// (e.g. A and C change with a large B in the middle), only adjusting offsets for shifted segments.
     /// </summary>
     private void LayOut(List<Group> groups)

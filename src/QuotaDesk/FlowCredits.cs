@@ -21,23 +21,37 @@ internal static class FlowCredits
     private static readonly object Sync = new();
     private static string FilePath => Path.Combine(ClaudeIntegration.DataDirectory, "credits", "flow-reading.json");
 
-    public static Reading? Load(string? path = null)
+    // kept in memory between the card's 5 s ticks (see SavedReadings).
+    private static readonly SavedReadings<Reading> Saved = new();
+    /// <summary>Checks only: how many times the reading's file was really opened.</summary>
+    internal static int FileReads => Saved.FileReads;
+
+    public static Reading? Load(string? path = null) => Saved.Get(path ?? FilePath, Read);
+
+    private static Reading? Read(string path)
     {
         try
         {
-            path ??= FilePath;
             return File.Exists(path) && JsonSerializer.Deserialize<Reading>(File.ReadAllText(path)) is { } r && double.IsFinite(r.Available) && r.Available >= 0 ? r : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    /// <summary>Text the page shows in the account menu: "100 créditos do Google Flow" and "Redefinição do limite de uso: 20 de nov., 21:30".</summary>
+    /// <summary>
+    /// Text the page shows in the account menu: "100 créditos do Google Flow" and "Redefinição do limite de uso: 10 de jan., 12:00".
+    /// the same pace as <see cref="PageCredits"/>. The whole page's text used to be read (which makes the
+    /// browser lay the page out) half a second after any change of it, visible or not, and on a page that never rests
+    /// that was either twice a second or never. Now at most every 4 s (about 1 s after a click, which is how the account
+    /// menu opens), only while the page is visible, and one waiting reading is never pushed further away.
+    /// </summary>
     private const string Script = """
         (() => {
           if (!['labs.google', 'flow.google.com'].includes(location.hostname) || !window.chrome || !window.chrome.webview) return;
-          let last = '', timer = 0;
+          let last = '', timer = 0, soonTimer = 0, lastAt = 0;
           const scan = () => {
-            const t = document.body ? document.body.innerText : '';
+            lastAt = Date.now();
+            if (document.hidden || !document.body) return;
+            const t = document.body.innerText;
             const c = t.match(/(\d[\d.,]*)\s+(?:cr[eé]ditos?|credits?)\s+(?:(?:do|de|da|of|for|in)\s+)?(?:Google\s+)?Flow/i);
             if (!c) return;
             const r = t.match(/(?:Redefini[cç][aã]o do limite de uso|Usage limit resets?(?: on)?|Limit resets?(?: on)?)\s*:?\s*([^\n]{4,48})/i);
@@ -46,9 +60,20 @@ internal static class FlowCredits
             last = key;
             window.chrome.webview.postMessage({ flow: { credits: c[1], reset: r ? r[1].trim() : null } });
           };
-          const start = () => new MutationObserver(() => { clearTimeout(timer); timer = setTimeout(scan, 500); })
+          // A reading already waiting is never pushed further away by the next change of the page.
+          const later = () => {
+            if (!timer) timer = setTimeout(() => { timer = 0; scan(); }, Math.max(800, 4000 - (Date.now() - lastAt)));
+          };
+          // A click has a reading of its own (one per burst of clicks), so the menu it opened is not left for 4 s.
+          const soon = () => {
+            if (!soonTimer) soonTimer = setTimeout(() => { soonTimer = 0; scan(); }, 900);
+          };
+          const start = () => new MutationObserver(later)
             .observe(document.documentElement, { childList: true, subtree: true, characterData: true });
           if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
+          addEventListener('click', soon, true);
+          addEventListener('pointerup', soon, true);
+          document.addEventListener('visibilitychange', () => { if (!document.hidden) soon(); });
         })();
         """;
 
@@ -66,9 +91,14 @@ internal static class FlowCredits
     }
 
     /// <summary>Follows one browser tab: nothing happens unless it is showing Flow.</summary>
-    public static void Watch(CoreWebView2 core)
+    public static void Watch(CoreWebView2 core) => _ = Follow(core, null);
+
+    /// <summary>The self-test's tab, read into a file of its own: the user's reading and its health are never touched.</summary>
+    internal static Task WatchInto(CoreWebView2 core, string path) => Follow(core, path);
+
+    private static Task Follow(CoreWebView2 core, string? path)
     {
-        _ = core.AddScriptToExecuteOnDocumentCreatedAsync(Script);
+        var added = core.AddScriptToExecuteOnDocumentCreatedAsync(Script);
         core.WebMessageReceived += (_, e) =>
         {
             if (!Uri.TryCreate(e.Source, UriKind.Absolute, out var source) || !IsFlow(source)) return;
@@ -80,8 +110,8 @@ internal static class FlowCredits
                     using var doc = JsonDocument.Parse(rawJson);
                     if (!doc.RootElement.TryGetProperty("flow", out var flow) || flow.ValueKind != JsonValueKind.Object) return;
                     if (flow.TryGetProperty("credits", out var c) && c.ValueKind == JsonValueKind.String && ParseAmount(c.GetString()!) is { } credits)
-                        Report(credits, flow.TryGetProperty("reset", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null, DateTimeOffset.Now);
-                    else if (c.ValueKind == JsonValueKind.String && c.GetString()!.Trim().Length > 0) ReadHealth.Missed("flow", DateTimeOffset.Now);
+                        Report(credits, flow.TryGetProperty("reset", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null, DateTimeOffset.Now, path);
+                    else if (path is null && c.ValueKind == JsonValueKind.String && c.GetString()!.Trim().Length > 0) ReadHealth.Missed("flow", DateTimeOffset.Now);
                 }
                 catch (Exception ex) when (ex is JsonException or InvalidOperationException) { }
             });
@@ -98,10 +128,11 @@ internal static class FlowCredits
                 if (content is null || content.Length is 0 or > 100_000) return;
                 using var doc = await JsonDocument.ParseAsync(content);
                 if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("credits", out var c) && c.TryGetDouble(out var credits) && credits >= 0)
-                    EnqueueWork(() => Report(credits, null, DateTimeOffset.Now));
+                    EnqueueWork(() => Report(credits, null, DateTimeOffset.Now, path));
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or System.Runtime.InteropServices.COMException or IOException) { }
         };
+        return added;
     }
 #endif
 
@@ -124,6 +155,7 @@ internal static class FlowCredits
                 File.Move(path + ".tmp", path, true);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return; }
+            finally { Saved.Drop(path); }   // the next question reads the file just written
         }
         Changed?.Invoke();
     }
@@ -169,7 +201,7 @@ internal static class FlowCredits
     private static readonly string[] Months = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
     private static readonly string[] MonthsEn = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-    /// <summary>"20 de nov., 21:30" or "Nov 20, 9:30 PM", in this computer's time zone. A date without a year is the next one to come.</summary>
+    /// <summary>"10 de jan., 12:00" or "Jan 10, 12:00 PM", in this computer's time zone. A date without a year is the next one to come.</summary>
     public static DateTimeOffset? ParseReset(string text, DateTimeOffset now)
     {
         int day, month, hour, minute; int? year = null;

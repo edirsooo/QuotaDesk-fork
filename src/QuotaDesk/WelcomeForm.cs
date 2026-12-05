@@ -155,7 +155,7 @@ internal sealed class WelcomeForm : DarkForm
         Head("Onde você está?", "A cidade acerta o céu, o clima e a luz do dia das salas. É opcional.");
         _page.Controls.Add(Text("Cidade", 32, 130, 300, 22, F(13), Dim));
         var frame = new Panel { Location = new Point(Px(32), Px(156)), Size = new Size(Px(490), Px(40)), BackColor = Color.FromArgb(22, 25, 40), Padding = new Padding(Px(12), Px(10), Px(12), 0) };
-        var box = new TextBox { Text = _city, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = frame.BackColor, ForeColor = Theme.Text, Font = F(16), PlaceholderText = "Ex.: São Paulo, SP", MaxLength = 80, AccessibleName = "Cidade" };
+        var box = new TextBox { Text = _city, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = frame.BackColor, ForeColor = Theme.Text, Font = F(16), PlaceholderText = "Ex.: Cidade Exemplo", MaxLength = 80, AccessibleName = "Cidade" };
         box.TextChanged += (_, _) => _city = box.Text;
         box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _ = SaveCityAsync(); } };
         frame.Controls.Add(box);

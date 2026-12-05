@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
-<title>QuotaDesk — Arsenal</title>
+<title>QuotaDesk — Biblioteca</title>
 <script src="markdown.js"></script>
 <style>
 :root {
@@ -15,7 +15,7 @@
   --line-hi: #2e3856;
   --text: #e6ecff;
   --dim: #9aa4c2;
-  --faint: #64708f;
+  --faint: #929db9;
   --accent: #22d3ee;
   --claude: #ff7832;
   --codex: #5096ff;
@@ -42,7 +42,7 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
   display: flex; flex-direction: column; min-width: 0; height: 100vh;
 }
 .brand-row {
-  display: flex; align-items: center; gap: 7px; padding: 11px 12px 10px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding: 10px 12px;
   border-bottom: 1px solid rgba(30,36,56,.65); flex-shrink: 0;
 }
 .brand-mark {
@@ -52,11 +52,6 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 }
 .brand-mark svg { width: 13px; height: 13px; fill: var(--accent); }
 .brand-title { font-weight: 700; font-size: 13.5px; color: var(--text); white-space: nowrap; }
-.brand-pill {
-  font: 700 9px/1 var(--mono); letter-spacing: .09em; text-transform: uppercase;
-  padding: 3px 6px; border-radius: 5px; background: rgba(34,211,238,.14);
-  color: var(--accent); border: 1px solid rgba(34,211,238,.35); flex-shrink: 0;
-}
 .brand-actions { margin-left: auto; display: flex; gap: 5px; flex-shrink: 0; }
 .icon-btn {
   height: 27px; padding: 0 9px; border-radius: 7px; border: 1px solid var(--line);
@@ -69,7 +64,8 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
   border-color: rgba(34,211,238,.45); background: rgba(34,211,238,.12); color: #a5f3fc;
 }
 .icon-btn.accent:hover { border-color: var(--accent); background: rgba(34,211,238,.2); color: #fff; }
-.icon-btn.sq { width: 28px; padding: 0; }
+.icon-btn.sq { width: 32px; padding: 0; }
+.brand-actions .icon-btn { min-height: 32px; }
 .icon-btn:disabled { opacity: .5; cursor: default; }
 .icon-btn:focus-visible, .ag-btn:focus-visible { outline: 2px solid rgba(34,211,238,.65); outline-offset: 1px; }
 .icon-btn svg { width: 13px; height: 13px; stroke: currentColor; fill: none; stroke-width: 2; flex-shrink: 0; }
@@ -316,12 +312,6 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 .ag-btn.claude:hover { border-color: var(--claude); background: rgba(255,120,50,.24); color: #fff; }
 .ag-btn.codex { border-color: rgba(80,150,255,.55); background: rgba(80,150,255,.14); color: #bfdbfe; }
 .ag-btn.codex:hover { border-color: var(--codex); background: rgba(80,150,255,.25); color: #fff; }
-.ag-btn.mesa {
-  border-color: rgba(34,211,238,.55);
-  background: linear-gradient(135deg, rgba(255,120,50,.14), rgba(80,150,255,.16));
-  color: #e0f2fe;
-}
-.ag-btn.mesa:hover { border-color: var(--accent); color: #fff; filter: brightness(1.15); }
 .ag-btn.video { border-color: rgba(192,132,252,.55); background: rgba(192,132,252,.15); color: #f3e8ff; }
 .ag-btn.video:hover { border-color: var(--video); background: rgba(192,132,252,.26); color: #fff; }
 .ag-btn.ghost { border-color: var(--line); background: var(--card); color: var(--dim); }
@@ -330,8 +320,6 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 .ag-btn.done { border-color: rgba(50,220,130,.6); color: #86efac; }
 .ag-btn.fail { border-color: rgba(248,113,113,.6); color: #fca5a5; }
 
-.mesa-dots { display: inline-flex; align-items: center; gap: 2px; }
-.mesa-dots i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
 
 /* Video / Image Style Preview Card */
 .preview-card {
@@ -469,18 +457,18 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 #status span { padding-left: 0; min-width: 0; }
 #status.err { border-color: rgba(248,113,113,.45); }
 </style>
+<link rel="stylesheet" href="keyboard-focus.css">
 </head>
 <body>
 <aside id="side">
   <div class="brand-row">
-    <div class="brand-mark" title="QuotaDesk Arsenal">
+    <div class="brand-mark" aria-hidden="true">
       <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M11.28 24.0Q10.72 24.0 10.32 23.76Q9.52 23.44 9.2 22.68Q8.88 21.92 9.120000000000001 21.2L10.64 16.0H6.96Q6.24 16.0 5.6 15.68Q4.96 15.36 4.5600000000000005 14.8Q4.16 14.24 4.04 13.52Q3.92 12.799999999999999 4.08 12.16L7.12 2.16Q7.44 1.1999999999999993 8.24 0.5999999999999996Q9.040000000000001 0.0 10.0 0.0H13.68Q14.32 0.0 14.879999999999999 0.27999999999999936Q15.44 0.5599999999999987 15.8 1.1199999999999992Q16.16 1.6799999999999997 16.240000000000002 2.2799999999999994Q16.32 2.879999999999999 16.16 3.5199999999999996L14.48 8.0H17.04Q17.84 8.0 18.560000000000002 8.44Q19.28 8.879999999999999 19.68 9.6Q20.080000000000002 10.32 20.0 11.16Q19.92 12.0 19.52 12.72L13.120000000000001 22.96Q12.8 23.44 12.32 23.72Q11.84 24.0 11.28 24.0ZM10.0 2.0Q9.68 2.0 9.4 2.1999999999999993Q9.120000000000001 2.3999999999999986 9.040000000000001 2.719999999999999L6.0 12.72Q5.84 13.2 6.16 13.6Q6.48 14.0 6.96 14.0H12.0Q12.48 14.0 12.8 14.399999999999999Q13.120000000000001 14.799999999999999 12.96 15.28L11.040000000000001 21.759999999999998Q10.96 21.84 11.0 21.880000000000003Q11.040000000000001 21.92 11.120000000000001 21.96Q11.200000000000001 22.0 11.280000000000001 22.0Q11.36 22.0 11.36 21.92L17.84 11.6Q18.16 11.12 17.880000000000003 10.559999999999999Q17.6 10.0 17.04 10.0H13.040000000000001Q12.48 10.0 12.16 9.559999999999999Q11.84 9.12 12.08 8.64L14.24 2.8000000000000007Q14.4 2.4800000000000004 14.2 2.24Q14.0 2.0 13.68 2.0Z"/></svg>
     </div>
-    <span class="brand-title">QuotaDesk</span>
-    <span class="brand-pill">Arsenal</span>
+    <span class="brand-title">Biblioteca</span>
     <div class="brand-actions">
-      <button class="icon-btn" id="newBtn" title="Criar novo prompt, skill ou instrução no seu Arsenal local">+ Novo</button>
-      <button class="icon-btn accent sq" id="syncBtn" title="Sincronizar: buscar as suas skills, regras, agentes e comandos neste computador">
+      <button class="icon-btn" id="newBtn" title="Criar novo prompt, skill ou instrução na sua Biblioteca local">+ Novo</button>
+      <button class="icon-btn accent sq" id="syncBtn" aria-label="Recarregar skills instaladas e catálogo" title="Recarregar skills instaladas e catálogo">
         <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M12.0 2.0Q14.0 2.0 15.84 2.799999999999999Q17.68 3.599999999999998 19.12 5.039999999999999H16.0Q15.6 5.039999999999999 15.280000000000001 5.3199999999999985Q14.96 5.599999999999998 14.96 6.0H15.040000000000001Q15.040000000000001 6.399999999999999 15.32 6.719999999999999Q15.6 7.039999999999999 16.0 7.039999999999999H20.16Q20.88 6.960000000000001 21.439999999999998 6.4399999999999995Q22.0 5.919999999999998 22.0 5.120000000000001V0.9600000000000009Q22.0 0.5599999999999987 21.72 0.27999999999999936Q21.44 0.0 21.04 0.0Q20.56 0.0 20.28 0.27999999999999936Q20.0 0.5599999999999987 20.0 0.9600000000000009V3.039999999999999Q17.44 0.8000000000000007 14.120000000000001 0.1999999999999993Q10.8 -0.40000000000000213 7.640000000000001 0.8399999999999981Q4.48 2.0799999999999983 2.4000000000000004 4.799999999999999Q0.32 7.52 0.08 10.879999999999999Q0.0 11.36 0.32 11.68Q0.64 12.0 1.04 12.0Q1.44 12.0 1.72 11.76Q2.0 11.52 2.0 11.12Q2.24 8.56 3.64 6.4799999999999995Q5.04 4.399999999999999 7.24 3.1999999999999993Q9.44 2.0 12.0 2.0ZM22.96 12.0Q22.56 12.0 22.28 12.24Q22.0 12.48 22.0 12.879999999999999Q21.68 15.76 19.92 18.08Q18.16 20.4 15.4 21.4Q12.64 22.4 9.8 21.759999999999998Q6.96 21.12 4.88 18.96H8.0Q8.4 18.96 8.68 18.68Q8.96 18.4 8.96 18.0H9.040000000000001Q8.96 17.6 8.68 17.32Q8.4 17.04 8.0 17.04H3.84Q3.12 16.96 2.56 17.52Q2.0 18.08 2.0 18.88V22.96Q2.0 23.44 2.2800000000000002 23.72Q2.56 24.0 2.96 24.0H3.04Q3.44 24.0 3.7199999999999998 23.72Q4.0 23.44 4.0 22.96V20.96Q6.5600000000000005 23.2 9.88 23.799999999999997Q13.200000000000001 24.4 16.36 23.16Q19.52 21.92 21.6 19.200000000000003Q23.68 16.48 23.92 13.12Q24.0 12.64 23.68 12.32Q23.36 12.0 22.96 12.0Z"/></svg>
       </button>
     </div>
@@ -511,7 +499,7 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
   <div id="list"></div>
 
   <div id="status">
-    <b>Sistema local &amp; nuvem</b>
+    <b>Catálogo &amp; sistema local</b>
     <span id="statusText">Carregando catálogo…</span>
   </div>
 </aside>
@@ -550,20 +538,16 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 
         <div class="action-dock">
           <div class="dock-top">
-            <span class="dock-label">✍️ Inserir no rascunho</span>
+            <span class="dock-label" id="dockLabel">✍️ Inserir no rascunho</span>
             <div class="inject-mode" id="injectMode" title="Escolha entre o texto completo ou o comando curto /skill">
               <button id="mFull" class="on">📝 Texto completo</button>
               <button id="mShort">⚡ Comando /skill</button>
             </div>
           </div>
-          <p class="dock-hint">O texto vai para a caixa de mensagem do chat escolhido. Nada é enviado sozinho.</p>
+          <p class="dock-hint" id="dockHint">O texto vai para a caixa de mensagem do chat escolhido. Nada é enviado sozinho.</p>
           <div class="agent-btns">
             <button class="ag-btn claude" id="aClaude" title="Põe o texto no rascunho do Claude"><span class="dot" style="background:var(--claude)"></span><span class="lbl">Inserir no Claude</span></button>
             <button class="ag-btn codex" id="aCodex" title="Põe o texto no rascunho do Codex"><span class="dot" style="background:var(--codex)"></span><span class="lbl">Inserir no Codex</span></button>
-            <button class="ag-btn mesa" id="aMesa" title="Põe o texto no rascunho da Mesa">
-              <span class="mesa-dots"><i style="background:var(--claude)"></i><i style="background:var(--codex)"></i></span>
-              <span class="lbl">Inserir na Mesa</span>
-            </button>
             <button class="ag-btn ghost" id="aCopy" title="Copia o mesmo texto que seria inserido"><span class="lbl">📋 Copiar</span></button>
           </div>
         </div>
@@ -588,7 +572,7 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 
 <div id="modal">
   <div class="sheet">
-    <h3>Adicionar ao seu Arsenal local</h3>
+    <h3>Adicionar à sua Biblioteca local</h3>
     <div>
       <label>Título</label>
       <input id="nTitulo" type="text" placeholder="Ex.: Checklist de revisão de PR">
@@ -619,7 +603,7 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
     <div class="sheet-foot">
       <p id="nMsg" role="alert"></p>
       <button class="ag-btn ghost" id="nCancel">Cancelar</button>
-      <button class="ag-btn claude" id="nSave">Salvar no meu Arsenal</button>
+      <button class="ag-btn claude" id="nSave">Salvar na minha Biblioteca</button>
     </div>
   </div>
 </div>
@@ -684,7 +668,7 @@ const thumbnails = new IntersectionObserver(entries => {
   }
 }, { root: document.getElementById("list"), rootMargin: "72px 0px" });
 
-// (item 24): cache bounded de pôster/frame por item e revisão (slug|rev|previewUrl),
+// Cache bounded de pôster/frame por item e revisão (slug|rev|previewUrl),
 // mantendo a prévia instantânea mesmo quando releaseThumbnail libera o stream ao filtrar.
 const MAX_POSTER_CACHE = 48;
 const MAX_THUMB_CACHE = 48;
@@ -765,10 +749,9 @@ function makeThumbnail(url, key) {
 const ORIGIN_LABELS = {
   instalado: "Instalado neste PC",
   padrao: "Catálogo QuotaDesk",
-  nuvem: "Nuvem QuotaDesk Pro",
-  meu: "Meu Arsenal Local"
+  meu: "Minha Biblioteca Local"
 };
-const ORIGIN_SHORT = { instalado: "PC", padrao: "Padrão", nuvem: "Nuvem", meu: "Meu" };
+const ORIGIN_SHORT = { instalado: "PC", padrao: "Padrão", meu: "Meu" };
 const TYPE_LABELS = { prompt: "PROMPT", skill: "SKILL", video: "VÍDEO", instrucao: "REGRA" };
 
 function updateCounts() {
@@ -991,7 +974,7 @@ function renderPreview() {
   grid.classList.add("with-preview");
 
   if (current.previewUrl && current.previewKind === "video") {
-    titleEl.textContent = loop10s ? (current.previewTitle ? "Exemplo do estúdio" : "Referência em vídeo") : "Vídeo completo";
+    titleEl.textContent = loop10s ? (current.previewTitle ? "Exemplo" : "Referência em vídeo") : "Vídeo completo";
     loopBtn.hidden = false;
     loopBtn.textContent = loop10s ? "Ver completo" : "Voltar à prévia";
     const v = makePreviewVideo(current.previewUrl, loop10s);
@@ -1032,9 +1015,14 @@ function renderPreview() {
     gen.title = "Põe o pedido no rascunho do Claude; você revisa e envia.";
     const genLbl = document.createElement("span");
     genLbl.className = "lbl";
-    genLbl.textContent = "🎬 Pedir piloto de 10 s no Claude";
+    genLbl.textContent = "🎬 Pedir prévia curta no Claude";
     gen.append(genLbl);
     gen.onclick = () => useIn("claude", gen, "pilot");
+    if (!chats) {
+      gen.title = "Copia o pedido para colar na conversa do T3 Code.";
+      genLbl.textContent = "🎬 Copiar pedido de prévia curta";
+      gen.onclick = () => copyCurrent("pilot", gen);
+    }
     empty.append(msg, gen);
     stage.appendChild(empty);
   }
@@ -1057,17 +1045,17 @@ function renderDetail() {
   announceShown();
   const skillLike = current && (current.tipo === "skill" || current.tipo === "video");
   document.getElementById("injectMode").hidden = !skillLike;
-  for (const id of ["aClaude", "aCodex", "aMesa", "aCopy", "aExport"]) document.getElementById(id).disabled = !current;
+  for (const id of ["aClaude", "aCodex", "aCopy", "aExport"]) document.getElementById(id).disabled = !current;
   if (!current) {
     const none = !items.length;
-    document.getElementById("dTitle").textContent = none ? "Seu Arsenal está vazio" : "Nenhum item encontrado";
+    document.getElementById("dTitle").textContent = none ? "Sua Biblioteca está vazia" : "Nenhum item encontrado";
     document.getElementById("dDesc").textContent = none ? "Clique em Sincronizar para buscar neste computador as suas skills, regras, agentes, comandos, CLAUDE.md e AGENTS.md. Nada sai daqui." : "Tente outro termo de busca ou filtro.";
     document.getElementById("dBody").textContent = "";
     document.getElementById("dFormatted").replaceChildren();
     document.getElementById("dTags").replaceChildren();
     document.getElementById("dPath").hidden = true;
     document.getElementById("aReveal").hidden = true;
-    document.getElementById("bCat").textContent = "Arsenal";
+    document.getElementById("bCat").textContent = "Biblioteca";
     document.getElementById("bTitle").textContent = "Nenhum item";
     document.getElementById("barSlug").textContent = "—";
     renderPreview();
@@ -1153,6 +1141,7 @@ async function copyCurrent(mode, btn) {
   if (!current) return;
   let r;
   try {
+    if (mode === "pilot") throw new Error("only the app builds this text");
     // A pending permission must not leave the button hanging: after 1.5 s the app's clipboard takes over.
     await Promise.race([
       navigator.clipboard.writeText(buildPayloadText(mode)),
@@ -1168,8 +1157,15 @@ async function copyCurrent(mode, btn) {
   return r;
 }
 
+// With T3 the chats are not in this window: what stays is "Copiar".
+let chats = true;
 function applyLogos(logos) {
   if (!logos) return;
+  chats = logos.chats !== false;
+  document.getElementById("dockHint").textContent = chats ? "O texto vai para a caixa de mensagem do chat escolhido. Nada é enviado sozinho." : "Copie e cole na conversa do T3 Code.";
+  document.getElementById("dockLabel").textContent = chats ? "✍️ Inserir no rascunho" : "📋 Copiar para o T3";
+  document.getElementById("aCopy").title = chats ? "Copia o mesmo texto que seria inserido" : "Copia o texto para colar na conversa do T3 Code";
+  for (const id of ["aClaude", "aCodex"]) document.getElementById(id).style.display = chats ? "" : "none";
   const setLogo = (btnId, src) => {
     if (!src) return;
     const btn = document.getElementById(btnId);
@@ -1244,7 +1240,6 @@ document.getElementById("syncBtn").onclick = async () => {
 };
 document.getElementById("aClaude").onclick = e => useIn("claude", e.currentTarget);
 document.getElementById("aCodex").onclick = e => useIn("codex", e.currentTarget);
-document.getElementById("aMesa").onclick = e => useIn("mesa", e.currentTarget);
 document.getElementById("aCopy").onclick = e => copyCurrent(payloadMode(), e.currentTarget);
 document.getElementById("barSlug").onclick = async () => {
   if (!current) return;
@@ -1330,7 +1325,7 @@ document.getElementById("nSave").onclick = async () => {
     conteudo
   });
   save.disabled = false;
-  save.textContent = "Salvar no meu Arsenal";
+  save.textContent = "Salvar na minha Biblioteca";
   // The text is cleared only after the app confirms it is on disk.
   if (!r.ok) { setFormMsg(r.text); return; }
   document.getElementById("nTitulo").value = "";

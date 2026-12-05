@@ -8,7 +8,7 @@ Uso em um script de render:
 
     from quotadesk_render import Render
 
-    with Render("Projeto 33 · Exemplo") as r:
+    with Render("Meu vídeo") as r:
         for i, quadro in enumerate(quadros):
             renderizar(quadro)
             r.update((i + 1) / len(quadros))
@@ -16,7 +16,7 @@ Uso em um script de render:
 Para um ffmpeg com duração conhecida:
 
     from quotadesk_render import run_ffmpeg
-    run_ffmpeg(["ffmpeg", "-y", "-i", "entrada.mp4", "saida.mp4"], total_seconds=92.5, title="Projeto 33 · final")
+    run_ffmpeg(["ffmpeg", "-y", "-i", "entrada.mp4", "saida.mp4"], total_seconds=92.5, title="Meu vídeo")
 
 Sem dependências além da biblioteca padrão. Se a pasta não puder ser gravada, nada quebra:
 o render segue e o painel apenas não mostra o progresso.

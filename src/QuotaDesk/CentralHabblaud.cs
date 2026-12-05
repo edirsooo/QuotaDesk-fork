@@ -18,7 +18,7 @@ internal static class HabblaudClient
     /// <summary>The numeric loopback, never a name: nothing can make it resolve to another computer.</summary>
     internal static readonly Uri Local = new("http://127.0.0.1:4747/");
     internal enum Status { Ready, DockerClosed, NotAnswering, OtherProgram, Exposed }
-    internal sealed record Waiting(string Name, string Reason, string Id = "", string Since = "");
+    internal sealed record Waiting(string Name, string Reason, string Id = "", string Since = "", string Session = "");
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(2) })
     { Timeout = TimeSpan.FromSeconds(4), MaxResponseContentBufferSize = 8 * 1024 * 1024 };
@@ -32,14 +32,41 @@ internal static class HabblaudClient
         }
     }
 
+    /// <summary> Habblaud runs on Node, opened by this hidden launcher (also in the Windows Startup
+    /// folder); null when it is absent and Habblaud lives in Docker.</summary>
+    internal static string? NodeLauncher
+    {
+        get
+        {
+            var path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".habblaud", "iniciar-habblaud-oculto.vbs");
+            return File.Exists(path) ? path : null;
+        }
+    }
+
+    /// <summary>Opens Habblaud through its own launcher, the same one Windows runs at login.</summary>
+    internal static bool StartNode()
+    {
+        if (NodeLauncher is not { } vbs) return false;
+        try
+        {
+            using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("wscript.exe", $"\"{vbs}\"") { UseShellExecute = false, CreateNoWindow = true });
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+    }
+
     /// <summary>The port is asked for before anything is shown: listening beyond this PC, or another program on it, is refused.</summary>
-    internal static async Task<Status> CheckAsync(Uri origin, CancellationToken token)
+    /// <param name="docker">False for the periodic reading, which only asks "is it up": with nobody on the port the
+    /// answer is "not answering" without listing the computer's processes to tell a closed Docker apart.</param>
+    internal static async Task<Status> CheckAsync(Uri origin, CancellationToken token, bool docker = true)
     {
         var owner = await Task.Run(() => CentralT3Discovery.ListenerOwner(origin.Port), token).ConfigureAwait(false);
         if (owner.Exposed) return Status.Exposed;
         // Not able to tell who listens, or two owners: nothing is opened.
         if (owner.Failed) return Status.NotAnswering;
-        if (owner.Pid is null) return DockerRunning() ? Status.NotAnswering : Status.DockerClosed;
+        // On Node, a closed Docker says nothing about Habblaud.
+        if (NodeLauncher is not null) docker = false;
+        if (owner.Pid is null) return !docker || DockerRunning() ? Status.NotAnswering : Status.DockerClosed;
         try
         {
             var body = await Http.GetStringAsync(new Uri(origin, "/api/health"), token).ConfigureAwait(false);
@@ -48,21 +75,75 @@ internal static class HabblaudClient
         catch (HttpRequestException ex) when (ex.StatusCode is not null) { return Status.OtherProgram; }
         catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException && !token.IsCancellationRequested)
         {
-            return DockerRunning() ? Status.NotAnswering : Status.DockerClosed;
+            return !docker || DockerRunning() ? Status.NotAnswering : Status.DockerClosed;
         }
+    }
+
+    // ---------------------------------------------------------------- one reading for everyone
+    // The tray's notices and the Central's count each asked Habblaud on their own (port, /api/health, the whole
+    // /api/snapshot), often within the same second. Now a reading in flight is shared by whoever asks meanwhile, and
+    // every finished one is offered to the other side (Looked), which then skips its own.
+
+    /// <summary>One reading: is it up as itself, and who waits (null when only the count failed).</summary>
+    internal sealed record Look(Status Status, Reading? Reading)
+    {
+        internal bool Up => Status == Status.Ready;
+    }
+
+    private static readonly Dictionary<string, Task<Look>> Looking = new(StringComparer.Ordinal);
+    /// <summary>Every finished reading, on a worker thread: (address, what it said).</summary>
+    internal static event Action<Uri, Look>? Looked;
+    /// <summary>How many readings really went to Habblaud (a check counts them).</summary>
+    internal static int LooksForTests;
+    /// <summary>A check answers in Habblaud's place (null = not this address: the real reading).</summary>
+    internal static Func<Uri, Task<Look>?>? LookOverrideForTests { get; set; }
+
+    internal static Task<Look> LookAsync(Uri origin)
+    {
+        var key = origin.AbsoluteUri;
+        lock (Looking)
+        {
+            if (Looking.TryGetValue(key, out var running)) return running;
+            var task = Task.Run(async () =>
+            {
+                Interlocked.Increment(ref LooksForTests);
+                Look look;
+                try { look = await (LookOverrideForTests?.Invoke(origin) ?? LookCoreAsync(origin)).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException or InvalidOperationException) { look = new(Status.NotAnswering, null); }
+                finally { lock (Looking) Looking.Remove(key); }   // also on an error nobody expected: the next look must be a new one
+                try { Looked?.Invoke(origin, look); } catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
+                return look;
+            });
+            Looking[key] = task;
+            return task;
+        }
+    }
+
+    private static async Task<Look> LookCoreAsync(Uri origin)
+    {
+        var status = await CheckAsync(origin, CancellationToken.None, docker: false).ConfigureAwait(false);
+        if (status != Status.Ready) return new(status, null);   // another program never lights the count
+        try
+        {
+            // The client's own timeout ends with the headers: the body gets a limit too, or a stalled answer would
+            // hold every later reading.
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            await using var body = await Http.GetStreamAsync(new Uri(origin, "/api/snapshot"), limit.Token).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(body, cancellationToken: limit.Token).ConfigureAwait(false);
+            return new(Status.Ready, ReadSnapshot(doc.RootElement));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException) { return new(Status.Ready, null); }
     }
 
     /// <summary>Is it up as itself, and who waits. A failure of the count alone does not make it "out of service".</summary>
     internal static async Task<(bool Up, IReadOnlyList<Waiting> Who)> WaitingAsync(Uri origin, CancellationToken token)
     {
-        var up = false;
         try
         {
-            if (await CheckAsync(origin, token).ConfigureAwait(false) != Status.Ready) return (false, []);   // another program never lights the count
-            up = true;
-            return (true, ReadWaiting(await Http.GetStringAsync(new Uri(origin, "/api/snapshot"), token).ConfigureAwait(false)) ?? []);
+            var look = await LookAsync(origin).WaitAsync(token).ConfigureAwait(false);
+            return (look.Up, look.Reading?.Who ?? []);
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException) { return (up, []); }
+        catch (OperationCanceledException) { return (false, []); }
     }
 
     /// <summary>Only who waits; null when it did not answer as Habblaud (not the same as "nobody waits").</summary>
@@ -70,12 +151,10 @@ internal static class HabblaudClient
     {
         try
         {
-            if (await CheckAsync(origin, token).ConfigureAwait(false) != Status.Ready) return null;
-            await using var body = await Http.GetStreamAsync(new Uri(origin, "/api/snapshot"), token).ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(body, cancellationToken: token).ConfigureAwait(false);
-            return ReadSnapshot(doc.RootElement);
+            var look = await LookAsync(origin).WaitAsync(token).ConfigureAwait(false);
+            return look.Up ? look.Reading : null;
         }
-        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or JsonException) { return null; }
+        catch (OperationCanceledException) { return null; }
     }
 
     /// <summary>another local service may use the same port: only Habblaud's own answer counts.</summary>
@@ -118,7 +197,7 @@ internal static class HabblaudClient
         static string Text(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
         return agents.EnumerateArray().Where(a => a.ValueKind == JsonValueKind.Object && Text(a, "status") == "waiting")
                 .Select(a => new Waiting(Text(a, "name"), Text(a, "waitingFor"), Text(a, "id"),
-                    a.TryGetProperty("statusSince", out var since) && since.ValueKind == JsonValueKind.Number ? since.GetRawText() : "")).ToList();
+                    a.TryGetProperty("statusSince", out var since) && since.ValueKind == JsonValueKind.Number ? since.GetRawText() : "", Text(a, "sessionId"))).ToList();
     }
 
     private static bool DockerRunning()
@@ -143,12 +222,21 @@ internal sealed class CentralHabblaudPanel : Panel
     private readonly CancellationTokenSource _closing = new();
     private readonly Uri _origin;
     private readonly string _profile;
+    private readonly ApprovalBar _ask = new();
+    /// <summary>What an AI asks permission for, answered without leaving Habblaud.</summary>
+    internal ApprovalBar Ask => _ask;
+    /// <summary>The character whose drawer is open in the page: only its name, only to choose which request comes first.</summary>
+    internal string Chosen { get; private set; } = "";
+    internal event Action? ChosenChanged;
+    internal bool WatchChosen;
     private WebView2? _view;
     private Task? _attempt;
     private int _generation, _missed;
     private DateTime _hungSince, _hungLast;
     private readonly Queue<DateTime> _comebacks = new();
-    private bool _loaded, _stateOn, _comesBack;
+    private bool _loaded, _stateOn, _comesBack, _startOffered;
+    /// <summary>Only this PC's own Habblaud, on Node, is opened from here.</summary>
+    private bool CanStart => _origin.IsLoopback && _origin.Port == 4747 && HabblaudClient.NodeLauncher is not null;
     private float _s = 1;
     private DateTime _lastSeen = DateTime.Now;
 
@@ -178,9 +266,55 @@ internal sealed class CentralHabblaudPanel : Panel
         _message.ForeColor = Theme.Modern ? Theme.ModernDim : Theme.TextDim;
         _body.Controls.AddRange([_title, _message, _retry]);
         Controls.Add(_body);
+        Controls.Add(_ask);   // after the body: it takes its strip at the top, the page gets the rest
+        _ask.Put(null);
         _body.Resize += (_, _) => LayoutParts();
-        _retry.Click += (_, _) => _ = ConnectAsync();
-        _switchTimer.Tick += (_, _) => { if (Visible && FindForm() is { WindowState: not FormWindowState.Minimized }) _ = ReadSwitchAsync(); };
+        _retry.Click += async (_, _) =>
+        {
+            // Habblaud on Node stays down until something opens it; the button opens it with its own launcher.
+            if (_startOffered && HabblaudClient.StartNode())
+            {
+                _startOffered = false;
+                ShowState("Ligando o Habblaud", "Isso leva alguns segundos.", busy: true);
+                await Task.Delay(TimeSpan.FromSeconds(6));
+                if (Gone) return;
+            }
+            await ConnectAsync();
+        };
+        _switchTimer.Tick += (_, _) =>
+        {
+            var form = FindForm();
+            // slower while the user is in another window (HabblaudNotices.SwitchInterval).
+            var interval = HabblaudNotices.SwitchInterval(form is not null && ReferenceEquals(Form.ActiveForm, form));
+            if (_switchTimer.Interval != interval) _switchTimer.Interval = interval;
+            if (Visible && form is { WindowState: not FormWindowState.Minimized }) _ = ReadSwitchAsync();
+        };
+    }
+
+    /// <summary>The window the page is in, to read the switch the moment the user leaves it.</summary>
+    private Form? _watchedForm;
+    private void FormLeft(object? sender, EventArgs e) { if (!Gone) _ = ReadSwitchAsync(); }
+
+    protected override void OnParentChanged(EventArgs e)
+    {
+        base.OnParentChanged(e);
+        WatchForm(FindForm());
+    }
+
+    private void WatchForm(Form? form)
+    {
+        if (ReferenceEquals(form, _watchedForm)) return;
+        if (_watchedForm is not null) _watchedForm.Deactivate -= FormLeft;
+        _watchedForm = form;
+        if (form is not null) form.Deactivate += FormLeft;
+    }
+
+    /// <summary>To the tray, or minimized with its tab in front: read once more before it is out of sight.</summary>
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        base.OnVisibleChanged(e);
+        if (Visible) WatchForm(FindForm());
+        else if (!Gone && !_putting) _ = ReadSwitchAsync();
     }
 
     internal void Fit(float scale)
@@ -189,6 +323,7 @@ internal sealed class CentralHabblaudPanel : Panel
         _title.Font = Theme.Font(Theme.Modern ? "display" : "mono", 20f * _s, FontStyle.Bold);
         _message.Font = Theme.Font("mono", 13f * _s);
         _retry.Font = Theme.Font(Theme.Modern ? "display" : "mono", 13.5f * _s, FontStyle.Bold);
+        _ask.Fit(_s);
         LayoutParts();
     }
 
@@ -204,8 +339,12 @@ internal sealed class CentralHabblaudPanel : Panel
     {
         if (!shown) _ = ReadSwitchAsync();   // turned on or off just before leaving
         if (!shown && _view is { } view) view.Visible = false;
-        Visible = shown;
+        _putting = true;
+        try { Visible = shown; }
+        finally { _putting = false; }
     }
+
+    private bool _putting;   // Put already read the switch: the change of Visible does not read it again
 
     private int P(float v) => (int)Math.Round(v * _s);
 
@@ -249,6 +388,8 @@ internal sealed class CentralHabblaudPanel : Panel
     {
         _stateOn = true;
         _comesBack = false;
+        _startOffered = false;
+        _retry.Text = "Tentar de novo";
         _title.Text = title;
         _message.Text = message;
         _title.Visible = _message.Visible = true;
@@ -302,9 +443,12 @@ internal sealed class CentralHabblaudPanel : Panel
             HabblaudClient.Status.DockerClosed => ("O Docker Desktop está fechado", "O Habblaud roda no Docker. Abra o Docker Desktop, espere ele iniciar e tente de novo."),
             HabblaudClient.Status.OtherProgram => ("Outro programa está na porta do Habblaud", $"O que respondeu em {_origin.Authority} não é o Habblaud. Por segurança, a página não foi aberta."),
             HabblaudClient.Status.Exposed => ("O Habblaud está aberto para a rede", "A Central só abre o Habblaud quando ele atende apenas este computador. Volte a porta para 127.0.0.1 e tente de novo."),
-            _ => ("O Habblaud está fora do ar", $"O Docker está aberto, mas o Habblaud não respondeu em {_origin.Authority}. Ele pode estar iniciando ou parado.")
+            _ when CanStart => ("O Habblaud está desligado", "Ele não respondeu neste computador. Clique em Ligar o Habblaud; a Central abre sozinha quando ele estiver pronto."),
+            _ => ("O Habblaud está fora do ar", $"O Habblaud não respondeu em {_origin.Authority}. Ele pode estar iniciando ou parado.")
         };
         ShowState(title, message);
+        _startOffered = status == HabblaudClient.Status.NotAnswering && CanStart;
+        if (_startOffered) _retry.Text = "Ligar o Habblaud";
         // Only a service that was off opens by itself when it answers; a refused address waits for the click.
         _comesBack = status is HabblaudClient.Status.DockerClosed or HabblaudClient.Status.NotAnswering;
     }
@@ -329,15 +473,19 @@ internal sealed class CentralHabblaudPanel : Panel
         try
         {
             if (!CentralT3Discovery.SameOrigin(_origin, core.Source)) return;
-            var on = HabblaudNotices.Switch(await core.ExecuteScriptAsync(HabblaudNotices.ReadSwitch));
-            if (on is { } value && !Gone && generation == _generation) NoticesSwitch?.Invoke(value);
+            // one trip to the page for both answers (they were two scripts at every tick).
+            if (HabblaudNotices.Both(await core.ExecuteScriptAsync(HabblaudNotices.ReadBoth)) is not { } both) return;
+            if (HabblaudNotices.Switch(both.Switch) is { } value && !Gone && generation == _generation) NoticesSwitch?.Invoke(value);
             if (Gone || generation != _generation || Asleep || _view?.CoreWebView2 is not { } page || !CentralT3Discovery.SameOrigin(_origin, page.Source)) return;
-            var sound = await page.ExecuteScriptAsync(HabblaudSound.Read);
-            if (Gone || generation != _generation || Asleep) return;
             HabblaudSound.Send = SendSound;
-            HabblaudSound.Report(sound);
+            HabblaudSound.Report(both.Sound);
+            if (!WatchChosen) return;
+            var chosen = JsonSerializer.Deserialize<string?>(await page.ExecuteScriptAsync(T3Approvals.ReadChosen)) ?? "";
+            if (Gone || generation != _generation || chosen == Chosen) return;
+            Chosen = chosen;
+            ChosenChanged?.Invoke();
         }
-        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException or JsonException) { }
     }
 
     /// <summary>
@@ -359,6 +507,7 @@ internal sealed class CentralHabblaudPanel : Panel
     {
         var generation = ++_generation;
         var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor, Visible = false };
+        view.GotFocus += (_, _) => AppMenu.DismissActiveForWebViewFocus();
         _body.Controls.Add(view);
         _view = view;
         try
@@ -500,7 +649,7 @@ internal sealed class CentralHabblaudPanel : Panel
     protected override void Dispose(bool disposing)
     {
         if (disposing && ReferenceEquals(HabblaudSound.Send?.Target, this)) HabblaudSound.Send = null;
-        if (disposing) { _closing.Cancel(); DropView(); _switchTimer.Dispose(); _closing.Dispose(); }
+        if (disposing) { _closing.Cancel(); WatchForm(null); DropView(); _switchTimer.Dispose(); _closing.Dispose(); }
         base.Dispose(disposing);
     }
 }
@@ -558,10 +707,12 @@ internal sealed class HabblaudButton : Control
         var n => $"{n} agentes precisam de você"
     };
 
-    internal void SetState(bool open, bool front, IReadOnlyList<HabblaudClient.Waiting> waiting, bool reachable)
+    internal void SetState(bool open, bool front, IReadOnlyList<HabblaudClient.Waiting> waiting, bool reachable, bool hasSession = false)
     {
         var who = Who(waiting);
-        var tip = "Habblaud" + (who.Length > 0 ? " · " + who : reachable ? "" : " · fora do ar") + (front ? " · clique para voltar" : open ? " · clique para ver" : " · clique para abrir");
+        var status = !reachable ? " · fora do ar" : !open && hasSession ? " · oculta (sessão ativa)" : "";
+        var action = open ? " · aba visível (clique para ocultar mantendo a sessão)" : " · clique para mostrar a aba";
+        var tip = "Habblaud" + (who.Length > 0 ? " · " + who : status) + action;
         if (tip == _tip && open == _open && front == _front && reachable == _reachable && waiting.Count == _count) return;
         (_open, _front, _reachable, _count, _tip) = (open, front, reachable, waiting.Count, tip);
         AccessibleName = tip;
@@ -585,8 +736,9 @@ internal sealed class HabblaudButton : Control
         var box = new RectangleF((float)Math.Round(4 * _s) + 0.5f, (Height - _tile) / 2f, _tile - 1, _tile - 1);
         Color Tone(Color c)
         {
-            if (_reachable) return c;
-            var v = (int)((0.299f * c.R + 0.587f * c.G + 0.114f * c.B) * (_hot ? 0.9f : 0.62f));
+            if (_reachable && _open) return c;
+            var level = !_reachable ? (_hot ? 0.85f : 0.55f) : (_hot ? 0.9f : 0.62f);
+            var v = (int)((0.299f * c.R + 0.587f * c.G + 0.114f * c.B) * level);
             return Color.FromArgb(v, v, v);
         }
         PaintFigure(g, box, Figure.Length, Tone);
@@ -682,7 +834,7 @@ internal sealed partial class CentralForm
     internal int HabblaudWaitingCount => _habblaudWaiting.Count;
     internal string HabblaudTip => "Habblaud" + (HabblaudButton.Who(_habblaudWaiting) is { Length: > 0 } who ? " · " + who : "");
     internal string HabblaudSpoken => HabblaudButton.Who(_habblaudWaiting) is { Length: > 0 } who ? ", " + who : "";
-    private bool HasHabblaud { get; } = HabblaudClient.Installed;
+    private bool HasHabblaud { get; } = CentralSettings.HabblaudInstalled();
 
     private void SetUpHabblaud()
     {
@@ -690,8 +842,10 @@ internal sealed partial class CentralForm
         if (!HasHabblaud) return;
         Bar.Controls.Add(_habblaudButton);
         _habblaudButton.Click += (_, _) => ToggleHabblaud();
-        FormClosed += (_, _) => { _habblaudClosing.Cancel(); _habblaudTimer?.Dispose(); _habblaud?.Dispose(); };
+        _habblaudButton.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowAgentIconMenu(HabblaudId, _habblaudButton, e.Location); };
+        FormClosed += (_, _) => { HabblaudClient.Looked -= HabblaudLooked; _habblaudClosing.Cancel(); _habblaudTimer?.Dispose(); _habblaud?.Dispose(); };
         if (_settings.Volatile) return;   // a check reads when it wants to
+        HabblaudClient.Looked += HabblaudLooked;
         _habblaudTimer = new System.Windows.Forms.Timer { Interval = 2000 };
         _habblaudTimer.Tick += (_, _) => _ = ReadHabblaudAsync();
         _habblaudTimer.Start();
@@ -707,22 +861,67 @@ internal sealed partial class CentralForm
         {
             var origin = HabblaudOrigin;
             var token = _habblaudClosing.Token;
-            var (up, waiting) = await Task.Run(() => HabblaudClient.WaitingAsync(origin, token));
+            HabblaudClient.Look look;
+            try { look = await HabblaudClient.LookAsync(origin).WaitAsync(token); }
+            catch (OperationCanceledException) { return; }
             if (IsDisposed || token.IsCancellationRequested) return;
-            _habblaudMisses = up ? 0 : _habblaudMisses + 1;
-            _habblaudWaiting = waiting;
-            _habblaudNext = DateTime.Now.AddSeconds(_habblaudMisses < 2 || HabblaudShown ? 3.5 : 30);
-            _habblaud?.Heard(up);
-            PaintHabblaud();
+            HeardHabblaud(look, mine: true);
         }
         finally { _habblaudReading = false; }
     }
+
+    private HabblaudClient.Look? _habblaudLook;
+
+    /// <summary>
+    /// A reading someone else asked for (the tray's notices, every 4 s) serves the Central too: the count
+    /// is as fresh as with its own reading, and its own then only happens when nobody else has read for a while.
+    /// </summary>
+    private void HabblaudLooked(Uri origin, HabblaudClient.Look look)
+    {
+        if (IsDisposed || !IsHandleCreated || _habblaudClosing.IsCancellationRequested) return;
+        try
+        {
+            BeginInvoke(() =>
+            {
+                // Same rule as its own readings: nothing while out of sight, the first tick back catches up.
+                if (IsDisposed || _habblaudClosing.IsCancellationRequested || !Visible || WindowState == FormWindowState.Minimized || origin != HabblaudOrigin) return;
+                if (_habblaudReading) return;   // its own reading is on the way with this very answer (or a newer one)
+                HeardHabblaud(look, mine: false);
+            });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
+    }
+
+    private void HeardHabblaud(HabblaudClient.Look look, bool mine)
+    {
+        if (ReferenceEquals(look, _habblaudLook)) return;   // its own reading also arrives as "someone's": once is enough
+        _habblaudLook = look;
+        // Two misses turn the button grey and close a dead page: they stay as far apart as the Central's own readings
+        // always were, so a miss of someone else's reading right after one of its own is not a second one.
+        var counts = look.Up || HabblaudMissCounts(mine, DateTime.UtcNow - _habblaudMissAt);
+        if (look.Up) _habblaudMisses = 0;
+        else if (counts) { _habblaudMisses++; _habblaudMissAt = DateTime.UtcNow; }
+        _habblaudWaiting = look.Reading?.Who ?? [];
+        ShowApprovals(_approvals);
+        _habblaudNext = DateTime.Now.AddSeconds(HabblaudWait(_habblaudMisses < 2 || HabblaudShown, mine));
+        if (counts) _habblaud?.Heard(look.Up);
+        PaintHabblaud();
+    }
+
+    private DateTime _habblaudMissAt = DateTime.MinValue;
+    internal static bool HabblaudMissCounts(bool mine, TimeSpan sinceLastMiss) => mine || sinceLastMiss >= TimeSpan.FromSeconds(3.5);
+
+    /// <summary>
+    /// Seconds until the Central's own next reading: 3.5 (30 with Habblaud away and its panel closed), as before. After
+    /// a reading that came from someone else at least 5, so whoever reads every 4 s keeps feeding it.
+    /// </summary>
+    internal static double HabblaudWait(bool near, bool mine) => Math.Max(near ? 3.5 : 30, mine ? 0 : 5);
 
     private void PaintHabblaud()
     {
         if (!HasHabblaud || IsDisposed) return;
         // One slow answer does not turn it grey: the page itself only gives up after two.
-        _habblaudButton.SetState(FindPage(HabblaudId) is not null, HabblaudShown, _habblaudWaiting, _habblaudMisses < 2);
+        _habblaudButton.SetState(FindPage(HabblaudId) is not null, HabblaudShown, _habblaudWaiting, _habblaudMisses < 2, _habblaud is { HasPage: true });
         if (_habblaudPainted == _habblaudWaiting.Count) return;
         _habblaudPainted = _habblaudWaiting.Count;
         _strip.Invalidate();
@@ -737,14 +936,13 @@ internal sealed partial class CentralForm
     /// <summary>A click on a notice: Habblaud in front, whatever was there.</summary>
     internal void OpenHabblaud()
     {
-        if (HasHabblaud && !_current.IsHabblaud) Select(FindPage(HabblaudId) ?? AddHabblaudTab());
+        if (HasHabblaud && !_current.IsHabblaud) SetAgentVisible(HabblaudId, true);
     }
 
     private CentralTab AddHabblaudTab()
     {
-        var tab = new CentralTab { Id = HabblaudId, Title = "Habblaud", Closable = true, Accent = Color.FromArgb(120, 160, 240) };
-        var t3 = _tabs.FindIndex(t => t.IsT3);
-        _tabs.Insert(t3 >= 0 ? t3 + 1 : _tabs.FindLastIndex(t => FixedTabs.Any(f => f.Id == t.Id)) + 1, tab);
+        var tab = new CentralTab { Id = HabblaudId, Title = "Habblaud", Closable = false, Accent = Color.FromArgb(120, 160, 240) };
+        _tabs.Insert(SlotFor(HabblaudId), tab);   // its place in the order: after T3 and Orca by default
         _strip.Arrange();
         return tab;
     }
@@ -753,12 +951,7 @@ internal sealed partial class CentralForm
     private CentralTab HabblaudReturn() =>
         (_beforeHabblaud is { } id ? FindPage(id) : null) ?? FindPage(T3Id) ?? _tabs.FirstOrDefault(t => !t.IsHabblaud) ?? _tabs[0];
 
-    internal void ToggleHabblaud()
-    {
-        if (!HasHabblaud) return;
-        if (_current.IsHabblaud) Select(HabblaudReturn());   // the tab stays open and its page alive
-        else Select(FindPage(HabblaudId) ?? AddHabblaudTab());
-    }
+    internal void ToggleHabblaud() => ToggleAgentTab(HabblaudId);
 
     private void ShowHabblaud()
     {
@@ -769,6 +962,7 @@ internal sealed partial class CentralForm
                 ? _profile + "-habblaud" : Path.Combine(ClaudeIntegration.DataDirectory, "central-habblaud")) { Dock = DockStyle.Fill };
             _habblaud.NoticesSwitch += on => HabblaudNoticesSwitch?.Invoke(on);
             _habblaud.PageShown += () => { if (HabblaudShown && ContainsFocus && !_strip.AddressFocused && !_strip.Focused) _habblaud?.FocusPage(); };
+            WireApprovals(_habblaud);
             _host.Controls.Add(_habblaud);
         }
         if (_failure is not null) _host.Controls.Remove(_failure);
@@ -779,6 +973,7 @@ internal sealed partial class CentralForm
         _habblaud.Activate();
         if (!_strip.AddressFocused) _habblaud.FocusPage();   // before T3 goes, or the keyboard would land on some button
         if (_t3Host is not null) _t3Host.Visible = false;
+        if (_orcaHost is not null) _orcaHost.Visible = false;
         foreach (var other in _tabs) if (other.View is { } v) v.Visible = false;
         if (_arsenal?.View is { } arsenal) arsenal.Visible = false;
     }
@@ -788,8 +983,8 @@ internal sealed partial class CentralForm
     /// <summary>Check: the page has the whole area of its tab and T3 is put away behind it.</summary>
     internal bool HabblaudPlaced => HabblaudShown && _habblaud is { Visible: true } p && ReferenceEquals(p.Parent, _host) && p.Bounds == _host.ClientRectangle && _t3Host is not { Visible: true };
     internal string HabblaudBounds => $"painel {_habblaud?.Bounds} página {_host.Bounds} área {DisplayRectangle}";
-    /// <summary>Check: the title's name, the square, the logos and the browser button, in this order, without overlap.</summary>
-    internal bool HabblaudInRow => _habblaudButton.Left >= Bar.TitleEnd() && (_shelf is null || _habblaudButton.Right <= _shelf.Left && _shelf.Right <= _browserButton.Left);
+    /// <summary>Check: the title's name, the grouped agent icons, the divider, the creative logos and Arsenal, without overlap.</summary>
+    internal bool HabblaudInRow => AgentsGroupInRow && (!HasHabblaud || _habblaudButton.Left >= Bar.TitleEnd() && (_shelf is not { Visible: true } || _habblaudButton.Right <= _shelf.Left && _shelf.Right <= _arsenalButton.Left));
 
     private void SleepHabblaud(DateTime now, bool away, TimeSpan awayFor)
     {

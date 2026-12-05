@@ -117,8 +117,26 @@ internal static class PcChecks
             RenderStatus.Write(["--render-status", "teste 1", "done"], status);
             (running, ended) = RenderStatus.Scan(DateTimeOffset.Now, status);
             Check("done encerra e avisa uma vez", running is null && ended.Count == 1 && RenderStatus.Scan(DateTimeOffset.Now, status).Ended.Count == 0);
+
+            // a file that did not change is not opened again; one written again is read on the next look.
+            RenderStatus.Write(["--render-status", "teste 2", "40%", "Outro"], status);
+            foreach (var file in Directory.GetFiles(status, "*.json")) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddSeconds(-30));
+            var reads = RenderStatus.Reads;
+            var look1 = RenderStatus.Scan(DateTimeOffset.Now, status);
+            var look2 = RenderStatus.Scan(DateTimeOffset.Now, status);
+            Check("progresso parado: cada arquivo é aberto uma vez só", RenderStatus.Reads == reads + 2 && look1.Active is { Progress: 0.4, Title: "Outro" } && ReferenceEquals(look1.Active, look2.Active)
+                && look1.Ended.Count == 0 && look2.Ended.Count == 0, $"{RenderStatus.Reads - reads}");
+            RenderStatus.Write(["--render-status", "teste 2", "75%"], status);
+            Check("progresso regravado aparece na leitura seguinte", RenderStatus.Scan(DateTimeOffset.Now, status).Active is { Progress: 0.75, Title: "Outro" });
+            RenderStatus.Write(["--render-status", "teste 2", "done"], status);
+            var look3 = RenderStatus.Scan(DateTimeOffset.Now, status);
+            Check("fim regravado encerra e avisa uma vez", look3.Active is null && look3.Ended.Count == 1 && RenderStatus.Scan(DateTimeOffset.Now, status).Ended.Count == 0);
         }
         finally { try { if (Directory.Exists(status)) Directory.Delete(status, true); } catch (IOException) { } }
+
+        // the server room's window glass, read straight from the pixels, is the rectangle GetPixel found.
+        Check("vidro da sala do computador: leitura direta dá o mesmo retângulo", PcPaint.GlassCheck() is not { } glass || glass.Fast == glass.Slow && !glass.Fast.IsEmpty,
+            PcPaint.GlassCheck() is { } seen ? $"{seen.Fast} / {seen.Slow}" : "sem arte");
 
         var entry = new RenderStatus.Entry { Progress = 0.25, StartedAt = t0, UpdatedAt = t0.AddMinutes(5) };
         var (eta, estimated) = RenderStatus.Eta(entry, t0.AddMinutes(5));
@@ -146,7 +164,7 @@ internal static class PcChecks
         Check("limpeza recusa pasta sem 'lixeira' no nome", DiskCleanup.FolderProblem(folder) is not null);
         Check("limpeza recusa pasta inexistente", DiskCleanup.FolderProblem(Path.Combine(folder, "lixeira-que-nao-existe")) is not null);
         Check("limpeza recusa a pasta do usuário", DiskCleanup.FolderProblem(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)) is not null);
-        var bin = Path.Combine(folder, "selftest LIXEIRA");
+        var bin = Path.Combine(folder, CleanupPlaces.ReviewName);
         var kept = Path.Combine(folder, "selftest-fora-da-lixeira.txt");
         try
         {
@@ -194,6 +212,16 @@ internal static class PcChecks
             log.Add($"info temperatura da CPU: {(pc.CpuTempC is { } c ? $"{c:0.0}°C (zona térmica)" : "indisponível")}");
             log.Add($"info GPU: {(pc.HasGpu ? $"{pc.GpuName ?? "contadores do Windows"} {pc.GpuPercent:0}% {PcText.Temp(pc.GpuTempC)} codificador: {pc.EncoderSessions} sessão(ões)" : "sem leitura")}");
             log.Add($"info atividade de disco: {string.Join(" · ", pc.Disks.Select(d => $"{d.Letter}: {(d.ReadBps is null ? "sem contador" : PcText.Rate(d.IoBps))}"))}");
+            using var measure = new Bitmap(1, 1);
+            using var mg = Graphics.FromImage(measure);
+            foreach (var width in new[] { 222, 276 })
+            {
+                var rect = new RectangleF(8, 8, width, 296);
+                var (cells, font) = PcPaint.PcLayout(rect);
+                Check($"quatro atalhos do Pc dentro do cartão {width}", cells.Length == 4 && cells.All(c => rect.Contains(c) && c.Bottom < Theme.FooterBox(Theme.Lifted(rect)).Top));
+                Check($"rótulos e margens do Pc {width}", cells.Select((c,i) => c.Width >= Theme.TextWidth(mg, PcPaint.PcLabels[i], font) + PcPaint.MacButtonPadding - 0.1f &&
+                    (i == 0 || c.Left - cells[i-1].Right >= 7.9f)).All(ok => ok));
+            }
             using var flyout = new PcFlyout();
             using var card = flyout.Snapshot(pc, monitor.History(), limits);
             card.Save(Path.Combine(folder, "selftest-pc-cartao.png"), ImageFormat.Png);

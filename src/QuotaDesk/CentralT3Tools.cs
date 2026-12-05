@@ -52,7 +52,7 @@ internal sealed partial class CentralT3Host
         core.Settings.IsPasswordAutosaveEnabled = false;
         core.FrameNavigationStarting += (_, e) => { if (!CentralT3Policy.MayFrame(origin, e.Uri)) e.Cancel = true; };
         // Requests to anywhere else are answered "forbidden" without leaving the PC. blob: only from this very origin.
-        // Every source kind (document, shared/service workers), not only the page (Codex review 2). WebSockets and
+        // Every source kind (document, shared/service workers), not only the page. WebSockets and
         // WebRTC are not seen here: CentralT3Policy.BrowserArguments closes them (except other ports of 127.0.0.1).
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += (_, e) =>
@@ -196,6 +196,7 @@ internal sealed partial class CentralT3Host
         if (_viewer is { } shown && !_fetching.Contains(shown)) shown.Dispose();
         // White, the browser's own: files without a background of their own would be dark on dark.
         var view = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.White };
+        view.GotFocus += (_, _) => AppMenu.DismissActiveForWebViewFocus();
         var form = new Form { Text = "T3 Code · arquivo", BackColor = BackColor, Icon = FindForm()?.Icon, StartPosition = FormStartPosition.Manual };
         form.HandleCreated += (_, _) => { var dark = 1; _ = DwmSetWindowAttribute(form.Handle, 20, ref dark, sizeof(int)); };   // dark title bar
         _viewer = form;
@@ -261,7 +262,8 @@ internal sealed partial class CentralT3Host
     [
         ("Recarregar o T3", Reload),
         .. _ready == _generation && _found is not null && _view is not null ? new (string, Action)[] { ("Parear de novo…", PairAgain) } : [],
-        .. File.Exists(CentralT3Discovery.DesktopExe) ? new (string, Action)[] { ("Abrir no app do T3", () => StartDesktop()) } : []
+        .. File.Exists(CentralT3Discovery.DesktopExe) ? new (string, Action)[] { ("Abrir no app do T3", () => StartDesktop()) } : [],
+        .. CentralT3Look.NeedsReapply() && File.Exists(CentralT3Look.ApplyScript) ? new (string, Action)[] { ("Reaplicar estilo no T3…", ReapplyLook) } : []
     ];
 
     internal void Reload()
@@ -275,12 +277,67 @@ internal sealed partial class CentralT3Host
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
+    private static bool IsDesktopRunning()
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(CentralT3Discovery.DesktopExe));
+            var any = procs.Length > 0;
+            foreach (var p in procs) p.Dispose();
+            return any;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception) { return true; }
+    }
+
     private static bool StartDesktop()
     {
         var exe = CentralT3Discovery.DesktopExe;
         if (!File.Exists(exe)) return false;
+        // Reapply safely before launching when T3 is closed and app.asar/server.asar changed (e.g. after an update).
+        if (!IsDesktopRunning() && CentralT3Look.NeedsReapply() && File.Exists(CentralT3Look.ApplyScript))
+        {
+            try
+            {
+                Process.Start(new ProcessStartInfo(CentralT3Look.ApplyScript, "--nao-esperar")
+                {
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                    WorkingDirectory = CentralT3Look.PersonalizationDir
+                })?.Dispose();
+                return true;
+            }
+            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        }
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! })?.Dispose(); return true; }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+    }
+
+    /// <summary>Opens the personalization script only when the user explicitly clicks and confirms closing T3.</summary>
+    internal void ReapplyLook()
+    {
+        if (!File.Exists(CentralT3Look.ApplyScript)) return;
+        var apply = new TaskDialogButton("Reaplicar estilo");
+        var page = new TaskDialogPage
+        {
+            Caption = "Reaplicar estilo no T3 Code",
+            Heading = "Reaplicar a barra lateral e o estilo mobile no T3?",
+            Text = "Após atualizar o T3 Code, o estilo precisa ser reaplicado.\n\n"
+                 + "1. Feche o app do T3 Code por completo (ícone perto do relógio → Quit) antes de continuar, ou aguarde na janela que abrir.\n"
+                 + "2. O script atualiza os arquivos locais e reabre o T3 Code com o estilo preservado."
+        };
+        page.Buttons.Add(apply);
+        page.Buttons.Add(TaskDialogButton.Cancel);
+        page.DefaultButton = TaskDialogButton.Cancel;
+        if (TaskDialog.ShowDialog(this, page) != apply || Gone) return;
+        try
+        {
+            Process.Start(new ProcessStartInfo(CentralT3Look.ApplyScript)
+            {
+                UseShellExecute = true,
+                WorkingDirectory = CentralT3Look.PersonalizationDir
+            })?.Dispose();
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
     /// <summary>

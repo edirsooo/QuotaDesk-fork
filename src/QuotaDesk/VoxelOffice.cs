@@ -20,7 +20,7 @@ internal sealed class VoxelOffice : IDisposable
     /// Screen = top-left, top-right, bottom-left of the monitor glass. Head = top of the hair.
     /// Anchor = where the chair's leftmost wheel touches the floor; AnchorX is that same point inside the sprite canvas.
     /// </summary>
-    /// Scale = size of the character against his art, so all five sit at the same size (see notas do projeto).
+    /// Scale = size of the character against his art, so all five sit at the same size.
     private sealed record Station(string Id, PointF[] Screen, Size ScreenPx, PointF Head, PointF Anchor, int AnchorX, float Scale = 1f);
 
     private static readonly Station[] Stations =
@@ -52,6 +52,23 @@ internal sealed class VoxelOffice : IDisposable
     private int _castVersion = Cast.Version;
     private Bitmap? _base;    // sky + plate, rebuilt only when the sky changes
     private string _baseKey = "";
+    // the light (lamps, dim) each room of the base was drawn with. While it stays, a new sky frame redraws
+    // only the windows: the rest of the plate (two full-size mixes and the pools of light per room) is already there.
+    private readonly (float Lamps, float Dim)[] _baseLight = new (float, float)[Stations.Length];
+    /// <summary>
+    /// Checks only: draw as before (every sky frame redraws the whole base, every paint composes the rooms and
+    /// copies all three), the reference the shortcuts are compared with.
+    /// </summary>
+    internal bool WholeBaseAlways { get; set; }
+    /// <summary>Checks only: how many times the whole base was drawn, and how many times only its windows.</summary>
+    internal (int Whole, int Windows) BaseDraws { get; private set; }
+    // what the frame in _frame was composed for. Rooms beside their cards are painted one column at a time,
+    // and every one of those paints asked for the whole office again: within the same tick only the copy is repeated.
+    private (int Frame, SkyState Sky, int Hidden, int Cast, bool Modern, long? Clock, object? Forced, string? Idle, bool Cats)? _composedFor;
+    private AgentStatus[] _composedAgents = [];
+    private long _composedAt;
+    /// <summary>Checks only: how many times the three rooms were composed.</summary>
+    internal int Composed { get; private set; }
 
     /// <summary>Previews only: pins the idle pose ("coffee", "sip", "sleep" or "stretch").</summary>
     internal static string? ForcedIdlePose { get; set; }
@@ -150,7 +167,18 @@ internal sealed class VoxelOffice : IDisposable
         if (baseKey != _baseKey)
         {
             using var gb = Graphics.FromImage(_base!);
-            gb.Clear(Color.FromArgb(8, 10, 18));
+            // the sky only shows through the windows. With every room's light as it was, the same drawing
+            // is repeated clipped to each window (a little larger than the glass, in whole pixels): pixel for pixel
+            // what the whole redraw gives there, and the rest of the base is already right.
+            var whole = WholeBaseAlways || _baseKey.Length == 0;
+            for (var w = 0; w < Stations.Length && !whole; w++)
+            {
+                var light = RoomPeriod.Sky(Stations[w].Id, sky);
+                whole = (RoomLight.Lamps(light), RoomLight.Dim(light)) != _baseLight[w];
+            }
+            if (whole) gb.Clear(Color.FromArgb(8, 10, 18));
+            BaseDraws = whole ? (BaseDraws.Whole + 1, BaseDraws.Windows) : (BaseDraws.Whole, BaseDraws.Windows + 1);
+            _composedFor = null;
             gb.SmoothingMode = SmoothingMode.None;
             // Each desk is its own room, in its own part of the world (RoomPeriod): its third of the plate gets its
             // own sky, and its lamps follow that sky (RoomLight). The darker rooms get their lamplight on top (RoomGlow).
@@ -160,7 +188,15 @@ internal sealed class VoxelOffice : IDisposable
                 var roomSky = RoomPeriod.Sky(id, sky);
                 var left = (int)Math.Round(w * width / 3f);
                 var third = new Rectangle(left, 0, (int)Math.Round((w + 1) * width / 3f) - left, height);
+                if (!whole)
+                {
+                    var glass = Windows[w];
+                    third.Intersect(Rectangle.FromLTRB((int)Math.Floor(glass.Left * kx) - 2, (int)Math.Floor(glass.Top * ky) - 2,
+                        (int)Math.Ceiling(glass.Right * kx) + 2, (int)Math.Ceiling(glass.Bottom * ky) + 2));
+                }
                 gb.SetClip(third);
+                if (!whole) gb.Clear(Color.FromArgb(8, 10, 18));   // Clear keeps to the clip
+                _baseLight[w] = (RoomLight.Lamps(roomSky), RoomLight.Dim(roomSky));
                 gb.ScaleTransform(kx, ky);
                 DrawSky(gb, Windows[w], roomSky, skyFrame, RoomPeriod.Celestial(id), seed: w);
                 gb.ResetTransform();
@@ -174,8 +210,19 @@ internal sealed class VoxelOffice : IDisposable
             _baseKey = baseKey;
         }
 
+        // the same frame of the same data, asked again within a moment (the next column of rooms of the
+        // same tick): what is in _frame is still it. Anything else composes as before.
+        var hidden = 0;
+        if (blocks is { Length: 3 })
+            for (var i = 0; i < 3; i++) if (blocks[i].IsEmpty) hidden |= 1 << i;
+        var composing = (frame, sky, hidden, Cast.Version, Theme.Modern, AnimClock.Fixed, (object?)ForcedPoseFor, ForcedIdlePose, RoomCats.ForceMoving);
+        var ticks = Environment.TickCount64;
+        var same = !WholeBaseAlways && _composedFor is { } last && last.Equals(composing) && ticks - _composedAt is >= 0 and < 100 && _composedAgents.Length == agents.Count;
+        for (var i = 0; same && i < agents.Count; i++) same = ReferenceEquals(_composedAgents[i], agents[i]);   // the records themselves: a list filled again counts as new
+        if (!same)
         using (var gf = Graphics.FromImage(_frame!))
         {
+            Composed++;
             gf.CompositingMode = CompositingMode.SourceCopy;
             gf.DrawImage(_base!, new Rectangle(0, 0, _base!.Width, _base.Height));
             gf.CompositingMode = CompositingMode.SourceOver;
@@ -220,6 +267,7 @@ internal sealed class VoxelOffice : IDisposable
                 if (pose.StartsWith("nosig", StringComparison.Ordinal)) DrawNoSignal(gf, station.Head.X - 78, station.Head.Y - 14, frame + i * 3);
             }
         }
+        if (!same) (_composedFor, _composedAt, _composedAgents) = (composing, ticks, [.. agents]);
 
         var state = g.Save();
         g.ResetTransform();
@@ -240,7 +288,9 @@ internal sealed class VoxelOffice : IDisposable
                 var right = (int)Math.Round(b.Right * scale + offsetX);
                 var top = (int)Math.Round(b.Y * scale + offsetY);
                 var bottom = (int)Math.Round(b.Bottom * scale + offsetY);
-                g.DrawImage(_frame, new Rectangle(left, top, right - left, bottom - top), i * third, 0, third, _frame.Height, GraphicsUnit.Pixel, wrap);
+                var room = new Rectangle(left, top, right - left, bottom - top);
+                if (!WholeBaseAlways && !g.IsVisible(room)) continue;   // outside what is being painted (another column of rooms)
+                g.DrawImage(_frame, room, i * third, 0, third, _frame.Height, GraphicsUnit.Pixel, wrap);
             }
         }
         else
@@ -356,6 +406,7 @@ internal sealed class VoxelOffice : IDisposable
         _base?.Dispose();
         _base = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
         _baseKey = "";
+        _composedFor = null;
         var assembly = Assembly.GetExecutingAssembly();
         var name = assembly.GetManifestResourceNames().First(n => n.EndsWith("voxel-office.png", StringComparison.OrdinalIgnoreCase));
         using (var stream = Cast.Open(assembly, name))
@@ -695,10 +746,106 @@ internal sealed class VoxelOffice : IDisposable
         _frame?.Dispose(); _frame = null;
         _base?.Dispose(); _base = null;
         _baseKey = "";
+        _composedFor = null;
         for (var i = 0; i < _screens.Length; i++) { _screens[i]?.Dispose(); _screens[i] = null; }
         foreach (var sprite in _sprites.Values) sprite.Dispose();
         _sprites.Clear();
     }
 
     public void Dispose() => ReleaseBuffers();
+
+    /// <summary>
+    /// Checks: the base that redraws only its windows, and the frame composed once for the columns of one
+    /// tick, give the very pixels of the office that redraws everything every time. Nothing to check without the art.
+    /// </summary>
+    internal static List<(string Name, bool Ok)> Checks()
+    {
+        var results = new List<(string, bool)>();
+        var at = DateTimeOffset.Now;
+        AgentStatus Agent(string id, ActivityState state) => new(id, id, state, false, "", "", new ProviderSnapshot(id, [], at));
+        IReadOnlyList<AgentStatus> agents = [Agent("codex", ActivityState.Working), Agent("claude", ActivityState.Idle), Agent("antigravity", ActivityState.Waiting)];
+        if (!Supports(agents)) return results;
+        var kept = (AnimClock.Fixed, ForcedIdlePose, ForcedPoseFor);
+        (AnimClock.Fixed, ForcedIdlePose, ForcedPoseFor) = (1000, "coffee", null);
+        try
+        {
+            var settings = new AppSettings();
+            static int Differ(Bitmap a, Bitmap b)
+            {
+                var area = new Rectangle(0, 0, a.Width, a.Height);
+                var (da, db) = (a.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb), b.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb));
+                try
+                {
+                    var (rowA, rowB, count) = (new int[a.Width], new int[a.Width], 0);
+                    for (var y = 0; y < a.Height; y++)
+                    {
+                        System.Runtime.InteropServices.Marshal.Copy(da.Scan0 + y * da.Stride, rowA, 0, a.Width);
+                        System.Runtime.InteropServices.Marshal.Copy(db.Scan0 + y * db.Stride, rowB, 0, a.Width);
+                        for (var x = 0; x < a.Width; x++) if (rowA[x] != rowB[x]) count++;
+                    }
+                    return count;
+                }
+                finally { a.UnlockBits(da); b.UnlockBits(db); }
+            }
+            static void Paint(VoxelOffice office, Bitmap into, IReadOnlyList<AgentStatus> who, int frame, SkyState sky, float zoom, bool rooms)
+            {
+                using var g = Graphics.FromImage(into);
+                g.Clear(Color.Black);
+                g.ScaleTransform(zoom, zoom);
+                var third = LogicalW / 3;
+                // As the panel asks for it: the three rooms side by side, or each in a block of its own, a little narrower.
+                office.Render(g, new RectangleF(0, 0, LogicalW, LogicalH), who, frame, sky,
+                    rooms ? [new RectangleF(1, 0, third - 6, LogicalH), new RectangleF(third + 3, 0, third - 6, LogicalH), new RectangleF(2 * third + 5, 0, third - 6, LogicalH)] : null);
+            }
+            using var quick = new VoxelOffice();
+            using var whole = new VoxelOffice { WholeBaseAlways = true };
+            var (differ, frames, reused, again) = (0, 0, false, true);
+            foreach (var zoom in new[] { 1f, 1.372f, 0.75f })
+            {
+                using var a = new Bitmap((int)Math.Round(LogicalW * zoom), (int)Math.Round(LogicalH * zoom), PixelFormat.Format32bppPArgb);
+                using var b = new Bitmap(a.Width, a.Height, PixelFormat.Format32bppPArgb);
+                void Both(int frame, SkyState sky, bool rooms)
+                {
+                    Paint(quick, a, agents, frame, sky, zoom, rooms);
+                    Paint(whole, b, agents, frame, sky, zoom, rooms);
+                    differ += Differ(a, b);
+                    frames++;
+                }
+                foreach (var (hour, weather) in new[] { (13.0, Weather.Clear), (13.0, Weather.Rain), (15.5, Weather.Storm), (10.0, Weather.Snow), (9.0, Weather.PartlyCloudy), (18.4, Weather.Clear), (23.0, Weather.Clear), (22.0, Weather.Drizzle), (7.5, Weather.Fog) })
+                {
+                    var sky = SkyService.Compute(DateTime.Today.AddHours(hour), settings, null, weather);
+                    for (var frame = 0; frame < 18; frame++) Both(frame, sky, rooms: frame % 2 == 1);
+                }
+                if (zoom != 1.372f) continue;
+                // The day going by: the sky always moves, the light of each room only now and then.
+                for (var minute = 0; minute < 24 * 60; minute += 11)
+                    Both(minute, SkyService.Compute(DateTime.Today.AddMinutes(minute), settings, null, Weather.PartlyCloudy), rooms: true);
+
+                // The same frame asked again at once (the next column of rooms) is not composed again; anything else is.
+                var noon = SkyService.Compute(DateTime.Today.AddHours(12), settings, null, Weather.Clear);
+                for (var attempt = 0; attempt < 4 && !reused; attempt++)   // "at once" is 100 ms: a busy computer gets more tries
+                {
+                    Paint(quick, a, agents, 900 + attempt, noon, zoom, rooms: true);
+                    var composed = quick.Composed;
+                    Paint(quick, a, agents, 900 + attempt, noon, zoom, rooms: true);
+                    reused = quick.Composed == composed;
+                    Paint(whole, b, agents, 900 + attempt, noon, zoom, rooms: true);
+                    differ += Differ(a, b);
+                }
+                var before = quick.Composed;
+                Paint(quick, a, agents, 950, noon, zoom, rooms: true);
+                Paint(quick, a, agents, 951, noon, zoom, rooms: true);
+                IReadOnlyList<AgentStatus> others = [Agent("codex", ActivityState.Idle), agents[1], agents[2]];
+                Paint(quick, a, others, 951, noon, zoom, rooms: true);
+                Paint(quick, a, others, 951, SkyService.Compute(DateTime.Today.AddHours(12), settings, null, Weather.Rain), zoom, rooms: true);
+                again = quick.Composed == before + 4;
+            }
+            results.Add(("escritório: redesenhar só as janelas dá os mesmos pixels do redesenho inteiro", differ == 0 && frames > 0));
+            results.Add(("escritório: com o céu andando, a base refaz só as janelas", quick.BaseDraws.Windows > 0 && whole.BaseDraws.Windows == 0));
+            results.Add(("escritório: o mesmo quadro pedido de novo em seguida não é composto outra vez", reused));
+            results.Add(("escritório: outro quadro, outro estado ou outro céu compõem de novo", again));
+        }
+        finally { (AnimClock.Fixed, ForcedIdlePose, ForcedPoseFor) = kept; }
+        return results;
+    }
 }

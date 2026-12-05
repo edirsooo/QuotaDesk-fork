@@ -7,8 +7,20 @@ namespace AIUsageMonitor;
 /// </summary>
 internal static class CardCatalog
 {
-    /// <summary>Every card, in the default order.</summary>
-    public static readonly IReadOnlyList<string> All = ["codex", "claude", "antigravity", "creative", "todo", "pc"];
+    private static readonly IReadOnlyList<string> Six = ["codex", "claude", "antigravity", "creative", "todo", "pc"];
+    private static readonly IReadOnlyList<string> Seven = [.. Six, "mac"];
+    /// <summary>Every card, in the default order. the Mac's only where there is one (MacConfig.Present).</summary>
+    public static IReadOnlyList<string> All => MacOn ? Seven : Six;
+    /// <summary>This computer reaches a Mac: its card exists (set before <see cref="Load"/>).</summary>
+    public static bool MacOn { get; private set; }
+
+    public static void SetMac(bool on)
+    {
+        if (MacOn == on) return;
+        MacOn = on;
+        Version++;
+        Changed?.Invoke();
+    }
 
     public const string LastOneHint = "Deixe pelo menos um cartão visível";
     public const string DragHint = "Você também pode arrastar os cartões direto na tela para mudar a ordem.";
@@ -23,6 +35,7 @@ internal static class CardCatalog
         "creative" => "Criativos",
         "todo" => "Rotina",
         "pc" => pcName is { Length: > 0 } name && name != "PC" ? name : "Computador",
+        "mac" => MacConfig.Name,
         _ => id
     };
 
@@ -56,7 +69,7 @@ internal static class CardCatalog
     /// <summary>All six cards in the order in use.</summary>
     public static List<string> Order => Normalize(_order);
     public static bool IsHidden(string id) => _hidden.Contains(id);
-    public static bool IsAvailable(string id) => id switch { "todo" => TodoOn, "pc" => PcOn, _ => true };
+    public static bool IsAvailable(string id) => id switch { "todo" => TodoOn, "pc" => PcOn, "mac" => MacOn, _ => true };
     /// <summary>The available cards that are not hidden; with none left, every available one: the screen is never empty.</summary>
     public static List<string> EffectiveVisibleIds(IEnumerable<string> availableIds, IEnumerable<string>? hidden)
     {

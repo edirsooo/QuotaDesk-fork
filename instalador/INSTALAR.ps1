@@ -59,7 +59,7 @@ try {
         }
         throw
     }
-    # 22/11/2026: prévias dos vídeos do Arsenal ficam ao lado do app (fora da pasta trocada nas atualizações).
+    # Prévias dos vídeos do Arsenal ficam ao lado do app (fora da pasta trocada nas atualizações).
     $previasSrc = Join-Path $package 'QuotaDesk-previas'
     if (Test-Path -LiteralPath $previasSrc) {
         $previas = Full (Join-Path $parent 'QuotaDesk-previas')

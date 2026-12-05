@@ -72,7 +72,7 @@ internal sealed class KeyPrompt : DarkForm
         LinkLabel Link(string text, string page, int left)
         {
             var link = new LinkLabel { Text = text, Bounds = new Rectangle(left, 126, 214, 24), LinkColor = Theme.Cyan, ActiveLinkColor = Theme.Text, Font = Theme.Font("ui", 9.5f) };
-            link.LinkClicked += (_, _) => SupporterLinks.OpenUrl(page);
+            link.LinkClicked += (_, _) => LinkOpener.OpenUrl(page);
             return link;
         }
         var claude = Link("Criar chave do Claude", "https://console.anthropic.com/settings/keys", id == "codex" ? 246 : 20);

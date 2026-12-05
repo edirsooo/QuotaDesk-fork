@@ -14,7 +14,7 @@ namespace AIUsageMonitor;
 /// </summary>
 internal static class DiskCleanup
 {
-    public const string DefaultFolder = @"C:\LIXEIRA do QuotaDesk";
+    public static string DefaultFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIUsageMonitor", CleanupPlaces.ReviewName);
     public static string InstructionsPath => Path.Combine(ClaudeIntegration.DataDirectory, "limpeza-instrucoes.md");
 
     private static int _busy;
@@ -38,8 +38,8 @@ internal static class DiskCleanup
         catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) { return "Caminho inválido."; }
         if (!Directory.Exists(full)) return $"A pasta não existe: {full}";
         if (Path.GetPathRoot(full)?.TrimEnd('\\') == full) return "A pasta de lixeira não pode ser a raiz de um disco.";
-        if (!Path.GetFileName(full).Contains("lixeira", StringComparison.OrdinalIgnoreCase))
-            return "Por segurança, só é esvaziada uma pasta com \"lixeira\" no nome.";
+        if (!Path.GetFileName(full).Contains("lixeira", StringComparison.OrdinalIgnoreCase) && !Path.GetFileName(full).Equals(CleanupPlaces.ReviewName, StringComparison.OrdinalIgnoreCase))
+            return "Por segurança, só é esvaziada uma pasta chamada QuotaDesk-Revisao ou com \"lixeira\" no nome.";
         foreach (var special in new[] { Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.MyDocuments, Environment.SpecialFolder.Desktop })
         {
             var path = Environment.GetFolderPath(special).TrimEnd('\\');
@@ -200,8 +200,8 @@ internal static class DiskCleanup
                     var dir = new DirectoryInfo(path);
                     if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint) || dir.EnumerateFileSystemInfos().Any()) continue;   // something new is in it: it stays
                     if (measuredDir.Id is not { } fid) { Keep(path); continue; }
-                    // Same handle for the check and the removal, the measured folder and the measured folders above it
-                    //. Windows refuses to remove a folder that is not empty, so a file
+                    // Same handle for the check and the removal, the measured folder and the measured folders above it.
+                    // Windows refuses to remove a folder that is not empty, so a file
                     // that arrives meanwhile keeps it.
                     var outcome = DeleteByHandle(path, directory: true, h => !File.GetAttributes(h).HasFlag(FileAttributes.ReparsePoint) && ReadId(h) == fid && AboveOk(path),
                         clearReadOnly: dir.Attributes.HasFlag(FileAttributes.ReadOnly));
@@ -725,39 +725,14 @@ internal static class DiskCleanup
         try { if (File.Exists(path) && File.ReadLines(path).FirstOrDefault() == mark) return path; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var drive = Path.GetPathRoot(folder) ?? @"E:\";
+        var drive = Path.GetPathRoot(folder) ?? throw new IOException("Pasta sem volume.");
         File.WriteAllText(path, mark + Environment.NewLine + $"""
             # Varredura de limpeza do disco {drive.TrimEnd('\\')}
 
-            Pedido feito pelo botão de varredura do QuotaDesk. Objetivo: encontrar, no disco `{drive}`, material gerado que
-            não é mais usado e levá-lo para a pasta de revisão `{folder}`, de onde o dono do computador apaga.
-
-            ## Regras
-            - **Nunca apague nada.** Apenas mova para `{folder}\<AAAA-MM-DD>\`, preservando o caminho relativo ao disco.
-            - Para cada item movido, acrescente uma linha em `{folder}\<AAAA-MM-DD>\_O QUE ESTÁ AQUI.txt`:
-              caminho relativo, o que é e por que pode ser apagado.
-            - **Primeiro liste, depois mova.** Mostre a lista do que pretende mover (caminho, tamanho, motivo) e espere a
-              aprovação de quem pediu. Sem aprovação, não mova.
-            - Na dúvida, não mova: coloque em uma lista separada "em dúvida" e pergunte.
-
-            ## O que procurar
-            - Renders, prévias e rascunhos superados por uma versão mais nova do mesmo vídeo.
-            - Pastas de trabalho de render (`_render_*`, segmentos, caches, quadros temporários) de vídeos já entregues.
-            - Versões antigas, cópias de segurança de sessões anteriores, pastas `_lixo`, `backup-*` e `app-previous-*` antigas.
-            - Logs, scripts avulsos de uso único e arquivos temporários esquecidos.
-            - Downloads duplicados ou instaladores já usados.
-
-            ## O que não tocar
-            - Entregas finais, materiais de clientes, brutos de gravação, assets, fontes, músicas e efeitos sonoros.
-            - Qualquer coisa referenciada por um projeto em andamento, por um `AGENTS.md`/`CLAUDE.md` ou pela documentação do projeto.
-            - Pastas de sistema, `$RECYCLE.BIN`, `System Volume Information` e a própria pasta de revisão.
-            - Arquivos modificados nos últimos 3 dias, salvo se for claramente uma sobra de render.
-
-            ## Como trabalhar
-            1. Meça as maiores pastas do disco para saber onde vale a pena olhar.
-            2. Siga as regras de cada projeto (`AGENTS.md`, `CLAUDE.md`, `LEIA-ME`) antes de classificar algo como sobra.
-            3. Apresente a lista com o total em GB e espere a resposta.
-            4. Depois de mover, informe o total liberado para revisão. A pasta é esvaziada pelo botão da lixeira do QuotaDesk.
+            Liste arquivos temporários sem uso no disco {drive}. Indique caminho, tamanho e motivo.
+            Preserve arquivos recentes, documentos, pastas de sistema e arquivos em uso. Ignore itens duvidosos.
+            Aguarde aprovação da seleção e mova somente os itens aprovados para {folder} em uma subpasta datada.
+            Preserve os caminhos relativos e registre origem e destino em LEIA-ME.txt. Não exclua arquivos.
             """);
         return path;
     }
@@ -780,7 +755,7 @@ internal static class DiskCleanup
     internal static string WriteLauncher(string claude, string folder)
     {
         var instructions = EnsureInstructions(folder);
-        var drive = Path.GetPathRoot(Path.GetFullPath(folder)) ?? @"E:\";
+        var drive = Path.GetPathRoot(Path.GetFullPath(folder)) ?? throw new IOException("Pasta sem volume.");
         var path = Path.Combine(Path.GetDirectoryName(instructions)!, "varredura.cmd");
         // The request only points at the file: no quoting trouble, and the user can edit the rules there.
         var prompt = $"Leia o arquivo {instructions} e execute a varredura de limpeza descrita nele.";

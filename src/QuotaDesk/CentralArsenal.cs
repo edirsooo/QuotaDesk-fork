@@ -30,13 +30,11 @@ internal sealed record ArsenalItem(
 /// - Built-in catalog, in the builds that carry one.
 /// - Local skills, prompts and instructions discovered automatically from the user's computer
 ///   (~/.claude/skills, ~/.gemini/config/skills, ~/.codex/skills, CLAUDE.md, AGENTS.md, and configured workspaces).
-/// - Remote catalog synced from Supabase (for Pro supporters) cached in %LOCALAPPDATA%\AIUsageMonitor\arsenal-cache.json.
 /// - Optional user custom items in %LOCALAPPDATA%\AIUsageMonitor\arsenal-local.json (never overwritten by sync).
 /// </summary>
 internal static class CentralArsenal
 {
     internal static string? LocalPathOverrideForTests { get; set; }
-    private static string CachePath => Path.Combine(ClaudeIntegration.DataDirectory, "arsenal-cache.json");
     private static string LocalPath => LocalPathOverrideForTests ?? Path.Combine(ClaudeIntegration.DataDirectory, "arsenal-local.json");
     private static string CustomDir => Path.Combine(ClaudeIntegration.DataDirectory, "arsenal");
 
@@ -167,7 +165,7 @@ internal static class CentralArsenal
                         var slug = "doc-" + Slugify(Path.GetFileName(r.TrimEnd('\\'))) + "-" + Slugify(baseName);
                         if (found.ContainsKey(slug)) continue;
                         var isPrompt = baseName.StartsWith("PROMPT", StringComparison.OrdinalIgnoreCase);
-                        if (ParseGenericMarkdown(slug, file, isPrompt ? "Mesa de Equipe" : "Instruções & Sistema", "instalado", isPrompt ? "prompt" : "instrucao") is { } item)
+                        if (ParseGenericMarkdown(slug, file, isPrompt ? "Trabalho em Equipe" : "Instruções & Sistema", "instalado", isPrompt ? "prompt" : "instrucao") is { } item)
                             found[slug] = item;
                     }
                 }
@@ -378,8 +376,8 @@ internal static class CentralArsenal
     private static readonly object LocalLock = new();
 
     /// <summary>
-    /// Adds an item to arsenal-local.json and returns the slug it got: a slug already in use gets "-2", "-3"…
-    ///. the file is edited in place, never rebuilt from a failed read: if it exists but cannot
+    /// Adds an item to arsenal-local.json and returns the slug it got: a slug already in use gets "-2", "-3"….
+    /// The file is edited in place, never rebuilt from a failed read: if it exists but cannot
     /// be read or is not a valid catalog, nothing is written, the file stays as it is (a copy is kept next to it when it
     /// is invalid) and an IOException with a clear message is thrown. Entries the reader skips are kept as they are.
     /// Runs off the UI thread; calls are serialized.
@@ -405,13 +403,13 @@ internal static class CentralArsenal
 
             if (missing)
             {
-                // (item 23): only explicit FileNotFoundException/missing path creates a new catalog.
+                // Only explicit FileNotFoundException/missing path creates a new catalog.
                 list = new JsonArray();
                 root = new JsonObject { ["itens"] = list };
             }
             else
             {
-                // (item 23): an existing empty file is NOT treated as an empty new catalog — preserve original and refuse.
+                // An existing empty file is NOT treated as an empty new catalog — preserve original and refuse.
                 JsonNode? parsed = null;
                 if (!string.IsNullOrWhiteSpace(raw))
                 {
@@ -452,40 +450,14 @@ internal static class CentralArsenal
         }
     }
 
-    /// <summary>Reloads the catalog and, in the paid editions, refreshes the cloud cache. Ok is false when the cloud
-    /// part failed: the previous cache stays on disk and the status says why.</summary>
+    /// <summary>Reloads the local and built-in Arsenal catalog.</summary>
     public static async Task<(IReadOnlyList<ArsenalItem> Items, string Status, bool Ok)> SyncAsync()
     {
-#if PRO || SALE
-        var (json, err) = await License.FetchArsenalAsync().ConfigureAwait(false);
-        if (json is { Length: > 0 })
-        {
-            try
-            {
-                // Only a catalog that parses replaces the cache; a broken answer keeps the last good one.
-                using (JsonDocument.Parse(json)) { }
-                Directory.CreateDirectory(ClaudeIntegration.DataDirectory);
-                var temp = CachePath + "." + Environment.ProcessId + ".tmp";
-                File.WriteAllText(temp, json);
-                File.Move(temp, CachePath, overwrite: true);
-                var all = LoadAll();
-                return (all, $"Sincronizado com a nuvem ({all.Count} itens ativos).", true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
-            {
-                return (LoadAll(), "Nuvem não atualizada (cópia anterior mantida): " + ex.Message, false);
-            }
-        }
-        var fallback = LoadAll();
-        var reason = (string.IsNullOrWhiteSpace(err) ? "a nuvem não respondeu" : err.Trim()).TrimEnd('.') + ".";
-        return (fallback, $"Nuvem não atualizada: {reason} Mostrando {fallback.Count} itens locais e do catálogo padrão.", false);
-#else
         await Task.CompletedTask;
         try { Directory.CreateDirectory(ClaudeIntegration.DataDirectory); if (SyncedForTests is null) File.WriteAllText(SyncedMark, "1"); else SyncedForTests = true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (LoadAll(), "Não deu para sincronizar: " + ex.Message, false); }
         var all = LoadAll();
         return (all, $"Catálogo atualizado: {all.Count} prompts, skills e instruções prontos.", true);
-#endif
     }
 
     internal static string ExportPath(ArsenalItem item, string folder)
@@ -525,7 +497,7 @@ internal static class CentralArsenal
         "short" when IsSkillLike(item) =>
             $"Use a skill /{item.Slug} ({item.Titulo}){(item.Resumo.Length > 0 ? " — " + item.Resumo : "")}\n\nPedido: ",
         "pilot" when item.Tipo == "video" =>
-            $"Use a skill /{item.Slug} ({item.Titulo}) para gerar uma prévia piloto curta de 10 segundos demonstrando fielmente a estética deste estilo e salve em Sistema\\{item.Slug}\\piloto-10s.mp4.",
+            $"Gere uma prévia curta de {item.Titulo} (/{item.Slug}) e salve o vídeo na pasta escolhida pela pessoa.",
         "slug" => IsSkillLike(item) ? "/" + item.Slug : item.Slug,
         _ => null,
     };
@@ -590,7 +562,7 @@ internal sealed partial class CentralForm
         core.Navigate("https://central.quotadesk/central/arsenal.html");
     }
 
-    // the page only names an item (slug) and an action; the text, path and file always come from the
+    // The page only names an item (slug) and an action; the text, path and file always come from the
     // catalog this form last sent, and only for the item the page says it is showing.
     private readonly Dictionary<string, ArsenalItem> _arsenalItems = new(StringComparer.OrdinalIgnoreCase);
     // each item carries a revision (hash of everything the page shows). The page says which slug AND which
@@ -617,11 +589,11 @@ internal sealed partial class CentralForm
     private const string ArsenalChanged = "O item mudou; abra de novo.";
 
     private sealed record ArsenalBatch(IReadOnlyList<ArsenalItem> Items, IReadOnlyDictionary<string, string> Revs, string WireJson);
-    private sealed record ArsenalLogos(string Claude, string Codex);
+    private sealed record ArsenalLogos(string Claude, string Codex, bool Chats);
     private ArsenalLogos? _arsenalLogos;
 
     private ArsenalLogos EnsureArsenalLogos() =>
-        _arsenalLogos ??= new(LogoUrl("claude-logo.png"), LogoUrl("codex-logo.png"));
+        _arsenalLogos ??= new(LogoUrl("claude-logo.png"), LogoUrl("codex-logo.png"), !_settings.T3Adopted);
 
     /// <summary>Hashes every item and serializes the WebView2 payload off the UI thread.</summary>
     private static ArsenalBatch PrepareArsenal(IReadOnlyList<ArsenalItem> items, string status, ArsenalLogos logos)
@@ -632,7 +604,7 @@ internal sealed partial class CentralForm
         {
             t = "items",
             status,
-            logos = new { claude = logos.Claude, codex = logos.Codex },
+            logos = new { claude = logos.Claude, codex = logos.Codex, chats = logos.Chats },   // chats: false with T3, there is no chat tab here to receive the text
             items = items.Select(i => new
             {
                 slug = i.Slug,
@@ -789,7 +761,7 @@ internal sealed partial class CentralForm
                     var slug = "meu-" + new string(titulo.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : '-').ToArray()).Trim('-');
                     if (slug.Length < 6) slug = "meu-" + Guid.NewGuid().ToString("N")[..8];
                     // A new item never replaces an older one with the same title: SaveLocalItem adds "-2", "-3"….
-                    // (item 24): chained worker queue serializes disk write -> LoadAll -> wire prep off UI; Reply(req) preserved.
+                    // Chained worker queue serializes disk write -> LoadAll -> wire prep off UI; Reply(req) preserved.
                     var draft = new ArsenalItem(slug, tipo, cat, titulo, resumo, conteudo, ["meu"], 1, "meu");
                     var seq = Interlocked.Increment(ref _arsenalLoadSeq);
                     var logos = EnsureArsenalLogos();
@@ -832,7 +804,7 @@ internal sealed partial class CentralForm
                     var target = Str("target") ?? "";
                     var item = ShownArsenalItem(Str("slug"), Str("rev"), out var refusal);
                     var text = item is null ? null : CentralArsenal.BuildPayload(item, Str("mode") ?? "full");
-                    if (!ArsenalTargets.Contains(target) || item is null || text is not { Length: > 0 })
+                    if (_settings.T3Adopted || !ArsenalTargets.Contains(target) || item is null || text is not { Length: > 0 })
                     {
                         Reply(false, refusal);
                         break;

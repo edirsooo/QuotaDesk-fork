@@ -1,0 +1,58 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Microsoft.Web.WebView2.Core;
+
+namespace AIUsageMonitor;
+
+/// <summary>
+/// The T3 on the Mac dressed like the T3 on this PC: before each load of the "T3 Mac" tab, its
+/// page gets this PC's sidebar sheet (CentralT3Look), T3's interface preferences (client-settings.json, without what
+/// belongs to one window: CentralT3Sync.Apart) and the theme and sidebar keys (the newest of the app's and the Central's
+/// sincronia files). This PC is the model: what is changed on the Mac's page lasts until the next load. Only T3's own
+/// localStorage keys and a style sheet, only on the Mac's origin; nothing here reads or writes a session or a cookie.
+/// Server settings are configured separately.
+/// </summary>
+internal static class CentralT3Mac
+{
+    internal static string Script(Uri origin, string? settingsFile, string? appSide, string? centralSide)
+    {
+        string? prefs = null;
+        try { if (settingsFile is not null && File.Exists(settingsFile)) prefs = CentralT3Sync.ForPage(File.ReadAllText(settingsFile)); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        var theme = new Dictionary<string, CentralT3Sync.Entry>();
+        foreach (var file in new[] { appSide, centralSide })
+        {
+            string? text = null;
+            try { if (file is not null && File.Exists(file)) text = File.ReadAllText(file); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            foreach (var (key, entry) in CentralT3Sync.Read(text))
+                if (!theme.TryGetValue(key, out var known) || entry.Time > known.Time) theme[key] = entry;
+        }
+        var values = theme.ToDictionary(p => p.Key, p => p.Value.Value);
+        return "(()=>{try{if(window.top!==window||location.origin!==" + JsonSerializer.Serialize(origin.GetLeftPart(UriPartial.Authority)) + ")return;" +
+            "const L=window.localStorage,CFG=" + JsonSerializer.Serialize(CentralT3Sync.SettingsKey) + ",F=" + (prefs ?? "null") + ",T=" + JsonSerializer.Serialize(values) + ";" +
+            "if(F){let p={};try{p=JSON.parse(L.getItem(CFG))||{}}catch{}const s=JSON.stringify({...p,...F});if(L.getItem(CFG)!==s)L.setItem(CFG,s)}" +
+            "for(const k of Object.keys(T)){const v=T[k];if(v===null)L.removeItem(k);else if(L.getItem(k)!==v)L.setItem(k,v)}" +
+            "}catch{}})()";
+    }
+}
+
+internal sealed partial class CentralForm
+{
+    /// <summary>Before the first navigation of the "T3 Mac" tab: the same look and preferences as the T3 of this PC.</summary>
+    private async Task DressT3MacAsync(CoreWebView2 core)
+    {
+        if (_t3MacUrl.Value is not { } url) return;
+        var origin = new Uri(url);
+        try
+        {
+            await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Mac.Script(origin,
+                Path.Combine(CentralT3Discovery.Home, "userdata", "client-settings.json"),
+                Path.Combine(CentralT3Look.PersonalizationDir, "sincronia-app.json"),
+                Path.Combine(CentralT3Look.PersonalizationDir, "sincronia-central.json")));
+            if (CentralT3Look.Load(CentralT3Look.UserFile) is { Length: > 0 } css)
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Look.Script(origin, css));
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+    }
+}
