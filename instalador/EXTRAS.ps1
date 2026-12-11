@@ -6,7 +6,7 @@
 param([ValidateSet('t3','habblaud','todos')][string]$Quais = 'todos', [switch]$Simular, [string]$SoPreparar, [switch]$SoAnalisar, [string]$Casa = $env:USERPROFILE)
 $ErrorActionPreference = 'Stop'
 $HABTAG = 'v1.0.3'; $HABCOMMIT = 'faa1a012b5fbf632c66dc6801c5383e53a542406'
-$PATCHSHA = 'BE1D3E3023C79E663D19011ED2E926B994BB6ACFD9851842313F200E36347E6C'
+$PATCHSHA = 'DEE01FF92C2DB0B1FFAE06E46D835368B86AB6C7617D46D2AFFB482E64A90D2B'
 $env:Path = $env:Path + ";$env:ProgramFiles\Docker\Docker\resources\bin;$env:ProgramFiles\nodejs;$env:ProgramFiles\Git\cmd"
 function Diz($t) { Write-Host $t }
 function Tem($c) { $g = Get-Command $c -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($g) { $g.Source } }

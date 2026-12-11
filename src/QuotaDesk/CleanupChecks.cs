@@ -827,6 +827,41 @@ internal static class CleanupChecks
             midList.Reused == 1 && midList.Relaid == (1 + 12) + (1 + 12) &&
             midList.Current?.Item == targetItem && targetItem.Checked && midList.ScrollOffsetForTests > scrollBefore,
             $"reused={midList.Reused}, relaid={midList.Relaid}, scroll={scrollBefore}->{midList.ScrollOffsetForTests}");
+
+        // "Selecionar tudo" / "Limpar seleção". Protected and skipped stay out; a locked list does not change.
+        var pick = Enumerable.Range(0, 5).Select(i => new CleanupItem { Kind = CleanupKinds.Render, Path = $"s{i}", Bytes = 100 * (i + 1), Checked = i == 0 }).ToList();
+        var guarded = CleanupItem.Note(CleanupKinds.Protected, "p0", "entrega final · protegido", "", "p0", 999);
+        var skipped = CleanupItem.Note(CleanupKinds.Skipped, "k0", "em uso", "", "k0", 77);
+        using var selList = new CleanupList { Width = 900, Height = 320 };
+        selList.SetGroups(
+        [
+            new() { Key = "r", Title = "Render", Selectable = true, Rows = pick.Select(i => new CleanupList.Row { Item = i, Text = i.Path, Bytes = i.Bytes, Selectable = true }).ToList() },
+            new() { Key = "p", Title = "Protegido", Selectable = false, Rows = [new CleanupList.Row { Item = guarded, Text = "p0", Bytes = 999, Selectable = false }] },
+            new() { Key = "k", Title = "Pulado", Selectable = false, Rows = [new CleanupList.Row { Item = skipped, Text = "k0", Bytes = 77, Selectable = false }] },
+        ]);
+        var events = 0;
+        selList.SelectionChanged += () => events++;
+        selList.SetAll(true);
+        var t = selList.Totals();
+        check("selecionar tudo: marca todos os selecionáveis e só eles", pick.All(i => i.Checked) && !guarded.Checked && !skipped.Checked && t.Count == 5 && t.Tickable == 5 && t.Bytes == 1500 && events == 1,
+            $"{t.Count} de {t.Tickable} marcados, {t.Bytes} bytes, protegido {guarded.Checked}, pulado {skipped.Checked}");
+        selList.SetAll(false);
+        check("limpar seleção: nada marcado, total zero", pick.All(i => !i.Checked) && selList.Totals() == (0, 0, 5), $"{selList.Totals()}");
+        selList.ReadOnly = true;
+        check("selecionar tudo: lista travada (enviando ou relatório) não muda", !selList.SetAll(true) && pick.All(i => !i.Checked), "");
+        selList.ReadOnly = false;
+        // Ctrl+A asks the window's lock too (preparing the send, returning files), as the links do.
+        var ticksOpen = false;
+        selList.CanSetAll = () => ticksOpen;
+        var keyDown = typeof(CleanupList).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        keyDown.Invoke(selList, [new KeyEventArgs(Keys.Control | Keys.A)]);
+        check("ctrl+A: com a janela travada (preparando o envio ou devolvendo) nada muda", pick.All(i => !i.Checked) && !selList.SetAll(true), "");
+        ticksOpen = true;
+        keyDown.Invoke(selList, [new KeyEventArgs(Keys.Control | Keys.A)]);
+        check("ctrl+A: com a janela livre marca tudo", pick.All(i => i.Checked), "");
+        check("botão principal mostra o total (como no Mac)", CleanupForm.SendLabel(0, false) == "Enviar à Lixeira…"
+            && CleanupForm.SendLabel(16_750_000_000, false) == $"Enviar {DiskCleanup.Size(16_750_000_000)} à Lixeira…" && CleanupForm.SendLabel(1024, true).EndsWith("à revisão…", StringComparison.Ordinal),
+            CleanupForm.SendLabel(16_750_000_000, false));
     }
 
     /// <summary>No intermediate folder of the Recycle Bin send is left anywhere under <paramref name="root"/>.</summary>

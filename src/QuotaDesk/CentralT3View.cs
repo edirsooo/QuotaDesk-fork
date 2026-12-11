@@ -40,6 +40,45 @@ internal sealed partial class CentralT3Host : Panel
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal string ProfileRoot { get; init; } = Path.Combine(ClaudeIntegration.DataDirectory, "central-t3");
     internal bool HasPage => _view is not null;
     internal Uri? Origin => _found?.Origin;
+    internal bool IsSuspended { get; private set; }
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal DateTime LastSeen { get; set; } = DateTime.Now;
+
+    internal bool Rest(bool suspend)
+    {
+        try
+        {
+            if (_view?.CoreWebView2 is not { } core) return false;
+            core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+            if (suspend && !IsSuspended) { _ = SuspendCoreAsync(core); return true; }
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+        return false;
+    }
+
+    private async Task SuspendCoreAsync(CoreWebView2 core)
+    {
+        try
+        {
+            var done = await core.TrySuspendAsync();
+            if (!Gone && done && ReferenceEquals(_view?.CoreWebView2, core) && (!Visible || FindForm() is { WindowState: FormWindowState.Minimized }))
+                IsSuspended = true;
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+    }
+
+    internal void Wake()
+    {
+        IsSuspended = false;
+        LastSeen = DateTime.Now;
+        try
+        {
+            if (_view?.CoreWebView2 is not { } core) return;
+            core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Normal;
+            if (core.IsSuspended) core.Resume();
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+    }
 
     public CentralT3Host()
     {
@@ -69,6 +108,7 @@ internal sealed partial class CentralT3Host : Panel
     protected override void OnVisibleChanged(EventArgs e)
     {
         base.OnVisibleChanged(e);
+        if (Visible) Wake();
         if (!Visible || Gone || !_watch.Enabled || DateTime.UtcNow - _watched < TimeSpan.FromSeconds(3)) return;
         if (_found is not null) _ = WatchAsync();
         // No page: after whoever showed it had the chance to start its own attempt (Activate shows "Procurando…").
@@ -492,6 +532,7 @@ internal sealed partial class CentralForm
         }
         if (_failure is not null) _host.Controls.Remove(_failure);
         _t3Host.Fit(_s);
+        _t3Host.Wake();
         // T3 comes in front first, then what was there leaves: no empty frame and no jump of the old page.
         _t3Host.Visible = true;
         _t3Host.BringToFront();

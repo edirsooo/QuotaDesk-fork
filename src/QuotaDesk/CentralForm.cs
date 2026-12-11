@@ -877,16 +877,17 @@ internal sealed partial class CentralForm : DarkForm
 
     private void Rest()
     {
-        foreach (var tab in AllPages.ToArray())
+        foreach (var tab in AllPages.Concat(_hiddenPages.Values).ToArray())
         {
             if (CoreOf(tab) is not { } core) continue;
             try
             {
                 core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
-                if (CanSleep(tab) && !PlaysAudio(core)) _ = SuspendAsync(tab, core);   // same rule as the sleeping tabs
+                if ((CanSleep(tab) || CanSuspendAi(tab, away: true)) && !PlaysAudio(core)) _ = SuspendAsync(tab, core);
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
+        _t3Host?.Rest(suspend: true);
     }
 
     private void Wake(CentralTab? tab)
@@ -958,7 +959,7 @@ internal sealed partial class CentralForm : DarkForm
         // to be made has nothing to show yet, so they leave at once.
         void LeaveOthers()
         {
-            if (_t3Host is not null) _t3Host.Visible = false;
+            if (_t3Host is not null) { _t3Host.Visible = false; _t3Host.Rest(suspend: false); }
             if (_orcaHost is not null) _orcaHost.Visible = false;
             _habblaud?.Put(false);
         }
@@ -3293,7 +3294,6 @@ internal sealed class CentralScene : Control
 {
     private readonly PanelScene _panel;
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 200 };
-    private readonly ToolTip _tip = new() { InitialDelay = 600 };
     private Bitmap? _frame;
     private long _renderedRev = -1;
     private float _renderedZoom;
@@ -3310,7 +3310,6 @@ internal sealed class CentralScene : Control
         TabStop = false;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         _timer.Tick += (_, _) => Next(true);
-        _tip.SetToolTip(this, "Clique num cartão para alternar 5 horas e semanal (no Criativos e no Antigravity, troca o serviço ou o grupo; a roda também). Arraste para mudar a ordem.");
         CardCatalog.Changed += CardsChanged;
     }
 
@@ -3725,7 +3724,6 @@ internal sealed class CentralScene : Control
             if (Math.Abs(e.X - _dragStart.X) <= limit && Math.Abs(e.Y - _dragStart.Y) <= limit) return false;
             _dragging = true;
             HideInfo();
-            _tip.Active = false;
             Focus();   // so Esc reaches this control while the button is down
         }
         var target = CardAt(e.Location, rooms: true);
@@ -3740,7 +3738,6 @@ internal sealed class CentralScene : Control
         (_dragId, _dropId) = (null, null);
         if (!_dragging) return;
         _dragging = false;
-        _tip.Active = true;
         Cursor = Cursors.Default;
         Invalidate();
     }
@@ -3813,7 +3810,6 @@ internal sealed class CentralScene : Control
             var zoom = Zoom();
             var (ox, oy) = (Origin(frame).X, Origin(frame).Y);
             var icon = Rectangle.Round(new RectangleF(ox + info.Icon.X * zoom, oy + info.Icon.Y * zoom, info.Icon.Width * zoom, info.Icon.Height * zoom));
-            _tip.Active = false;
             (_info ??= new InfoPopup()).ShowAt(info.Sheet, info.Key, RectangleToScreen(icon), DeviceDpi / 96f);
         }
         else HideInfo();
@@ -3822,7 +3818,6 @@ internal sealed class CentralScene : Control
     private void HideInfo()
     {
         if (_info is { Visible: true }) _info.Hide();
-        _tip.Active = true;
     }
 
     protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); HideInfo(); }
@@ -3834,7 +3829,7 @@ internal sealed class CentralScene : Control
             if (_resizeParent is not null) { _resizeParent.Resize -= ParentResized; _resizeParent = null; }
             WatchSizing(null);
             CardCatalog.Changed -= CardsChanged;
-            _timer.Dispose(); _settle?.Dispose(); _tip.Dispose(); _info?.Dispose(); _frame?.Dispose(); _frame = null;
+            _timer.Dispose(); _settle?.Dispose(); _info?.Dispose(); _frame?.Dispose(); _frame = null;
         }
         base.Dispose(disposing);
     }
@@ -3998,6 +3993,15 @@ internal sealed partial class CentralStrip : Control
             Add("Histórico e custos…", _form.OpenHistoryWindow);
             Add("Limpeza do computador…", _form.OpenCleanupWindow);
             Add("Esvaziar a pasta de revisão…", _form.OpenTrashWindow);
+            Add("Otimizar computador…", _form.OpenOptimizeWindow);
+            app.DropDownItems.Add(AppMenu.Separator());
+            app.DropDownItems.Add(AppMenu.Item(app.DropDown, "Hibernar IAs em 2º plano agora", () =>
+            {
+                var n = _form.SuspendBackgroundPages();
+                BeginInvoke(() => MessageBox.Show(_form, n > 0
+                    ? $"{n} aba(s) em segundo plano foram hibernadas para economizar memória e CPU.\nSuas conversas continuam salvas e voltam ao clicar."
+                    : "As abas em segundo plano já estão descansando.", "QuotaDesk · Economia de recursos", MessageBoxButtons.OK, MessageBoxIcon.Information));
+            }));
             menu.Items.Add(app);
         }
         var creative = AppMenu.Submenu(menu, "Criativos");

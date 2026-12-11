@@ -45,7 +45,17 @@ internal sealed class CleanupList : Control
     public float Zoom = 1;
     public bool ReadOnly;
     public string[] EmptyText = [];
+    /// <summary>What divides the folders of a path: '\' on Windows, '/' for the Mac.</summary>
+    public char Separator = '\\';
+    /// <summary>
+    /// The window's own lock for marking everything: the buttons and Ctrl+A ask the same question, so the
+    /// shortcut cannot change the ticks while the window is preparing, sending, returning or reading again.
+    /// </summary>
+    public Func<bool>? CanSetAll;
+    private bool _hasDates;
     public event Action? SelectionChanged, FocusChanged;
+    private readonly ToolTip _tips = new() { InitialDelay = 500, ReshowDelay = 100, AutoPopDelay = 12000 };
+    private int _tipIndex = -1;
 
     public CleanupList()
     {
@@ -54,7 +64,45 @@ internal sealed class CleanupList : Control
         TabStop = true;
     }
 
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _tips.Dispose();
+        base.Dispose(disposing);
+    }
+
     public Row? Current => _focus >= 0 && _focus < _flat.Count ? _flat[_focus].Row : null;
+
+    /// <summary>The lines that can be ticked (selectable group, selectable line, with an item).</summary>
+    private IEnumerable<Row> Tickable => _groups.Where(g => g.Selectable).SelectMany(g => g.Rows).Where(r => r.Selectable && r.Item is not null);
+
+    /// <summary>
+    /// "Selecionar tudo" / "Limpar seleção": every line that can be ticked, in one go. Protected and skipped
+    /// groups and lines that are only notes stay as they are. Returns whether anything changed.
+    /// </summary>
+    public bool SetAll(bool on)
+    {
+        if (ReadOnly || CanSetAll?.Invoke() == false) return false;
+        var changed = false;
+        foreach (var r in Tickable)
+            if (r.Item!.Checked != on) { r.Item.Checked = on; changed = true; }
+        if (!changed) return false;
+        Invalidate();
+        SelectionChanged?.Invoke();
+        return true;
+    }
+
+    /// <summary>Ticked lines and their size, and how many lines could be ticked at all.</summary>
+    public (int Count, long Bytes, int Tickable) Totals()
+    {
+        int count = 0, all = 0;
+        long bytes = 0;
+        foreach (var r in Tickable)
+        {
+            all++;
+            if (r.Item!.Checked) { count++; bytes += r.Bytes; }
+        }
+        return (count, bytes, all);
+    }
 
     private float LogicalWidth => Width / Zoom;
     private float LogicalHeight => Height / Zoom;
@@ -84,6 +132,7 @@ internal sealed class CleanupList : Control
             else if (_collapsed.TryGetValue(groups[i].Key, out var c)) groups[i].Collapsed = c;
         }
         LayOut(groups);
+        _hasDates = groups.Any(g => g.Rows.Any(r => r.Date is not null));
         _focus = focusedItem is not null ? _flat.FindIndex(f => f.Row?.Item == focusedItem)
             : focusedGroup is not null ? _flat.FindIndex(f => f.Row is null && f.Group.Key == focusedGroup) : -1;
         if (anchorItem is not null && _flat.FindIndex(f => f.Row?.Item == anchorItem) is var newAnchor and >= 0)
@@ -270,7 +319,7 @@ internal sealed class CleanupList : Control
         g.DrawString("ARQUIVO OU PASTA", hf, dim, new RectangleF(cols.Path, 0, 200, HeaderH), vcenter);
         g.DrawString("MOTIVO", hf, dim, new RectangleF(cols.Chip, 0, 200, HeaderH), vcenter);
         g.DrawString("TAMANHO", hf, dim, new RectangleF(cols.Size - 100, 0, 100, HeaderH), right);
-        if (_flat.Any(f => f.Row is { Date: not null }))   // the report has no dates
+        if (_hasDates)   // the report and the Mac have no dates: their width goes to the reason
             g.DrawString("MODIFICADO", hf, dim, new RectangleF(cols.Date, 0, 100, HeaderH), vcenter);
         g.DrawLine(edge, 0, HeaderH, w, HeaderH);
 
@@ -292,11 +341,16 @@ internal sealed class CleanupList : Control
 
     private readonly record struct Cols(float Check, float Path, float PathEnd, float Chip, float WhyEnd, float Size, float Date, float DateEnd);
 
-    private static Cols Columns(float w)
+    /// <summary>Without dates (the Mac, the report) the size sits against the scrollbar and the reason takes the room.</summary>
+    private Cols Columns(float w) => Columns(w, _hasDates);
+
+    internal static (float PathEnd, float WhyEnd, float Size) ColumnsForTests(float w, bool dates) { var c = Columns(w, dates); return (c.PathEnd, c.WhyEnd, c.Size); }
+
+    private static Cols Columns(float w, bool dates)
     {
         var dateEnd = w - Bar - 8;
-        var date = dateEnd - 70;
-        var size = date - 16;
+        var date = dates ? dateEnd - 70 : dateEnd;
+        var size = dates ? date - 16 : dateEnd;
         var whyEnd = size - 92;
         var path = 36f;
         var pathEnd = path + (whyEnd - path) * 0.48f;
@@ -346,7 +400,7 @@ internal sealed class CleanupList : Control
         // Path from the authorized folder down; the beginning gives way first, the name and the count stay.
         var countW = row.Count.Length > 0 ? g.MeasureString(row.Count, small).Width + 6 : 0;
         var room = cols.PathEnd - cols.Path - Math.Min(countW, (cols.PathEnd - cols.Path) * 0.45f);
-        var shown = g.MeasureString(row.Text, text).Width > room ? FitStart(g, row.Text, text, room) : row.Text;
+        var shown = g.MeasureString(row.Text, text).Width > room ? FitStart(g, row.Text, text, room, Separator) : row.Text;
         g.DrawString(shown, text, main, new RectangleF(cols.Path, top, room + 4, RowH), vcenter);
         if (countW > 0)
         {
@@ -390,13 +444,25 @@ internal sealed class CleanupList : Control
         else g.DrawLines(mark, [new PointF(x + 3, y + 7.5f), new PointF(x + 6, y + 10.5f), new PointF(x + 11, y + 3.8f)]);
     }
 
-    /// <summary>"…\" plus the end of the path that fits: the name of the thing is what matters most.</summary>
-    internal static string FitStart(Graphics g, string text, Font font, float width)
+    /// <summary>"…\" (or "…/" on the Mac) plus the end of the path that fits: the name of the thing is what matters most.</summary>
+    internal static string FitStart(Graphics g, string text, Font font, float width, char separator = '\\')
     {
-        var parts = text.Split('\\');
+        var parts = text.Split(separator);
+        // A path already shortened in the middle ("~/Projects/…/projeto/quadros") keeps its start, so every line of a
+        // group still says where it is; folders after the "…" give way first.
+        var mark = Array.IndexOf(parts, "…");
+        if (mark > 0)
+        {
+            var head = string.Join(separator, parts[..(mark + 1)]);
+            for (var skip = mark + 2; skip < parts.Length; skip++)
+            {
+                var candidate = head + separator + string.Join(separator, parts[skip..]);
+                if (g.MeasureString(candidate, font).Width <= width) return candidate;
+            }
+        }
         for (var skip = 1; skip < parts.Length; skip++)
         {
-            var candidate = "…\\" + string.Join('\\', parts[skip..]);
+            var candidate = "…" + separator + string.Join(separator, parts[skip..]);
             if (g.MeasureString(candidate, font).Width <= width) return candidate;
         }
         var tail = parts[^1].Length > 0 ? parts[^1] : text;
@@ -448,7 +514,18 @@ internal sealed class CleanupList : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (!_dragging) { Cursor = e.X / Zoom < Columns(LogicalWidth).Path - 4 && IndexAt(e.Y / Zoom) >= 0 ? Cursors.Hand : Cursors.Default; return; }
+        if (!_dragging)
+        {
+            var at = IndexAt(e.Y / Zoom);
+            Cursor = e.X / Zoom < Columns(LogicalWidth).Path - 4 && at >= 0 ? Cursors.Hand : Cursors.Default;
+            // The whole path on hover: the line shows only its end.
+            if (at != _tipIndex)
+            {
+                _tipIndex = at;
+                _tips.SetToolTip(this, at >= 0 && _flat[at].Row is { FullPath.Length: > 0 } r ? r.FullPath : "");
+            }
+            return;
+        }
         var track = View - 4;
         var thumbH = Math.Max(24, track * View / _content);
         _scroll = _dragScroll + (e.Y / Zoom - _dragFrom) / Math.Max(1, track - thumbH) * (_content - View);
@@ -476,6 +553,7 @@ internal sealed class CleanupList : Control
         var page = Math.Max(1, (int)(View / RowH) - 1);
         switch (e.KeyCode)
         {
+            case Keys.A when e.Control: SetAll(true); break;
             case Keys.Down: MoveTo(Math.Min(_flat.Count - 1, _focus + 1)); break;
             case Keys.Up: MoveTo(Math.Max(0, _focus - 1)); break;
             case Keys.PageDown: MoveTo(Math.Min(_flat.Count - 1, _focus + page)); break;

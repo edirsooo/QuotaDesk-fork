@@ -26,7 +26,8 @@ internal sealed class CleanupForm : DarkForm
     private readonly List<CleanupItem> _items = [];
     private readonly Canvas _canvas;
     private readonly CleanupList _list;
-    private readonly Button _scan, _open, _send, _bin, _claude, _reviewOpen, _putBack;
+    private readonly Button _scan, _open, _send, _bin, _claude, _reviewOpen, _putBack, _all, _none;
+    private float _linksLeft = W - 24;
     private List<CleanupSender.Stranded> _stranded = [];   // left half way by a send that was cut
     private bool _returning;
     private readonly ToolTip _tips = new() { InitialDelay = 400, ReshowDelay = 100, AutoPopDelay = 9000 };
@@ -84,7 +85,8 @@ internal sealed class CleanupForm : DarkForm
         _open = MakeButton("Abrir local");
         _send = MakeButton("Enviar à Lixeira…", primary: true);
         // Windows draws a disabled button's text in dark grey, unreadable here.
-        _send.Paint += (_, e) => DarkPaint.Disabled(_send, e.Graphics, _send.BackColor, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        // the disabled main button loses its teal fill too, so it does not look clickable.
+        _send.Paint += (_, e) => DarkPaint.Disabled(_send, e.Graphics, DisabledFill, Color.FromArgb(50, 58, 84), Theme.TextDim);
         _bin = MakeButton("Abrir Lixeira do Windows", link: true);
         _claude = MakeButton("Pedir ao Claude", link: true);
         _reviewOpen = MakeButton("Abrir pasta de revisão", link: true);
@@ -103,7 +105,15 @@ internal sealed class CleanupForm : DarkForm
         _claude.Click += (_, _) => _askClaude?.Invoke();
         _reviewOpen.Click += (_, _) => { if (_report?.ReviewFolders.FirstOrDefault() is { } f) Open(f); };
         _putBack.Click += async (_, _) => await PutBackAsync();
-        _canvas.Controls.AddRange([_list, _scan, _open, _send, _bin, _claude, _reviewOpen, _putBack]);
+        // "Selecionar tudo" / "Limpar seleção", above the list on the right.
+        _all = MakeButton("Selecionar tudo", link: true);
+        _none = MakeButton("Limpar seleção", link: true);
+        _tips.SetToolTip(_all, "Marca todos os itens da lista (os protegidos e pulados continuam de fora). Atalho: Ctrl+A na lista.");
+        _tips.SetToolTip(_none, "Desmarca tudo.");
+        _all.Click += (_, _) => { if (TicksOpen) _list.SetAll(true); };
+        _none.Click += (_, _) => { if (TicksOpen) _list.SetAll(false); };
+        _list.CanSetAll = () => TicksOpen;   // Ctrl+A follows the same locks as the two links
+        _canvas.Controls.AddRange([_list, _scan, _open, _send, _bin, _claude, _reviewOpen, _putBack, _all, _none]);
         Controls.Add(_canvas);
         _canvas.BringToFront();
         Bar.SendToBack();
@@ -139,15 +149,63 @@ internal sealed class CleanupForm : DarkForm
         return b;
     }
 
-    private static void StyleButton(Button b, string style)
+    /// <summary>The cleanup's button styles, shared with the Mac's cleanup: primary, normal, link, danger.</summary>
+    internal static void StyleButton(Button b, string style)
     {
         b.FlatAppearance.BorderSize = style == "link" ? 0 : 1;
-        b.BackColor = style == "primary" ? Color.FromArgb(12, 44, 58) : style == "link" ? Surface : Color.FromArgb(22, 26, 44);
-        b.ForeColor = style == "primary" ? Theme.Cyan : style == "link" ? Color.FromArgb(120, 210, 235) : Theme.Text;
-        b.FlatAppearance.BorderColor = style == "primary" ? Color.FromArgb(0, 150, 175) : Color.FromArgb(70, 80, 108);
-        b.FlatAppearance.MouseOverBackColor = style == "primary" ? Color.FromArgb(16, 62, 80) : Color.FromArgb(30, 36, 60);
+        b.BackColor = style switch { "primary" => Color.FromArgb(12, 44, 58), "link" => Surface, "danger" => Color.FromArgb(44, 16, 28), _ => Color.FromArgb(22, 26, 44) };
+        b.ForeColor = style switch { "primary" => Theme.Cyan, "link" => LinkInk, "danger" => Color.FromArgb(255, 130, 150), _ => Theme.Text };
+        b.FlatAppearance.BorderColor = style switch { "primary" => Color.FromArgb(0, 150, 175), "danger" => Color.FromArgb(210, 60, 84), _ => Color.FromArgb(70, 80, 108) };
+        b.FlatAppearance.MouseOverBackColor = style switch { "primary" => Color.FromArgb(16, 62, 80), "danger" => Color.FromArgb(70, 22, 38), _ => Color.FromArgb(30, 36, 60) };
         b.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 72);
         b.TextAlign = style == "link" ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleCenter;
+    }
+
+    internal static readonly Color LinkInk = Color.FromArgb(120, 210, 235);
+    /// <summary>The fill of a disabled button: the neutral one, never the teal of an active main button.</summary>
+    internal static readonly Color DisabledFill = Color.FromArgb(22, 26, 44);
+
+    /// <summary>The main button and the one at its left, right-aligned; the main one is as wide as its text (it carries the total).</summary>
+    internal static void PlaceFooterButtons(Button main, Button side, float right, float y, float scale, float minMain = 190)
+    {
+        int P(float v) => (int)Math.Round(v * scale);
+        var wMain = Math.Clamp(TextRenderer.MeasureText(main.Text, main.Font).Width / scale + 36, minMain, 420);
+        var wSide = Math.Max(124, TextRenderer.MeasureText(side.Text, side.Font).Width / scale + 32);
+        main.SetBounds(P(right - wMain), P(y), P(wMain), P(38));
+        side.SetBounds(P(right - wMain - 12 - wSide), P(y), P(wSide), P(38));
+    }
+
+    /// <summary>
+    /// "Selecionar tudo · Limpar seleção" right-aligned on the status line above the list. Returns where the
+    /// first link starts (logical), so the status text stops before it. The text is centred in a button sized to it, so
+    /// where it sits does not depend on the button's inner padding (which does not follow the scale).
+    /// </summary>
+    internal static float PlaceSelectionLinks(Button all, Button none, float right, float y, float scale)
+    {
+        int P(float v) => (int)Math.Round(v * scale);
+        all.TextAlign = none.TextAlign = ContentAlignment.MiddleCenter;
+        var wNone = LinkTextWidth(none, scale);
+        var wAll = LinkTextWidth(all, scale);
+        var xNone = right - wNone - LinkMargin;
+        var xAll = xNone - LinkGap - wAll;   // the dot sits in the gap between the two texts
+        none.SetBounds(P(xNone), P(y), P(wNone + 2 * LinkMargin), P(26));
+        all.SetBounds(P(xAll), P(y), P(wAll + 2 * LinkMargin), P(26));
+        return xAll + LinkMargin;
+    }
+
+    private const float LinkMargin = 10, LinkGap = 22;
+
+    private static float LinkTextWidth(Button b, float scale) =>
+        TextRenderer.MeasureText(b.Text, b.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width / scale;
+
+    /// <summary>The dot between the two selection links, centred between their texts.</summary>
+    internal static void PaintSelectionDot(Graphics g, Button all, Button none, float scale)
+    {
+        if (!all.Visible || !none.Visible) return;
+        var cx = none.Left / scale + LinkMargin - LinkGap / 2;
+        var cy = (none.Top + none.Height / 2f) / scale;
+        using var dot = new SolidBrush(Theme.TextFaint);
+        g.FillEllipse(dot, cx - 1.5f, cy - 1.5f, 3, 3);
     }
 
     /// <summary>Everything in logical pixels of a 960×676 window; the monitor's scale multiplies.</summary>
@@ -161,7 +219,7 @@ internal sealed class CleanupForm : DarkForm
             var body = UiFont(13, bold: true);
             var link = UiFont(12.5f);
             _scan.Font = _send.Font = _open.Font = _putBack.Font = body;
-            _bin.Font = _claude.Font = _reviewOpen.Font = link;
+            _bin.Font = _claude.Font = _reviewOpen.Font = _all.Font = _none.Font = link;
         }
         var linkFont = _bin.Font;
         Bar.Height = Px(TitleH);
@@ -171,9 +229,9 @@ internal sealed class CleanupForm : DarkForm
         _scan.SetBounds(Px(W - 24 - 168), Px(34), Px(168), Px(32));
         _list.SetBounds(Px(24), Px(ListTop + NoticeHeight), Px(W - 48), Px(458 - ListTop - NoticeHeight));
         _putBack.SetBounds(Px(W - 24 - 4 - 168), Px(ListTop + 4), Px(168), Px(30));
+        _linksLeft = PlaceSelectionLinks(_all, _none, W - 24, ListTop - 29, F);
         _list.Zoom = F;
-        _open.SetBounds(Px(W - 24 - 190 - 12 - 124), Px(548), Px(124), Px(38));
-        _send.SetBounds(Px(W - 24 - 190), Px(548), Px(190), Px(38));
+        PlaceFooterButtons(_send, _open, W - 24, 548, F);
         var x = 15;
         foreach (var b in new[] { _bin, _reviewOpen, _claude })
         {
@@ -443,6 +501,9 @@ internal sealed class CleanupForm : DarkForm
 
     private IEnumerable<CleanupItem> Chosen => _items.Where(i => i.Selectable && i.Checked);
 
+    /// <summary>Whether "Selecionar tudo" / "Limpar seleção" may change the ticks now (not while files move or a report shows).</summary>
+    private bool TicksOpen => !_list.ReadOnly && _report is null && !_sending && !_returning && !_preparingSend;
+
     private void UpdatePlan()
     {
         var gen = ++_planGen;
@@ -556,7 +617,9 @@ internal sealed class CleanupForm : DarkForm
         var any = hasChosen && !_sending && !_returning && !_preparingSend && _report is null && _run is not { Done: false } && !_grouping;
         _send.ForeColor = any || _sending ? Theme.Cyan : Theme.TextFaint;
         _send.FlatAppearance.BorderColor = any || _sending ? Color.FromArgb(0, 150, 175) : Color.FromArgb(50, 58, 84);
-        _send.Text = _sending ? "Parar" : _plan.Count > 0 && _plan.All(p => !p.Recycle) ? "Enviar à revisão…" : "Enviar à Lixeira…";
+        // The total on the button, as on the Mac.
+        _send.Text = _sending ? "Parar" : SendLabel(hasChosen ? Chosen.Sum(i => i.Bytes) : 0, _plan.Count > 0 && _plan.All(p => !p.Recycle));
+        if (IsHandleCreated) PlaceFooterButtons(_send, _open, W - 24, 548, F);
         // The button is only interactive when a click does something; "Parar" stays enabled while sending.
         _send.Enabled = _sending || any;
         var why = _sending ? "Para o envio depois do arquivo atual."
@@ -566,11 +629,18 @@ internal sealed class CleanupForm : DarkForm
         _send.AccessibleDescription = why;
         _tips.SetToolTip(_send, why);
         _open.Visible = _send.Visible = _report is null || _sending;
+        _all.Visible = _none.Visible = _report is null && _items.Any(i => i.Selectable);
+        _all.ForeColor = _none.ForeColor = TicksOpen ? LinkInk : Theme.TextFaint;
+        _all.Cursor = _none.Cursor = TicksOpen ? Cursors.Hand : Cursors.Default;
         var canScan = _status.Any(st => st.Ready) || _run is { Done: false };
         _scan.ForeColor = canScan ? Theme.Cyan : Theme.TextFaint;
         _scan.FlatAppearance.BorderColor = canScan ? Color.FromArgb(0, 150, 175) : Color.FromArgb(50, 58, 84);
         _canvas.Invalidate();
     }
+
+    /// <summary>"Enviar 15,6 GB à Lixeira…" with something ticked, the plain words without.</summary>
+    internal static string SendLabel(long bytes, bool reviewOnly) =>
+        bytes > 0 ? $"Enviar {DiskCleanup.Size(bytes)} à {(reviewOnly ? "revisão" : "Lixeira")}…" : reviewOnly ? "Enviar à revisão…" : "Enviar à Lixeira…";
 
     private async Task SendAsync()
     {
@@ -801,7 +871,9 @@ internal sealed class CleanupForm : DarkForm
         g.DrawString("PASTAS AUTORIZADAS", small, dim, 24, 14);
         PaintChips(g, Theme.Font("mono", 12f));
 
-        using (var status = new SolidBrush(_statusColor)) DrawFit(g, _statusText, text, status, new RectangleF(24, ListTop - 26, W - 48, 20));
+        var statusRight = _all.Visible ? _linksLeft - 16 : W - 24;
+        using (var status = new SolidBrush(_statusColor)) DrawFit(g, _statusText, text, status, new RectangleF(24, ListTop - 26, statusRight - 24, 20));
+        PaintSelectionDot(g, _all, _none, F);
 
         if (_stranded.Count > 0)
         {
@@ -827,7 +899,7 @@ internal sealed class CleanupForm : DarkForm
             g.DrawString(why, text, ink, new RectangleF(24, 486, W - 48, 36), wrap);
         }
         else if (_items.Count > 0 && _report is null)
-            g.DrawString("Clique numa linha para ver o caminho completo e o motivo. A caixa do grupo marca o grupo todo; Espaço marca e desmarca.", Theme.Font("mono", 11.5f), dim, 24, 470);
+            g.DrawString("Clique numa linha para ver o caminho completo e o motivo. A caixa do grupo marca o grupo todo;\n\"Selecionar tudo\" (acima, à direita) marca a lista inteira de uma vez.", Theme.Font("mono", 11.5f), dim, 24, 466);
 
         using (var line = new Pen(Color.FromArgb(40, 46, 72))) g.DrawLine(line, 24, 532, W - 24, 532);
         PaintFooter(g);
@@ -1008,7 +1080,7 @@ internal sealed class CleanupForm : DarkForm
         using var dim = new SolidBrush(Theme.TextDim);
         using var ink = new SolidBrush(Theme.Text);
         using var amber = new SolidBrush(Theme.Amber);
-        var area = new RectangleF(24, 576, W - 24 - 190 - 12 - 124 - 24 - 16, 18);
+        var area = new RectangleF(24, 576, _open.Left / F - 24 - 16, 18);
         if (_report is { } r)
         {
             var head = r.Moved > 0 && r.Recycled > 0 ? $"{r.Recycled:N0} arquivos na Lixeira · {r.Moved:N0} em revisão"
@@ -1029,7 +1101,8 @@ internal sealed class CleanupForm : DarkForm
         }
         var chosen = Chosen.ToList();
         var bytes = chosen.Sum(i => i.Bytes);
-        g.DrawString(chosen.Count == 0 ? "Nada selecionado" : $"{chosen.Count:N0} selecionado{(chosen.Count == 1 ? "" : "s")} · {DiskCleanup.Size(bytes)}", big, chosen.Count == 0 ? dim : ink, 24, 548);
+        // "marcados", the same word as the Mac and as "Marque o que quer…".
+        g.DrawString(chosen.Count == 0 ? "Nada marcado" : $"{chosen.Count:N0} marcado{(chosen.Count == 1 ? "" : "s")} · {DiskCleanup.Size(bytes)}", big, chosen.Count == 0 ? dim : ink, 24, 548);
         string where;
         var warn = false;
         if (chosen.Count == 0) where = "Marque o que quer tirar. Nada aqui é apagado de vez.";
@@ -1044,9 +1117,9 @@ internal sealed class CleanupForm : DarkForm
         DrawFit(g, where, text, warn ? amber : dim, area);
     }
 
-    private static void DrawFit(Graphics g, string text, Font font, Brush brush, RectangleF area, bool fromStart = false)
+    internal static void DrawFit(Graphics g, string text, Font font, Brush brush, RectangleF area, bool fromStart = false, char separator = '\\')
     {
-        if (fromStart && g.MeasureString(text, font).Width > area.Width) text = CleanupList.FitStart(g, text, font, area.Width);
+        if (fromStart && g.MeasureString(text, font).Width > area.Width) text = CleanupList.FitStart(g, text, font, area.Width, separator);
         using var format = new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap, LineAlignment = StringAlignment.Center };
         g.DrawString(text, font, brush, area, format);
     }
@@ -1228,7 +1301,12 @@ internal sealed class CleanupForm : DarkForm
 /// <summary>The question before anything moves: how many, how much, and where each disk's part goes.</summary>
 internal sealed class CleanupConfirm : DarkForm
 {
-    private CleanupConfirm(string title, List<(string Text, Color Color)> lines, string ok, float scale) : base("Confirmar")
+    /// <summary>
+    /// Also the Mac's questions. <paramref name="ok"/> null: a notice with one button. <paramref name="danger"/>:
+    /// red button (a permanent delete). <paramref name="safeDefault"/>: Enter does not confirm, the focus starts on "Voltar".
+    /// </summary>
+    internal CleanupConfirm(string title, List<(string Text, Color Color)> lines, string? ok, float scale, bool danger = false, bool safeDefault = false, string back = "Voltar", string caption = "Confirmar")
+        : base(caption)
     {
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.CenterParent;
@@ -1255,16 +1333,38 @@ internal sealed class CleanupConfirm : DarkForm
             y += s.Height + Px(10);
         }
         y += Px(10);
-        var send = new Button { Text = ok, Font = bold, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(12, 44, 58), ForeColor = Theme.Cyan, DialogResult = DialogResult.OK };
-        var back = new Button { Text = "Voltar", Font = bold, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(22, 26, 44), ForeColor = Theme.Text, DialogResult = DialogResult.Cancel };
-        send.FlatAppearance.BorderColor = Color.FromArgb(0, 150, 175);
-        back.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 108);
-        var sendWidth = Math.Max(Px(150), TextRenderer.MeasureText(ok, bold).Width + Px(32));
-        back.SetBounds(Px(width - margin - 110), y, Px(110), Px(38));
-        send.SetBounds(Px(width - margin - 110 - 12) - sendWidth, y, sendWidth, Px(38));
-        Controls.AddRange([send, back]);
-        AcceptButton = send;
-        CancelButton = back;
+        var backButton = new Button { Text = back, Font = bold, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(22, 26, 44), ForeColor = Theme.Text, DialogResult = DialogResult.Cancel };
+        backButton.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 108);
+        var backWidth = Math.Max(Px(110), TextRenderer.MeasureText(back, bold).Width + Px(32));
+        backButton.SetBounds(Px(width - margin) - backWidth, y, backWidth, Px(38));
+        Controls.Add(backButton);
+        CancelButton = backButton;
+        if (ok is not null)
+        {
+            var send = new Button
+            {
+                Text = ok, Font = bold, FlatStyle = FlatStyle.Flat, DialogResult = DialogResult.OK,
+                BackColor = danger ? Color.FromArgb(150, 30, 50) : Color.FromArgb(12, 44, 58), ForeColor = danger ? Color.White : Theme.Cyan,
+            };
+            send.FlatAppearance.BorderColor = danger ? Color.FromArgb(210, 60, 84) : Color.FromArgb(0, 150, 175);
+            var sendWidth = Math.Max(Px(150), TextRenderer.MeasureText(ok, bold).Width + Px(32));
+            send.SetBounds(backButton.Left - Px(12) - sendWidth, y, sendWidth, Px(38));
+            Controls.Add(send);
+            if (!safeDefault) AcceptButton = send;
+        }
+        if (safeDefault || ok is null)
+        {
+            // The safe answer is the one that stands out: a clear 2 px ring, brighter text.
+            if (ok is not null)
+            {
+                backButton.FlatAppearance.BorderSize = 2;
+                backButton.FlatAppearance.BorderColor = CleanupForm.LinkInk;
+                backButton.ForeColor = Color.White;
+            }
+            AcceptButton = backButton;
+            backButton.TabIndex = 0;
+            Shown += (_, _) => backButton.Focus();
+        }
         ClientSize = new Size(Px(width), y + Px(38 + margin));
         Disposed += (_, _) => { head.Dispose(); body.Dispose(); bold.Dispose(); };
     }

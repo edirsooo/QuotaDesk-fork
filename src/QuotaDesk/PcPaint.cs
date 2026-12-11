@@ -202,7 +202,7 @@ internal static class PcPaint
     /// The card's controls under the readings, in <see cref="MacActions.Ids"/> order: Tela, Terminal, Arquivos, Processos on
     /// the first row; Atualizar, Limpar and the "Abrir no login" box (two cells wide) on the second.
     /// </summary>
-    public static readonly string[] PcLabels = ["Limpar", "Sistema", "Processos", "Energia"];
+    public static readonly string[] PcLabels = ["Limpar", "Sistema", "Processos", "Otimizar"];
     public static (RectangleF[] Cells, Font Font) PcLayout(RectangleF card)
     {
         var r = Theme.Lifted(card);
@@ -258,7 +258,7 @@ internal static class PcPaint
         float Need(string id, float size) =>
             Theme.TextWidth(MacMeasure, MacActions.Label(id), Theme.Font("mono", size, FontStyle.Bold)) + (id == "login" ? MacCheckSpace : MacButtonPadding);
         var width = (right - x - MacButtonGap * 3) / 4;
-        float[] Equal(int row) => row == 0 ? [width, width, width, width] : [width, width, width * 2 + MacButtonGap];
+        float[] Equal(int row) => [width, width, width, width];
         float[]? Shared(int row, float size)
         {
             var need = rows[row].Select(id => Need(id, size)).ToArray();
@@ -269,9 +269,9 @@ internal static class PcPaint
         for (var size = 10f; size >= 9f && pick is null; size -= 0.5f)
             if (rows.Select((ids, row) => ids.Select((id, i) => Need(id, size) <= Equal(row)[i]).All(ok => ok)).All(ok => ok))
                 pick = ([Equal(0), Equal(1)], size);
-        for (var size = 10f; size >= 7.5f && pick is null; size -= 0.5f)
+        for (var size = 10f; size >= 6f && pick is null; size -= 0.5f)
             if (Shared(0, size) is { } a && Shared(1, size) is { } b) pick = ([a, b], size);
-        pick ??= ([Equal(0), Equal(1)], 7.5f);
+        pick ??= ([Equal(0), Equal(1)], 6f);
 
         var cells = new List<RectangleF>();
         for (var row = 0; row < 2; row++)
@@ -288,8 +288,9 @@ internal static class PcPaint
         return layout;
     }
 
-    public static void MacCard(Graphics g, RectangleF r, MacState mac, bool hovered, int frame, string? hotButton = null, bool infoHot = false, bool? loginOn = null)
+    public static void MacCard(Graphics g, RectangleF r, MacState mac, bool hovered, int frame, string? hotButton = null, bool infoHot = false, bool? loginOn = null, PcLimits? limits = null)
     {
+        var lim = limits ?? new PcLimits(85, 97, 90, 50);
         Theme.PaintCardFrame(g, r, MacAccent, hovered);
         MacGlyph(g, new RectangleF(r.X + 18, r.Y + 20, 44, 44), MacAccent, mac.Online == true);
         Theme.PaintCardTitle(g, MacConfig.Name, r, infoHot);
@@ -319,7 +320,7 @@ internal static class PcPaint
             var disk = pc.MainDisk;
             var diskText = disk is null ? "--" : $"{PcText.Gb(disk.FreeGb)} GB livres";
             var column = Math.Max(104f, new[] { ramText, diskText }.Max(t => Theme.TextWidth(g, t, small)) + 4);
-            Row(g, x, right, y, column, "CPU", pc.CpuPercent, $"{pc.CpuPercent:0}%", "", LoadColor(pc.CpuPercent, MacAccent), Theme.Text);
+            Row(g, x, right, y, column, "CPU", pc.CpuPercent, $"{pc.CpuPercent:0}%", PcText.Temp(pc.CpuTempC), LoadColor(pc.CpuPercent, MacAccent), TempColor(pc.CpuTempC, lim.CpuTemp));
             y += MacStep;
             if (pc.GpuPercent is { } gpu) Row(g, x, right, y, column, "GPU", gpu, $"{gpu:0}%", "", LoadColor(gpu, MacAccent), Theme.Text);
             else Row(g, x, right, y, column, "GPU", 0, "sem leitura", "", faint, faint);

@@ -32,12 +32,17 @@ internal static class MacChecks
         /dev/disk3s5   500000000 250000000 250000000    50%  1000000 2000000    0%   /System/Volumes/Data
         @@GPU
         "Device Utilization %"=14
+        @@TEMP
+        PMU tdie1	64.2
+        PMU tdie2	65.8
+        PMU tcal	51.8
+        NAND CH0 temp	42.0
         @@TOP
-         4321 812.5 1048576   03:12 /opt/homebrew/bin/ffmpeg -y -i entrada.mov -c:v h264_videotoolbox "/Users/demo/Shared/Saida/Exemplo A_final.mp4"
+         4321 812.5 1048576   03:12 /opt/homebrew/bin/ffmpeg -y -i entrada.mov -c:v h264_videotoolbox "/Users/demo/Mac-Exchange/Saida/Exemplo A_final.mp4"
           512  12.0  204800 1-02:03:04 /Applications/Example App.app/Contents/MacOS/Example
           600   3.0  102400   10:00 /usr/sbin/mDNSResponder
         @@HEAVY
-         4321 812.5 1048576   03:12 /opt/homebrew/bin/ffmpeg -y -i entrada.mov -c:v h264_videotoolbox "/Users/demo/Shared/Saida/Exemplo A_final.mp4"
+         4321 812.5 1048576   03:12 /opt/homebrew/bin/ffmpeg -y -i entrada.mov -c:v h264_videotoolbox "/Users/demo/Mac-Exchange/Saida/Exemplo A_final.mp4"
         @@END
         """;
 
@@ -59,6 +64,7 @@ internal static class MacChecks
             Check(Math.Abs(pc.RamUsedGb - 5) < 0.02, $"memória usada como no Monitor de Atividade ({pc.RamUsedGb:0.00} GB)");
             Check(pc.MainDisk is { } d && Math.Abs(d.FreeGb - 256) < 0.1 && Math.Abs(d.TotalGb - 512) < 0.1, $"SSD livre/total em GB do Finder ({pc.MainDisk?.FreeGb:0.0}/{pc.MainDisk?.TotalGb:0.0})");
             Check(pc.GpuPercent == 14, $"GPU {pc.GpuPercent}%");
+            Check(pc.CpuTempC is { } ct && Math.Abs(ct - 65.0) < 0.01, $"temperatura do Mac pelos sensores tdie ({pc.CpuTempC:0.0}°C, sem tcal/NAND)");
             Check(pc.Task is { Kind: TaskKind.Render, Process: "ffmpeg", Title: "Exemplo A_final" }, $"render do ffmpeg reconhecido ({pc.Task?.Line})");
             Check(pc.Task is { } t && Math.Abs((now - t.Since).TotalSeconds - 192) < 1, "início da tarefa pelo tempo do processo");
             Check(pc.TopCpu.Any(p => p.Name == "Example App"), "nome de app com espaço lido do pacote .app");
@@ -130,7 +136,7 @@ internal static class MacChecks
         }
         finally { MacActions.StartOverride = null; }
 
-        // 4. The card's controls: seven, inside the card, none on top of another, above the footer box.
+        // 4. The card's controls: eight, inside the card, none on top of another, above the footer box.
         var card = new RectangleF(12, 16, 276, 296);
         var cells = PcPaint.MacButtons(card);
         var footer = Theme.FooterBox(Theme.Lifted(card));
@@ -138,13 +144,13 @@ internal static class MacChecks
         Check(cells.All(c => c.Left >= card.Left && c.Right <= card.Right && c.Bottom <= footer.Top), "controles dentro do cartão e acima da caixa da tarefa");
         Check(!cells.SelectMany((a, i) => cells.Skip(i + 1).Select(b => a.IntersectsWith(b))).Any(x => x), "nenhum controle sobre outro");
         Check(MacActions.Ids.Select(MacActions.Label).All(l => l.Length > 0) && MacActions.Ids.All(id => MacActions.Tip(id).Length > 0), "cada controle tem nome e dica");
-        // air between the buttons (side by side and between rows) and under them, and no name overflowing,
+        // two rows of four, air between the buttons (side by side and between rows) and under them, and no name overflowing,
         // on the wide card (three columns) and on the narrow one (six side by side).
         foreach (var w in new[] { 276f, 222f })
         {
             var c = PcPaint.MacButtons(new RectangleF(12, 16, w, 296));
             var foot = Theme.FooterBox(Theme.Lifted(new RectangleF(12, 16, w, 296)));
-            var sideGaps = new[] { c[1].Left - c[0].Right, c[2].Left - c[1].Right, c[3].Left - c[2].Right, c[5].Left - c[4].Right, c[6].Left - c[5].Right };
+            var sideGaps = new[] { c[1].Left - c[0].Right, c[2].Left - c[1].Right, c[3].Left - c[2].Right, c[5].Left - c[4].Right, c[6].Left - c[5].Right, c[7].Left - c[6].Right };
             var rowGap = c[4].Top - c[0].Bottom;
             Check(sideGaps.All(gap => gap >= 7.9f) && rowGap >= 7.9f && foot.Top - c[^1].Bottom >= 6,
                 $"cartão {w:0} px: {sideGaps.Min():0} px entre botões, {rowGap:0} px entre as linhas, {foot.Top - c[^1].Bottom:0} px até a caixa da tarefa");
@@ -161,17 +167,18 @@ internal static class MacChecks
         var procs = MacProcessesForm.Parse("@@CORES\n12\n@@PS\n 4321 600.0 2048 01:00 /opt/homebrew/bin/ffmpeg -i a.mov b.mp4\n  10 1.0 1024 00:10 /usr/sbin/cfprefsd agent\n@@END\n");
         Check(procs.Count == 2 && Math.Abs(procs[0].Share - 50) < 0.01 && procs[0].Proc.Name == "ffmpeg", "Processos: CPU como parte do Mac (600% de 12 núcleos = 50%)");
         const string listing = "@@HOME\n/Users/demo/\n@@TMP\n/var/folders/ab/xyz/T\n@@LIST\n4300000\t/Users/demo/Library/Caches/Homebrew\n80000\t/Users/demo/.cache/cycles\n"
-            + "12\t/Users/demo/Projects/proj/cena.blend1\n500\t/var/folders/ab/xyz/T/remotion-webpack-bundle-1\n9\t/Volumes/Shared/Saida/x.tmp\n"
-            + "9\t/Users/demo/Shared/y.tmp\n9\t/etc/hosts\n9\t/Users/demo/Projects\n@@END\n";
+            + "12\t/Users/demo/Projects/proj/cena.blend1\n500\t/var/folders/ab/xyz/T/remotion-webpack-bundle-1\n9\t/Volumes/Mac-Exchange/Saida/x.tmp\n"
+            + "9\t/Users/demo/Mac-Exchange/y.tmp\n9\t/etc/hosts\n9\t/Users/demo/Projects\n@@END\n";
         var found = MacCleanupForm.Parse(listing);
         Check(found.Count == 4, $"Limpar: só caches e sobras de render entram na lista ({found.Count} de 8)");
-        Check(found.All(f => !f.Path.Contains("Shared") && f.Path != "/etc/hosts" && f.Path != "/Users/demo/Projects"), "Limpar: Shared, outro disco, sistema e a pasta de projetos ficam de fora");
+        Check(found.All(f => !f.Path.Contains("Mac-Exchange") && f.Path != "/etc/hosts" && f.Path != "/Users/demo/Projects"), "Limpar: Mac-Exchange, outro disco, sistema e a pasta de projetos ficam de fora");
         Check(found.Single(f => f.Path.EndsWith("cycles")).Checked == false && found.Single(f => f.Path.EndsWith("Homebrew")).Checked, "Limpar: cache do Blender vem desmarcado, Homebrew marcado");
         var move = MacCleanupForm.MoveScript(["/Users/demo/Projects/it's.tmp"], new DateTime(2026, 12, 3, 18, 0, 0));
         Check(move.Contains("one '/Users/demo/Projects/it'\\''s.tmp' 1") && move.Contains(".Trash/QuotaDesk-limpeza-2026-12-03_180000")
-            && !move.Contains("rm ") && move.Contains("*Shared*"), "Limpar: move para a Lixeira do Mac, sem rm, com aspas seguras e a Shared barrada");
+            && !move.Contains("rm ") && move.Contains("*Mac-Exchange*"), "Limpar: move para a Lixeira do Mac, sem rm, com aspas seguras e a Mac-Exchange barrada");
 
         Check(MacCleanupForm.Parse(listing.Replace("@@HOME\n/Users/demo/\n", "")).Count == 0, "Limpar: sem a pasta do usuário lida no Mac, nada entra na lista");
+        CleanupWindowChecks(Check);
 
         // 5b. Nothing personal in the code: address, user and T3 page come from the configuration.
         const string config = "Host pc\n  HostName 10.0.0.1\nHost mac macmini\n  HostName 100.64.0.9\n  User fulano\n  IdentityFile ~/.ssh/id_ed25519\nHost *\n  User outro\n";
@@ -200,6 +207,183 @@ internal static class MacChecks
         report.Insert(0, $"--selftest-mac {DateTime.Now:dd/MM/yyyy HH:mm:ss}: {(fails == 0 ? "tudo certo" : fails + " falha(s)")}{Environment.NewLine}");
         File.WriteAllText(reportFile, report.ToString());
         return fails == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The new Limpar window. Groups and short paths from a recorded reading, "Selecionar tudo" / "Limpar
+    /// seleção" and the totals on the shared list, and the script that empties the Trash kept inside ~/.Trash.
+    /// </summary>
+    private static void CleanupWindowChecks(Action<bool, string> Check)
+    {
+        const string home = "/Users/demo", temp = "/var/folders/ab/xyz/T";
+        var deep = home + "/Projects/Clientes/Cliente Exemplo/Projeto A/Renders/_render_v5";
+        var nfd = home + "/Projects/Videoaula Exemplo/Renders/quadros".Replace("Videoaula", "Vídeoaula");
+        const string listing = "@@HOME\n/Users/demo\n@@TMP\n/var/folders/ab/xyz/T\n@@TRASH\n6417704\n@@LIST\n1500\t/Users/demo/.npm/_cacache\n80000\t/Users/demo/.cache/cycles\n"
+            + "679000\t/Users/demo/Library/Caches/pip/http-v2\n12\t/Users/demo/Projects/proj/cena.blend1\n500\t/var/folders/ab/xyz/T/remotion-webpack-bundle-1\n"
+            + "9\t/Volumes/Mac-Exchange/Saida/x.tmp\n";
+        var output = listing + "70000\t" + deep + "\n7000\t" + nfd + "\n@@END\n";
+        var found = MacCleanupForm.Parse(output);
+        var items = new List<CleanupItem>();
+        var groups = MacCleanupForm.Groups(found, home, temp, items);
+        Check(items.Count == 7 && groups.Select(g => g.Key).SequenceEqual(["mac-cache", "mac-temp", "mac-render", "mac-copies"]),
+            $"Limpar (nova): 4 grupos na ordem caches, temporários, render, cópias ({string.Join(", ", groups.Select(g => g.Key))}; {items.Count} itens)");
+        Check(MacCleanupForm.ParseTrashKb(output) == 6417704, "Limpar (nova): tamanho da Lixeira lido (6.417.704 KB)");
+        Check(MacCleanupForm.ShortPath(deep, home, temp) == "~/Projects/…/Projeto A/_render_v5", "Limpar (nova): caminho longo vira ~/Projects/…/Projeto A/_render_v5 (" + MacCleanupForm.ShortPath(deep, home, temp) + ")");
+        Check(MacCleanupForm.ShortPath(home + "/Projects/proj/cena.blend1", home, temp) == "~/Projects/proj/cena.blend1"
+            && MacCleanupForm.ShortPath(home + "/.npm/_cacache", home, temp) == "~/.npm/_cacache"
+            && MacCleanupForm.ShortPath(temp + "/remotion-x", home, temp) == "temporários/remotion-x", "Limpar (nova): caminhos curtos ficam como estão, com ~ e temporários/");
+        var shownNfd = items.Single(i => i.Path == nfd);
+        Check(shownNfd.Shown.Contains("Vídeoaula", StringComparison.Ordinal) && shownNfd.Path == nfd && shownNfd.Path.Contains("í", StringComparison.Ordinal),
+            "Limpar (nova): acento do macOS (NFD) composto só na tela; o caminho enviado ao Mac fica igual ao lido");
+        Check(items.Where(i => i.Path.Contains("/Projects/")).All(i => !i.Checked) && items.Single(i => i.Path.EndsWith("_cacache")).Checked,
+            "Limpar (nova): itens de ~/Projects vêm desmarcados, npm marcado");
+        Check(items.Single(i => i.Path.EndsWith("/.cache/cycles")).Checked && items.Single(i => i.Path.EndsWith("pip/http-v2")).Checked
+            && items.Single(i => i.Path.Contains("remotion-webpack")).Checked && found.Single(f => f.Path.EndsWith("/.cache/cycles")).Checked == false,
+            "Limpar (nova): caches que se refazem (pip, Blender) e temporários vêm marcados na janela; Parse (Otimizar) continua como era");
+        Check(groups.All(g => g.Hint is null || !g.Hint.Contains("desmarcad", StringComparison.Ordinal)),
+            "Limpar (nova): o aviso do grupo vale marcado ou não (nada de \"vêm desmarcados\" depois de Selecionar tudo)");
+        var longProject = home + "/Projects/Clientes/Apresentacao exemplo v12/Renders/_checagem/quadros";
+        var shortLong = MacCleanupForm.ShortPath(longProject, home, temp);
+        Check(shortLong == "~/Projects/…/Apresentacao exemp…/_checagem/quadros", $"Limpar (nova): projeto de nome longo encurtado no fim, mantendo ~/Projects na frente ({shortLong})");
+        var accents = groups.Select(g => g.Accent).ToList();
+        Check(accents.Distinct().Count() == accents.Count && !accents.Contains(Theme.Amber), "Limpar (nova): cada grupo tem uma cor própria (temporários em roxo, longe do laranja das cópias)");
+        Check(items.All(i => MacCleanupForm.Safe(i.Path, home, temp)) && items.All(i => !i.Path.Contains("Mac-Exchange")), "Limpar (nova): só caminhos aprovados por Safe() entram; Mac-Exchange nunca");
+        var renderGroup = groups.Single(g => g.Key == "mac-render");
+        Check(renderGroup.Rows.Sum(r => r.Bytes) == (70000L + 7000) * 1024 && renderGroup.Rows[0].Bytes >= renderGroup.Rows[1].Bytes,
+            "Limpar (nova): grupo soma o tamanho das linhas, maior primeiro");
+
+        using var list = new CleanupList { Width = 900, Height = 320, Separator = '/' };
+        list.SetGroups(groups);
+        var before = list.Totals();
+        var changes = 0;
+        list.SelectionChanged += () => changes++;
+        var all = list.SetAll(true);
+        var after = list.Totals();
+        Check(before.Count == 4 && all && after.Count == 7 && after.Tickable == 7 && after.Bytes == items.Sum(i => i.Bytes) && items.All(i => i.Checked) && changes == 1,
+            $"Selecionar tudo: marca os 7 (antes {before.Count}), total {DiskCleanup.Size(after.Bytes)} = soma dos itens, avisa a janela uma vez");
+        Check(!list.SetAll(true) && changes == 1, "Selecionar tudo de novo: nada muda, nenhum aviso");
+        list.SetAll(false);
+        Check(list.Totals().Count == 0 && list.Totals().Bytes == 0 && items.All(i => !i.Checked), "Limpar seleção: nada marcado, total zero");
+        list.ReadOnly = true;
+        Check(!list.SetAll(true) && items.All(i => !i.Checked), "Selecionar tudo não mexe enquanto a lista está travada (movendo)");
+        list.ReadOnly = false;
+        // Ctrl+A follows the window's own lock (reading the Mac again, preparing, returning), not only ReadOnly.
+        var locked = true;
+        list.CanSetAll = () => !locked;
+        list.Focus();
+        var ctrlA = typeof(CleanupList).GetMethod("OnKeyDown", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+        ctrlA.Invoke(list, [new KeyEventArgs(Keys.Control | Keys.A)]);
+        Check(items.All(i => !i.Checked) && !list.SetAll(true), "Ctrl+A e Selecionar tudo não mexem com a trava da janela ligada (lendo o Mac de novo)");
+        locked = false;
+        ctrlA.Invoke(list, [new KeyEventArgs(Keys.Control | Keys.A)]);
+        Check(items.All(i => i.Checked), "Ctrl+A marca tudo com a trava desligada");
+        list.SetAll(false);
+        list.CanSetAll = null;
+        var (pathEndDates, _, sizeDates) = CleanupList.ColumnsForTests(912, true);
+        var (pathEndMac, whyEndMac, sizeMac) = CleanupList.ColumnsForTests(912, false);
+        Check(sizeMac > sizeDates + 60 && pathEndMac > pathEndDates && whyEndMac > sizeDates - 100,
+            $"Sem coluna de data (Mac), TAMANHO encosta na barra e a largura vai para caminho e motivo ({sizeDates:0} → {sizeMac:0})");
+        Check(MacCleanupForm.MoveLabel(0) == "Mover para a Lixeira…" && MacCleanupForm.MoveLabel(2L * 1024 * 1024 * 1024) == $"Mover {DiskCleanup.Size(2L * 1024 * 1024 * 1024)} para a Lixeira…",
+            "Botão principal: com algo marcado mostra o total (\"Mover 2,0 GB para a Lixeira…\")");
+        var reveal = MacCleanupForm.RevealScript(home + "/Projects/it's/quadros", home, temp);
+        Check(reveal is not null && reveal.StartsWith("open -R '", StringComparison.Ordinal) && reveal.Contains("'\\''", StringComparison.Ordinal)
+            && MacCleanupForm.RevealScript("/Volumes/Mac-Exchange/x", home, temp) is null && MacCleanupForm.RevealScript("/etc/hosts", home, temp) is null,
+            "Mostrar no Mac: só open -R, aspas seguras, nada fora da pasta do usuário nem na Mac-Exchange");
+
+        using (var bmp = new Bitmap(10, 10))
+        using (var g = Graphics.FromImage(bmp))
+        {
+            var font = Theme.Font("mono", 12f);
+            var width = g.MeasureString("…/_render_v5", font).Width + 4;
+            var cut = CleanupList.FitStart(g, "~/Projects/…/Projeto A/_render_v5", font, width, '/');
+            Check(cut == "…/_render_v5", $"Caminho do Mac cortado pelo começo nas barras '/' ({cut})");
+            var keep = CleanupList.FitStart(g, "~/Projects/…/Apresentacao exemp…/_checagem/quadros", font, g.MeasureString("~/Projects/…/_checagem/quadros", font).Width + 4, '/');
+            Check(keep == "~/Projects/…/_checagem/quadros", $"Caminho do Mac sem espaço: ~/Projects fica na frente, as pastas do meio saem primeiro ({keep})");
+        }
+        Check(MacCleanupForm.ParseTrashKb("@@HOME\n/Users/demo\n@@TRASH\n\n@@LIST\n@@END\n") == -1 && MacCleanupForm.ParseTrashKb("@@TRASH\n0\n@@END\n") == 0,
+            "Lixeira sem número lido fica \"não lida\" (-1), não \"vazia\"");
+
+        // Moving: items of ~/Projects counted in amber, first.
+        var workPick = items.Where(i => i.Path.Contains("/Projects/")).ToList();
+        using (var confirm = MacCleanupForm.MoveConfirm(items, 1f))
+        {
+            var labels = confirm.Controls.OfType<Label>().ToList();
+            var warn = labels.FirstOrDefault(l => l.Text.Contains("de ~/Projects", StringComparison.Ordinal) && l.ForeColor == Theme.Amber);
+            Check(warn is not null && warn.Text.StartsWith($"{workPick.Count} itens de ~/Projects ({DiskCleanup.Size(workPick.Sum(i => i.Bytes))})", StringComparison.Ordinal)
+                && labels.Any(l => l.Text.Contains("O espaço só volta quando a Lixeira for esvaziada", StringComparison.Ordinal)),
+                $"Mover: a confirmação conta em âmbar os itens de ~/Projects e avisa que o espaço só volta ao esvaziar ({warn?.Text})");
+            var no = confirm.Controls.OfType<Button>().Single(b => b.DialogResult == DialogResult.Cancel);
+            Check(confirm.AcceptButton == no && no.FlatAppearance.BorderSize == 2, "Mover: \"Não\" é o padrão e tem o anel de destaque");
+        }
+        using (var confirm = MacCleanupForm.MoveConfirm(items.Where(i => !i.Path.Contains("/Projects/")).ToList(), 1f))
+            Check(!confirm.Controls.OfType<Label>().Any(l => l.Text.Contains("de ~/Projects", StringComparison.Ordinal)), "Mover: sem itens de ~/Projects, sem o aviso âmbar");
+
+        // Emptying the Trash.
+        var trash = MacCleanupForm.ParseTrash("@@TRASHLIST\n5557000\tQuotaDesk-limpeza-2026-12-07_185557\n400400\tClaude.dmg\n8\t.DS_Store\n9\t..\n9\t.\n9\ta/b\n9\tMac-Exchange\n7\t nome com espaço \nx\tlixo\n@@END\n");
+        Check(trash.Count == 4 && trash[0].Name == "QuotaDesk-limpeza-2026-12-07_185557" && trash.Any(t => t.Name == " nome com espaço "),
+            $"Lixeira: lista lida, maior primeiro; '.', '..', nomes com '/' e Mac-Exchange ficam fora ({trash.Count} de 9)");
+        var script = MacCleanupForm.EmptyTrashScript(trash.Append(new MacCleanupForm.TrashEntry("../../etc", 1)).Append(new MacCleanupForm.TrashEntry("it's", 3)));
+        var rmLines = script.Split('\n').Where(l => l.Contains("rm ", StringComparison.Ordinal)).ToList();
+        Check(rmLines.Count == 1 && rmLines[0].Contains("rm -rf -- \"$P\"", StringComparison.Ordinal) && script.Contains("P=\"$TR/$1\"", StringComparison.Ordinal)
+            && script.Contains("TR=\"$HOME/.Trash\"", StringComparison.Ordinal) && script.Contains("case \"$P\" in \"$HOME\"/.Trash/*)", StringComparison.Ordinal),
+            "Esvaziar: um só rm, só em \"$HOME/.Trash/<nome>\", conferido de novo no Mac");
+        Check(!script.Contains("/Volumes", StringComparison.Ordinal) && !script.Contains("../../etc", StringComparison.Ordinal) && script.Contains("*/*|*Mac-Exchange*) echo \"PULADO", StringComparison.Ordinal)
+            && script.Contains("gone 'it'\\''s' 67", StringComparison.Ordinal) && script.Contains("[ -L \"$TR\" ]", StringComparison.Ordinal),
+            "Esvaziar: nada fora da Lixeira, nomes com '/' barrados aqui e no Mac, aspas seguras, Lixeira que é atalho recusada");
+        Check(script.Contains("[ \"$K\" -le \"$2\" ] || { echo \"MUDOU", StringComparison.Ordinal) && script.Contains("gone 'QuotaDesk-limpeza-2026-12-07_185557' 5557064", StringComparison.Ordinal),
+            "Esvaziar: só o que foi medido; o que cresceu depois fica (MUDOU)");
+        Check(MacCleanupForm.TrashScript.Contains("-mindepth 1 -maxdepth 1", StringComparison.Ordinal) && !MacCleanupForm.TrashScript.Contains("rm ", StringComparison.Ordinal),
+            "Esvaziar: a conferência só lista o primeiro nível de ~/.Trash, sem apagar");
+        using (var confirm = MacCleanupForm.TrashConfirm(trash, 1f))
+        {
+            var buttons = confirm.Controls.OfType<Button>().ToList();
+            var no = buttons.Single(b => b.DialogResult == DialogResult.Cancel);
+            var yes = buttons.Single(b => b.DialogResult == DialogResult.OK);
+            Check(confirm.AcceptButton == no && confirm.CancelButton == no && no.Text == "Não" && yes.Text == "Esvaziar de vez",
+                "Esvaziar: a confirmação tem \"Não\" como padrão (Enter e Esc não apagam)");
+            Check(confirm.Controls.OfType<Label>().Any(l => l.Text.Contains("não dá para desfazer", StringComparison.Ordinal) && l.ForeColor == Theme.Amber),
+                "Esvaziar: aviso de exclusão definitiva em âmbar");
+        }
+
+        // The Trash read in full: total, raw count and what is inside the app's folders.
+        const string trashOut = "@@TRASHLIST\n5557000\tQuotaDesk-limpeza-2026-12-08_160311\n400400\tClaude.dmg\n8\t.DS_Store\n\tsem-tamanho\n@@TRASHTOTAL\n5957500\n4\n"
+            + "@@TRASHINSIDE\nQuotaDesk-limpeza-2026-12-08_160311\t3700000\t1-quadros\nQuotaDesk-limpeza-2026-12-08_160311\t1200000\t2-_render_V\nOutra\t9\tx\n@@END\n";
+        var reading = MacCleanupForm.ReadTrash(trashOut);
+        Check(reading.Entries.Count == 3 && reading.TotalKb == 5957500 && reading.RawCount == 4 && reading.Unlisted == 1
+            && reading.Inside.Count == 1 && reading.Inside["QuotaDesk-limpeza-2026-12-08_160311"].Count == 2,
+            $"Lixeira: total, contagem e o que há dentro das pastas do QuotaDesk lidos; 1 entrada sem tamanho conta como não listada ({reading.Unlisted})");
+        var denied = MacCleanupForm.ReadTrash("@@TRASHLIST\n@@TRASHTOTAL\n6417704\n0\n@@TRASHINSIDE\n@@END\n");
+        Check(denied.Entries.Count == 0 && denied.Unlisted > 0, "Lixeira com tamanho mas sem lista (permissão negada): não é tratada como vazia");
+        var empty = MacCleanupForm.ReadTrash("@@TRASHLIST\n@@TRASHTOTAL\n0\n0\n@@TRASHINSIDE\n@@END\n");
+        Check(empty.Entries.Count == 0 && empty.Unlisted == 0, "Lixeira vazia de verdade: zero e nada a listar");
+        Check(MacCleanupForm.MovedName("3-_render_v5") == "_render_v5" && MacCleanupForm.MovedName("abc-1") == "abc-1"
+            && MacCleanupForm.CleanupWhen("QuotaDesk-limpeza-2026-12-08_160311", new DateTime(2026, 12, 8)) == "hoje às 16:03"
+            && MacCleanupForm.CleanupWhen("QuotaDesk-limpeza-2026-12-07_185557", new DateTime(2026, 12, 8)) == "07/12 às 18:55"
+            && MacCleanupForm.CleanupWhen("Claude.dmg", DateTime.Today) is null,
+            "Lixeira: nome original sem o número da mudança; data da limpeza legível (hoje às 16:03)");
+        Check(MacCleanupForm.TrashScript.Contains("@@TRASHTOTAL", StringComparison.Ordinal) && MacCleanupForm.TrashScript.Contains("\"$TR\"/QuotaDesk-limpeza-*", StringComparison.Ordinal)
+            && MacCleanupForm.TrashScript.Contains("[ ! -L \"$d\" ]", StringComparison.Ordinal) && !MacCleanupForm.TrashScript.Contains("rm ", StringComparison.Ordinal)
+            && !MacCleanupForm.TrashScript.Contains("mv ", StringComparison.Ordinal),
+            "Esvaziar: a conferência também mede o total e olha dentro das pastas do QuotaDesk (sem seguir atalhos), só lendo");
+        using (var confirm = MacCleanupForm.TrashConfirm(reading, 1f, afterMove: true, new DateTime(2026, 12, 8, 17, 0, 0)))
+        {
+            var labels = confirm.Controls.OfType<Label>().ToList();
+            var body = labels.Skip(1).ToList();
+            Check(body.Count > 0 && body[0].Text.Contains("não dá para desfazer", StringComparison.Ordinal) && body[0].ForeColor == Theme.Amber,
+                "Esvaziar: o aviso âmbar vem logo abaixo do título");
+            Check(labels.Any(l => l.Text.Contains("Limpeza do QuotaDesk de hoje às 16:03", StringComparison.Ordinal))
+                && labels.Any(l => l.Text.Contains("dentro: quadros, _render_V", StringComparison.Ordinal)),
+                "Esvaziar: as pastas do QuotaDesk mostram o que tem dentro (quadros, _render_V) e que são de hoje");
+            Check(!labels.Any(l => l.Text.Contains(".DS_Store", StringComparison.Ordinal)) && !labels.Any(l => l.Text.Contains("~/.Trash", StringComparison.Ordinal))
+                && labels.Any(l => l.Text.Contains("Claude.dmg", StringComparison.Ordinal) && l.Text.Contains("não veio do QuotaDesk", StringComparison.Ordinal)),
+                "Esvaziar: sem .DS_Store e sem termo técnico; avisa o que não veio do QuotaDesk");
+            Check(labels.Any(l => l.Text.Contains("1 item não pôde ser listado", StringComparison.Ordinal) && l.ForeColor == Theme.Amber)
+                && labels.Any(l => l.Text.Contains("o espaço no disco só volta", StringComparison.Ordinal)) && labels[0].Text.Contains("agora e liberar", StringComparison.Ordinal),
+                "Esvaziar logo depois de mover: pergunta se libera o espaço agora e conta o que não foi listado");
+        }
+        using (var confirm = MacCleanupForm.TrashConfirm(MacCleanupForm.ReadTrash("@@TRASHLIST\n100\tQuotaDesk-limpeza-2026-12-08_160311\n@@TRASHTOTAL\n100\n1\n@@END\n"), 1f))
+            Check(confirm.Controls.OfType<Label>().Any(l => l.Text.Contains("Tudo aqui veio das limpezas do QuotaDesk", StringComparison.Ordinal)),
+                "Esvaziar: com só pastas do QuotaDesk, avisa que o conteúdo delas vai junto (não fica calado)");
     }
 
     private static void Draw(string folder, string name, MacState state, float cardWidth = 276)

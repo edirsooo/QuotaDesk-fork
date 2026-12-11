@@ -31,6 +31,23 @@ internal sealed unsafe class PcMonitor : IDisposable
     public PcSnapshot? Current { get; private set; }
     public static readonly TimeSpan HistorySpan = TimeSpan.FromMinutes(10);
 
+    public sealed record PcProcSnapshot(int Pid, int ParentPid, string Name, double CpuPercent, double MemoryMb, double GpuPercent);
+    private List<PcProcSnapshot> _lastProcesses = [];
+
+    public IReadOnlyList<PcProcSnapshot> LastProcesses()
+    {
+        lock (_gate) return _lastProcesses.ToArray();
+    }
+
+    public static (double UsedGb, double TotalGb, double FreeGb) ReadMemoryGb()
+    {
+        var memory = new MemoryStatusEx { Length = (uint)sizeof(MemoryStatusEx) };
+        if (!GlobalMemoryStatusEx(ref memory) || memory.TotalPhys == 0) return (0, 0, 0);
+        var total = memory.TotalPhys / 1073741824d;
+        var free = memory.AvailPhys / 1073741824d;
+        return (Math.Max(0, total - free), total, free);
+    }
+
     public IReadOnlyList<PcSample> History()
     {
         lock (_history) return _history.ToArray();
@@ -154,6 +171,10 @@ internal sealed unsafe class PcMonitor : IDisposable
             if (procs is not null)
             {
                 if (_foreground || Current is null) BuildTops(procs); // the lists are only shown in open windows
+                _lastProcesses = procs.Where(p => p.Pid > 4)
+                    .Select(p => new PcProcSnapshot(p.Pid, p.ParentPid, p.Name, p.CpuPercent, p.MemoryMb, _gpuByPid.GetValueOrDefault(p.Pid)))
+                    .OrderByDescending(p => p.CpuPercent * 10 + p.MemoryMb / 100)
+                    .ToList();
                 _task = _renders.Update(procs, nvidia?.Encoders ?? 0, gpuPercent, _gpuByPid, now, out finished);
             }
         }

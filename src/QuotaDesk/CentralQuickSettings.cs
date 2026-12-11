@@ -17,7 +17,7 @@ internal sealed partial class CentralForm
     internal Action? OpenAppSettings;
     internal Action? OpenPanel;
     // The panel's own actions, so nothing needs the Central closed.
-    internal Action? RefreshQuotas, OpenRoutine, OpenCreditsWindow, OpenHistoryWindow, OpenCleanupWindow, OpenTrashWindow;
+    internal Action? RefreshQuotas, OpenRoutine, OpenCreditsWindow, OpenHistoryWindow, OpenCleanupWindow, OpenTrashWindow, OpenOptimizeWindow;
     internal Func<bool> QuotasRefreshing = () => false;
     internal Func<int> RefreshedForTests = () => 0;
     internal Func<string> QuotasTip = () => "";

@@ -15,6 +15,9 @@ internal static class MacMirror
 {
     internal static string ClaudeRoot => Path.Combine(HostSystem.Home, ".claude-mac", "projects");
     internal static string CodexRoot => Path.Combine(HostSystem.Home, ".codex-mac", "sessions");
+    /// <summary>the Mac's open Claude Code sessions (~/.claude/sessions/&lt;pid&gt;.json, live there), so Habblaud
+    /// shows them as people at work. Only these files; the .key files beside them never leave the Mac.</summary>
+    internal static string RegistryRoot => Path.Combine(HostSystem.Home, ".claude-mac", "sessions");
 
     private static readonly object Sync = new();
     private static Task? _loop;
@@ -92,6 +95,8 @@ internal static class MacMirror
         }
         finally
         {
+            // Without the Mac answering nobody there is known to be working: no session stays open forever.
+            try { Registry(new Dictionary<string, string>()); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             lock (Sync) _watch = null;
             try { if (!process.HasExited) process.Kill(true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
@@ -114,6 +119,16 @@ internal static class MacMirror
     {
         using var doc = JsonDocument.Parse(line);
         var m = doc.RootElement;
+        if (m.ValueKind == JsonValueKind.Object && m.TryGetProperty("reg", out var reg) && reg.ValueKind == JsonValueKind.Array)
+        {
+            var live = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var e in reg.EnumerateArray())
+                if (e.ValueKind == JsonValueKind.Object && e.TryGetProperty("n", out var n) && n.ValueKind == JsonValueKind.String
+                    && e.TryGetProperty("j", out var j) && j.ValueKind == JsonValueKind.String)
+                    live[n.GetString()!] = j.GetString()!;
+            Registry(live);
+            return;
+        }
         if (m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("r", out var r) || !m.TryGetProperty("f", out var f)
             || r.ValueKind != JsonValueKind.String || f.ValueKind != JsonValueKind.String) return;
         if (Target(r.GetString()!, f.GetString()!) is not { } path) return;
@@ -131,14 +146,67 @@ internal static class MacMirror
         lock (Sync) Expected[path] = at + bytes.Length;
     }
 
+    /// <summary>A registry file name of Claude Code: digits and ".json", nothing else.</summary>
+    internal static bool RegistryName(string name) =>
+        name.Length is > 5 and < 24 && name.EndsWith(".json", StringComparison.Ordinal) && name[..^5].All(char.IsAsciiDigit);
+
+    /// <summary>The copy matches the Mac's open sessions: new or changed files written, the ones gone removed.</summary>
+    internal static void Registry(IReadOnlyDictionary<string, string> live)
+    {
+        lock (Sync)
+        {
+            var dir = RegistryRoot;
+            if (live.Count == 0 && !Directory.Exists(dir)) return;
+            Directory.CreateDirectory(dir);
+            foreach (var (name, json) in live)
+            {
+                if (!RegistryName(name) || json.Length > 64 * 1024) continue;
+                try { using var check = JsonDocument.Parse(json); if (check.RootElement.ValueKind != JsonValueKind.Object) continue; }
+                catch (JsonException) { continue; }
+                var path = Path.Combine(dir, name);
+                if (File.Exists(path) && File.ReadAllText(path) == json) continue;
+                var temp = path + ".tmp";
+                File.WriteAllText(temp, json, new UTF8Encoding(false));
+                File.Move(temp, path, true);
+            }
+            foreach (var file in Directory.EnumerateFiles(dir, "*.json"))
+                if (RegistryName(Path.GetFileName(file)) && !live.ContainsKey(Path.GetFileName(file))) File.Delete(file);
+        }
+    }
+
     private const string Script = """
 import base64, json, os, sys, time
 HOME = os.path.expanduser("~")
 ROOTS = {"claude": os.path.join(HOME, ".claude", "projects"), "codex": os.path.join(HOME, ".codex", "sessions")}
 ACTIVE, FIRST, CHUNK, BIGGEST = 30 * 60, 1 << 20, 256 * 1024, 16 << 20
+REG = os.path.join(HOME, ".claude", "sessions")
 sent, files, scanned, said = {}, set(), 0.0, 0.0
+last_reg, reg_said = None, 0.0
 def emit(o):
     sys.stdout.write(json.dumps(o) + "\n")
+def registry():
+    out = []
+    try:
+        names = os.listdir(REG)
+    except OSError:
+        return out
+    for f in sorted(names):
+        if not (f.endswith(".json") and f[:-5].isdigit()):
+            continue
+        try:
+            os.kill(int(f[:-5]), 0)
+        except ProcessLookupError:
+            continue
+        except (PermissionError, ValueError, OverflowError):
+            pass
+        try:
+            with open(os.path.join(REG, f), encoding="utf-8") as fh:
+                text = fh.read(65536)
+            json.loads(text)
+        except (OSError, ValueError):
+            continue
+        out.append({"n": f, "j": text})
+    return out
 def scan():
     found, now = set(), time.time()
     for name, root in ROOTS.items():
@@ -158,6 +226,10 @@ while True:
         files = scan() | {k for k in sent if now - sent[k][1] < ACTIVE}
         scanned = now
     wrote = False
+    reg = registry()
+    if reg != last_reg or now - reg_said > 20:
+        emit({"reg": reg})
+        last_reg, reg_said, wrote = reg, now, True
     for name, p in sorted(files):
         try:
             size = os.path.getsize(p)
@@ -222,5 +294,7 @@ internal static class MacMirrorChecks
             && MacMirror.Target("claude", "../../.ssh/x.jsonl") is null && MacMirror.Target("claude", "a/../b.jsonl") is null && MacMirror.Target("x", "a.jsonl") is null
             && MacMirror.Target("codex", "2026/12/04/rollout.jsonl") is not null && MacMirror.Target("claude", "a.json") is null && MacMirror.Target("claude", "C:/a.jsonl") is null
             && MacMirror.Target("claude", "/abs.jsonl") is null);
+        yield return ("Sessões abertas do Mac: só <pid>.json", MacMirror.RegistryName("60546.json") && !MacMirror.RegistryName("60546.abc.key")
+            && !MacMirror.RegistryName("../1.json") && !MacMirror.RegistryName(".json") && !MacMirror.RegistryName("a1.json"));
     }
 }

@@ -408,6 +408,13 @@ internal static class Program
             CleanupForm.Preview(args[1]);
             return 0;
         }
+        // --preview-mac-cleanup <pasta> [leitura.txt]: the Mac's cleanup at 100% and 150%, from a recorded
+        // reading or, without one, a live read-only reading of the Mac. No button is clicked: nothing moves or is erased.
+        if (args.Length is 2 or 3 && args[0] == "--preview-mac-cleanup")
+        {
+            ApplicationConfiguration.Initialize();
+            return MacCleanupForm.Preview(args[1], args.Length == 3 ? File.ReadAllText(args[2]) : null);
+        }
         if (args.Length == 2 && args[0] == "--selftest-extras")
         {
             ApplicationConfiguration.Initialize();

@@ -147,6 +147,7 @@ internal sealed class MacMonitor : IDisposable
         echo @@VM; vm_stat
         echo @@DF; df -k "$HOME" | tail -1
         echo @@GPU; ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' | head -1
+        echo @@TEMP; /usr/bin/python3 -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); io=ctypes.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit'); cf.CFNumberCreate.restype=ctypes.c_void_p; cf.CFNumberCreate.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; cf.CFDictionaryCreate.restype=ctypes.c_void_p; cf.CFDictionaryCreate.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_void_p),ctypes.POINTER(ctypes.c_void_p),ctypes.c_long,ctypes.c_void_p,ctypes.c_void_p]; cf.CFArrayGetCount.restype=ctypes.c_long; cf.CFArrayGetCount.argtypes=[ctypes.c_void_p]; cf.CFArrayGetValueAtIndex.restype=ctypes.c_void_p; cf.CFArrayGetValueAtIndex.argtypes=[ctypes.c_void_p,ctypes.c_long]; cf.CFStringGetCString.restype=ctypes.c_bool; cf.CFStringGetCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_long,ctypes.c_uint32]; io.IOHIDEventSystemClientCreate.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCreate.argtypes=[ctypes.c_void_p]; io.IOHIDEventSystemClientSetMatching.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDEventSystemClientCopyServices.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCopyServices.argtypes=[ctypes.c_void_p]; io.IOHIDServiceClientCopyProperty.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyProperty.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDServiceClientCopyEvent.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyEvent.argtypes=[ctypes.c_void_p,ctypes.c_int64,ctypes.c_int32,ctypes.c_int64]; io.IOHIDEventGetFloatValue.restype=ctypes.c_double; io.IOHIDEventGetFloatValue.argtypes=[ctypes.c_void_p,ctypes.c_int32]; cs=lambda s:cf.CFStringCreateWithCString(None,s.encode(),0x08000100); k=(ctypes.c_void_p*2)(cs('PrimaryUsagePage'),cs('PrimaryUsage')); v1,v2=ctypes.c_int(0xff00),ctypes.c_int(5); v=(ctypes.c_void_p*2)(cf.CFNumberCreate(None,3,ctypes.byref(v1)),cf.CFNumberCreate(None,3,ctypes.byref(v2))); kd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryKeyCallBacks'); vd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryValueCallBacks'); c=io.IOHIDEventSystemClientCreate(None); io.IOHIDEventSystemClientSetMatching(c,cf.CFDictionaryCreate(None,k,v,2,ctypes.byref(kd),ctypes.byref(vd))); sv=io.IOHIDEventSystemClientCopyServices(c); pk=cs('Product'); b=ctypes.create_string_buffer(128); [print(f'{b.value.decode()}\t{t:.1f}') for i in range(cf.CFArrayGetCount(sv) if sv else 0) if (s:=cf.CFArrayGetValueAtIndex(sv,i)) and (p:=io.IOHIDServiceClientCopyProperty(s,pk)) and cf.CFStringGetCString(p,b,128,0x08000100) and (e:=io.IOHIDServiceClientCopyEvent(s,15,0,0)) and 5<(t:=io.IOHIDEventGetFloatValue(e,15<<16))<130]" 2>/dev/null || true
         echo @@TOP; ps -Ao pid=,pcpu=,rss=,etime=,args= -r | head -8 | cut -c1-300
         echo @@HEAVY; ps -Ao pid=,pcpu=,rss=,etime=,args= | grep -Ei 'ffmpeg|blender|headless|remotion' | grep -v grep | cut -c1-300
         echo @@END
@@ -154,12 +155,16 @@ internal sealed class MacMonitor : IDisposable
 
     private readonly CancellationTokenSource _stop = new();
     private readonly SemaphoreSlim _wake = new(0);
+    private readonly PcAlerts _alerts = new();
     private HashSet<string> _heavySeen = [];
     private DateTimeOffset? _lastSeen;
     private int _misses;
 
     public MacState Current { get; private set; } = MacState.Unknown;
     public event Action? Changed;
+    public event Action<string, string, bool>? Notice;
+    public Func<PcLimits>? LimitsProvider { get; set; }
+    public Func<bool>? NotifyAlertsProvider { get; set; }
     /// <summary>A window shows the card: read every 15 s instead of every minute.</summary>
     public bool Foreground { get => _foreground; set { if (_foreground == value) return; _foreground = value; if (value) Poke(); } }
     private volatile bool _foreground;
@@ -182,7 +187,7 @@ internal sealed class MacMonitor : IDisposable
         var disk = pc.Disks.FirstOrDefault();
         return string.Join(Environment.NewLine,
             $"Mac: online, {pc.Verdict}",
-            $"CPU {pc.CpuPercent:0.0}%",
+            $"CPU {pc.CpuPercent:0.0}%" + (pc.CpuTempC is { } ct ? $" · {ct:0}°C" : ""),
             $"GPU {(pc.GpuPercent is { } g ? $"{g:0}%" : "--")}",
             $"RAM {pc.RamUsedGb:0.0}/{pc.RamTotalGb:0} GB",
             $"SSD {(disk is null ? "--" : $"{disk.FreeGb:0.0} GB livres de {disk.TotalGb:0.0}")}",
@@ -223,6 +228,17 @@ internal sealed class MacMonitor : IDisposable
         var pc = Parse(output, DateTimeOffset.Now, _heavySeen, out var seen);
         _heavySeen = seen;
         if (pc is null) return new MacState(true, null, _lastSeen, "leitura incompleta do Mac");
+        var limits = LimitsProvider?.Invoke() ?? new PcLimits(85, 97, 90, 50);
+        var active = _alerts.Update(limits, pc.CpuTempC, null, pc.RamPercent, null, pc.Disks, pc.At, out var toNotify,
+            rendering: pc.Task is { Kind: TaskKind.Render or TaskKind.Export });
+        if (NotifyAlertsProvider?.Invoke() == true)
+            foreach (var alert in toNotify)
+                Notice?.Invoke($"{MacConfig.Name} · {alert.Title}", alert.Text, true);
+        if (active.Count > 0)
+        {
+            var merged = pc.Alerts.Concat(active.Where(a => a.Key != "disk" || pc.Alerts.All(x => x.Key != "disk"))).ToList();
+            pc = pc with { Alerts = merged, Verdict = PcSnapshot.Judge(pc.CpuPercent, pc.GpuPercent, pc.RamPercent, pc.Task, merged) };
+        }
         _lastSeen = pc.At;
         return new MacState(true, pc, _lastSeen, null);
     }
@@ -431,6 +447,8 @@ internal sealed class MacMonitor : IDisposable
         if (s.TryGetValue("GPU", out var gpuLines) && gpuLines.FirstOrDefault(l => l.Contains('=')) is { } gpuLine &&
             double.TryParse(gpuLine.Split('=')[^1].Trim(), NumberStyles.Float, Inv, out var g)) gpu = Math.Clamp(g, 0, 100);
 
+        var cpuTempC = ParseTemp(s.TryGetValue("TEMP", out var tempLines) ? tempLines : null);
+
         var top = (s.TryGetValue("TOP", out var t) ? t : []).Select(ParseProc).OfType<MacProc>().ToList();
         var heavy = (s.TryGetValue("HEAVY", out var h) ? h : []).Select(ParseProc).OfType<MacProc>().ToList();
         var task = Detect(heavy, top, Math.Max(1, cores), now, before, seen);
@@ -442,8 +460,29 @@ internal sealed class MacMonitor : IDisposable
         var alerts = new List<PcAlert>();
         if (disks.FirstOrDefault() is { FreeGb: < 30 } low) alerts.Add(new PcAlert("disk", "Pouco espaço", $"SSD do Mac com {PcText.Gb(low.FreeGb)} GB livres"));
         var verdict = PcSnapshot.Judge(cpu, gpu, ramPercent, task, alerts);
-        return new PcSnapshot(now, cpu, null, null, gpu is not null, "Mac", gpu, null, null, null, null, 0,
+        return new PcSnapshot(now, cpu, null, cpuTempC, gpu is not null, "Mac", gpu, null, null, null, null, 0,
             usedGb, totalGb, disks, null, null, topCpu, [], [], task, alerts, verdict);
+    }
+
+    internal static double? ParseTemp(IReadOnlyList<string>? lines)
+    {
+        if (lines is null || lines.Count == 0) return null;
+        var die = new List<double>();
+        var soc = new List<double>();
+        foreach (var raw in lines)
+        {
+            var tab = raw.IndexOf('\t');
+            if (tab <= 0) continue;
+            var name = raw[..tab].Trim();
+            if (!double.TryParse(raw[(tab + 1)..].Trim().Replace(',', '.'), NumberStyles.Float, Inv, out var val)) continue;
+            if (val is <= 5 or >= 130) continue;
+            if (name.Contains("tcal", StringComparison.OrdinalIgnoreCase) || name.Contains("NAND", StringComparison.OrdinalIgnoreCase)) continue;
+            if (name.Contains("tdie", StringComparison.OrdinalIgnoreCase)) die.Add(val);
+            else if (name.Contains("SOC", StringComparison.OrdinalIgnoreCase) || name.Contains("CPU", StringComparison.OrdinalIgnoreCase) || name.Contains("tdev", StringComparison.OrdinalIgnoreCase))
+                soc.Add(val);
+        }
+        if (die.Count > 0) return die.Average();
+        return soc.Count > 0 ? soc.Average() : null;
     }
 
     public void Dispose()
@@ -456,21 +495,22 @@ internal sealed class MacMonitor : IDisposable
 /// <summary>The card's four shortcuts. Each one says what went wrong instead of failing in silence.</summary>
 internal static class MacActions
 {
-    /// <summary>The card's controls, in the order they are drawn: two rows, the last one a check box.</summary>
-    public static readonly string[] Ids = ["tela", "terminal", "arquivos", "processos", "atualizar", "limpar", "login"];
+    /// <summary>The card's controls, in the order they are drawn: two rows of four, the last one a check box.</summary>
+    public static readonly string[] Ids = ["tela", "terminal", "arquivos", "processos", "atualizar", "limpar", "otimizar", "login"];
     public static string Label(string id) => id switch
     {
         "tela" => "Tela", "terminal" => "Terminal", "arquivos" => "Arquivos", "processos" => "Processos",
-        "atualizar" => "Atualizar", "limpar" => "Limpar", "login" => "Abrir no login", "t3" => "T3", _ => id
+        "atualizar" => "Atualizar", "limpar" => "Limpar", "otimizar" => "Otimizar", "login" => "Login", "t3" => "T3", _ => id
     };
     public static string Tip(string id) => id switch
     {
         "tela" => "Ver e controlar a tela do Mac no RustDesk (a senha é pedida pelo RustDesk e não fica salva)",
         "terminal" => "Abrir um terminal já conectado ao Mac (ssh mac)",
         "arquivos" => $"Abrir a pasta de troca {MacConfig.ExchangeFolder}",
-        "processos" => "Ver os processos do Mac, do mais pesado ao mais leve, e encerrar um (sempre com confirmação)",
+        "processos" => "Ver os processos do Mac, do mais pesado ao mais leve, reduzir prioridade ou encerrar (com confirmação)",
         "atualizar" => "Ler os números do Mac agora",
-        "limpar" => "Limpar caches e sobras de render do Mac: mostra a lista antes e move para a Lixeira do Mac",
+        "limpar" => "Limpar caches, quadros/segmentos de render (_render_*, quadros) e ver a Lixeira do Mac",
+        "otimizar" => "Aliviar processos pesados ociosos (renice +10) e caches rápidos sem interromper renders ou IAs",
         "login" => LoginOn ? "Abrir no login: ligado. O QuotaDesk abre sozinho ao entrar no Windows (clique para desligar)"
             : "Abrir no login: desligado. Clique para o QuotaDesk abrir sozinho ao entrar no Windows",
         "t3" => "Abrir o T3 Code do Mac no navegador",

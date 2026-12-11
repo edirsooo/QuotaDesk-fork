@@ -17,7 +17,7 @@ namespace AIUsageMonitor;
 // goes to another page or the tab is closed.
 internal sealed partial class CentralForm
 {
-    private static readonly TimeSpan SuspendAfter = TimeSpan.FromMinutes(5), ReleaseAfter = TimeSpan.FromMinutes(30), ReleaseAway = TimeSpan.FromMinutes(10), SignInTime = TimeSpan.FromMinutes(10), KeepFor = TimeSpan.FromHours(2);
+    private static readonly TimeSpan SuspendAfter = TimeSpan.FromMinutes(5), AiSuspendAfter = TimeSpan.FromMinutes(3), ReleaseAfter = TimeSpan.FromMinutes(30), ReleaseAway = TimeSpan.FromMinutes(10), SignInTime = TimeSpan.FromMinutes(10), KeepFor = TimeSpan.FromHours(2);
     private System.Windows.Forms.Timer? _sleepTimer;
     private DateTime _awaySince = DateTime.MaxValue;
 
@@ -35,6 +35,14 @@ internal sealed partial class CentralForm
 
     private bool CanSleep(CentralTab tab) =>
         !HasTurn(tab) && !tab.IsT3 && tab.Id is not (T3MacId or ClaudeWebId or ChatGptId) &&!tab.IsOrca && !tab.IsHabblaud && !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
+
+    /// <summary>
+    /// Web AI tabs (Claude, ChatGPT, T3 Mac) may be suspended (never released/closed) while out of sight
+    /// to save Pc RAM/CPU; resuming wakes them in place with conversations intact.
+    /// </summary>
+    private bool CanSuspendAi(CentralTab tab, bool away) =>
+        !HasTurn(tab) && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime)
+        && (tab.Id is ClaudeWebId or ChatGptId || (tab.Id == T3MacId && away));
 
     /// <summary>
     /// A page that opened a new tab a moment ago, and that tab: if it is a sign-in, one answers the other. With the new
@@ -195,26 +203,81 @@ internal sealed partial class CentralForm
         var waiting = new HashSet<CentralTab>();
         foreach (var popup in _tabs.Where(t => t.IsPopup && t.View is not null))
             for (var up = popup.OpenedBy; up is not null && waiting.Add(up); up = up.OpenedBy) { }
-        foreach (var tab in _tabs.ToArray())
+        foreach (var tab in _tabs.Concat(_hiddenPages.Values).ToArray())
         {
-            if (!away && ReferenceEquals(tab, _current)) { tab.LastSeen = now; continue; }
+            var isHidden = _hiddenPages.ContainsKey(tab.Id);
+            if (!away && !isHidden && ReferenceEquals(tab, _current)) { tab.LastSeen = now; continue; }
             if (tab.Opening is { IsCompleted: false } || CoreOf(tab) is not { } core) continue;
             // Music playing or a file arriving: the page is in use, and both waits begin when that ends.
             if (tab.Downloads.Count > 0 || PlaysAudio(core)) { tab.LastSeen = now; continue; }
-            if (!CanSleep(tab)) continue;
             var unseen = now - tab.LastSeen;
             var signingIn = waiting.Contains(tab);
-            if (!signingIn && !tab.Unwatched && tab.EditedAt == DateTime.MinValue && (unseen >= ReleaseAfter || awayFor >= ReleaseAway && unseen >= ReleaseAway)) { Release(tab); changed = true; continue; }
-            if (unseen < SuspendAfter || tab.Sleeping || signingIn) continue;
+            if (CanSleep(tab))
+            {
+                if (!signingIn && !tab.Unwatched && tab.EditedAt == DateTime.MinValue && (unseen >= ReleaseAfter || awayFor >= ReleaseAway && unseen >= ReleaseAway)) { Release(tab); changed = true; continue; }
+                if (unseen < SuspendAfter || tab.Sleeping || signingIn) continue;
+                try
+                {
+                    core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+                    _ = SuspendAsync(tab, core);
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            }
+            else if (CanSuspendAi(tab, away))
+            {
+                var limit = tab.Id == T3MacId ? SuspendAfter : AiSuspendAfter;
+                if (unseen < limit || tab.Sleeping || signingIn) continue;
+                try
+                {
+                    core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
+                    _ = SuspendAsync(tab, core);
+                }
+                catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
+            }
+        }
+        if (_t3Host is { HasPage: true } t3Host)
+        {
+            if (!away && _t3Host.Visible) t3Host.LastSeen = now;
+            else if (!t3Host.IsSuspended && now - t3Host.LastSeen >= AiSuspendAfter) t3Host.Rest(suspend: true);
+        }
+        SleepHabblaud(now, away, awayFor);
+        if (changed) _strip.Invalidate();
+    }
+
+    internal int CountSuspendableBackgroundPages()
+    {
+        var away = !Visible || WindowState == FormWindowState.Minimized;
+        var count = 0;
+        foreach (var tab in AllPages.Concat(_hiddenPages.Values).ToArray())
+        {
+            if (!away && ReferenceEquals(tab, _current) && !_hiddenPages.ContainsKey(tab.Id)) continue;
+            if (CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
+            if (!tab.Sleeping && (CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or T3MacId)) count++;
+        }
+        if (_t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible)) count++;
+        return count;
+    }
+
+    internal int SuspendBackgroundPages()
+    {
+        if (IsDisposed) return 0;
+        var away = !Visible || WindowState == FormWindowState.Minimized;
+        var count = 0;
+        foreach (var tab in AllPages.Concat(_hiddenPages.Values).ToArray())
+        {
+            if (!away && ReferenceEquals(tab, _current) && !_hiddenPages.ContainsKey(tab.Id)) continue;
+            if (CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
+            if (!(CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or T3MacId) || tab.Sleeping) continue;
             try
             {
                 core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
                 _ = SuspendAsync(tab, core);
+                count++;
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
-        SleepHabblaud(now, away, awayFor);
-        if (changed) _strip.Invalidate();
+        if (_t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible) && _t3Host.Rest(suspend: true)) count++;
+        return count;
     }
 
     /// <summary>The page is closed and its process ends; the tab keeps its place and the address it was on.</summary>

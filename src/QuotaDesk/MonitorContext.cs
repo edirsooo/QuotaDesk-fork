@@ -423,7 +423,26 @@ internal sealed partial class MonitorContext : ApplicationContext
     private void StartMac()
     {
         if (!CardCatalog.MacOn || _mac is not null) return;
-        _mac = new MacMonitor();
+        _mac = new MacMonitor
+        {
+            LimitsProvider = () => PcLimitsNow,
+            NotifyAlertsProvider = () => _settings.NotifyPcAlerts
+        };
+        _mac.Notice += (title, text, warn) =>
+        {
+            if (_exiting) return;
+            try
+            {
+                _form.BeginInvoke(() =>
+                {
+                    if (!_settings.NotifyPcAlerts) return;
+                    NoticeSound.Play(NoticeSound.Kind.PcAlert);
+                    ToolToast.Notice(_icon, NoticeKind.PcAlert, "QuotaDesk · " + title, text, warn ? ToolTipIcon.Warning : ToolTipIcon.Info);
+                    ToPhone(title, text);
+                });
+            }
+            catch (InvalidOperationException) { }
+        };
         _mac.Changed += () =>
         {
             if (_exiting) return;
@@ -632,6 +651,7 @@ internal sealed partial class MonitorContext : ApplicationContext
             _central.OpenHistoryWindow = () => OpenHistory();
             _central.OpenCleanupWindow = OpenCleanupTool;
             _central.OpenTrashWindow = OpenCleanup;
+            _central.OpenOptimizeWindow = OpenOptimizeWindow;
             // While the Central shows the rooms in its footer, the hidden panel keeps their art.
             _form.SceneBorrowed = () => _central is { IsDisposed: false, Visible: true, SceneShown: true } c && c.WindowState != FormWindowState.Minimized;
             _central.Show();
@@ -723,26 +743,33 @@ internal sealed partial class MonitorContext : ApplicationContext
         {
             switch (action)
             {
-                case "Limpar": OpenCleanupTool(true); break;
+                case "Limpar": OpenCleanupTool(false); break;
                 case "Sistema":
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:about") { UseShellExecute = true })?.Dispose();
                     break;
-                case "Energia":
-                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:powersleep") { UseShellExecute = true })?.Dispose();
-                    break;
                 case "Processos":
-                    var pc = _pc?.Current;
-                    var lists = pc is null ? "Aguardando a primeira leitura." : string.Join("\n\n", new[] {
-                        "CPU\n" + string.Join("\n", pc.TopCpu.Take(4).Select(p => $"{p.Name}   {p.CpuPercent:0}%")),
-                        "GPU\n" + string.Join("\n", pc.TopGpu.Take(4).Select(p => $"{p.Name}   {p.GpuPercent:0}%")),
-                        "Memória\n" + string.Join("\n", pc.TopMemory.Take(4).Select(p => $"{p.Name}   {PcText.Mb(p.MemoryMb)}"))
-                    });
-                    if (MessageBox.Show(_form, lists + "\n\nAbrir o Gerenciador de Tarefas?", "Processos do computador", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
-                        System.Diagnostics.Process.Start(Path.Combine(Environment.SystemDirectory, "Taskmgr.exe"))?.Dispose();
+                    PcProcessesForm.Open(_pc, _form);
+                    break;
+                case "Otimizar":
+                    OpenOptimizeWindow();
                     break;
             }
         }
         catch (System.ComponentModel.Win32Exception ex) { MessageBox.Show(_form, ex.Message, action); }
+    }
+
+    private void OpenOptimizeWindow()
+    {
+#if WITH_CENTRAL
+        Func<int>? suspendTabs = () => _central is { IsDisposed: false } ? _central.SuspendBackgroundPages() : 0;
+        Func<int>? countTabs = () => _central is { IsDisposed: false } ? _central.CountSuspendableBackgroundPages() : 0;
+        IWin32Window owner = _central is { IsDisposed: false, Visible: true } ? _central : _form;
+#else
+        Func<int>? suspendTabs = null;
+        Func<int>? countTabs = null;
+        IWin32Window owner = _form;
+#endif
+        PcOptimizeForm.Open(_pc, suspendTabs, countTabs, () => OpenCleanupTool(false), () => PcProcessesForm.Open(_pc, owner), () => CleanupFolderNow, owner);
     }
 
     private void OpenCleanupTool() => OpenCleanupTool(false);

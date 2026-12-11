@@ -739,12 +739,17 @@ internal static class CentralOrcaSync
         .Replace("@UKEYS@", JsonSerializer.Serialize(UiKeys))
         .Replace("@RPCTHEME@", JsonSerializer.Serialize(RpcThemeKeys));
 
+    // (Orca 1.4.299): window.api methods with no web implementation are callable Proxies whose every
+    // property (".bind" included) is another stub, and calling a stub returns a Promise. "v.bind(x)" therefore handed the
+    // page a Promise instead of a function and crashed it ("Orca web hit a renderer error"). Always bind through the real
+    // Function.prototype.bind (bindTo), never through the value's own ".bind".
     private const string PageScript = """
         (()=>{try{
         if(window.top!==window||location.origin!==@ORIGEM@)return;
         const K=Symbol.for(@SYM@);if(window[K])return;
         const web=window.chrome&&window.chrome.webview;if(!web)return;
         const post=web.postMessage.bind(web),say=m=>{try{post(JSON.stringify(m))}catch{}};
+        const FB=Function.prototype.bind,bindTo=(f,t)=>Reflect.apply(FB,f,[t]);
         const S_KEYS=new Set(@SKEYS@),U_KEYS=new Set(@UKEYS@),RPC_THEME=new Set(@RPCTHEME@);
         const S_STORE='orca.web.settings.v1',U_STORE='orca.web.ui.v1',ENV_STORE='orca.web.runtimeEnvironment.v1';
         const L=window.localStorage,P=Storage.prototype,put=P.setItem,get=P.getItem;
@@ -803,7 +808,7 @@ internal static class CentralOrcaSync
                 if(sp==='set')return async updates=>{reportSettings(raw,updates);const res=await orig.set(updates);return applySettingsOverlay(res)};
                 if(sp==='onChanged')return cb=>{const un=typeof orig.onChanged==='function'?orig.onChanged(cb):()=>{};
                   if(typeof cb==='function')sListeners.add(cb);return()=>{if(typeof cb==='function')sListeners.delete(cb);try{un()}catch{}}};
-                const v=Reflect.get(st,sp,st);return typeof v==='function'?v.bind(st):v}});
+                const v=Reflect.get(st,sp,st);return typeof v==='function'?bindTo(v,st):v}});
               return sP}
             if(prop==='ui'){if(uP)return uP;const orig=Reflect.get(target,'ui',receiver);if(!orig||typeof orig!=='object')return orig;
               uP=new Proxy(orig,{get(ut,up){
@@ -817,7 +822,7 @@ internal static class CentralOrcaSync
                   if(!applying&&typeof level==='number'&&Number.isFinite(level)){zoomLevel=level;overlayU.uiZoomLevel=level;setCssZoom(level);if(on)say({t:'zoom',z:level})}};
                 if(up==='onStateChanged')return cb=>{const un=typeof orig.onStateChanged==='function'?orig.onStateChanged(cb):()=>{};
                   if(typeof cb==='function')uListeners.add(cb);return()=>{if(typeof cb==='function')uListeners.delete(cb);try{un()}catch{}}};
-                const v=Reflect.get(ut,up,ut);return typeof v==='function'?v.bind(ut):v}});
+                const v=Reflect.get(ut,up,ut);return typeof v==='function'?bindTo(v,ut):v}});
               return uP}
             return Reflect.get(target,prop,receiver)}});
           apiCache.set(raw,p);return p};
@@ -1610,6 +1615,12 @@ internal static class CentralOrcaChecks
         }
         finally { CentralSettings.OrcaInstalled = before; CentralSettings.HabblaudInstalled = beforeHabblaud; }
 
+        var pageScript = CentralOrcaSync.Script(o);
+        yield return ("Orca sincronia: ponte não usa o .bind do próprio método (stub do Orca 1.4.299 derrubava a página)",
+            !System.Text.RegularExpressions.Regex.IsMatch(pageScript, @"\bv\.bind\(")
+            && pageScript.Contains("bindTo=(f,t)=>Reflect.apply(FB,f,[t])", StringComparison.Ordinal)
+            && pageScript.Contains("bindTo(v,st)", StringComparison.Ordinal) && pageScript.Contains("bindTo(v,ut)", StringComparison.Ordinal));
+
         foreach (var item in SyncUnitChecks()) yield return item;
     }
 
@@ -1865,21 +1876,28 @@ internal static class CentralOrcaChecks
                 }
               };
 
-              // Wrap rawApi in a recursive Proxy to mirror Orca Web's go(_l(), []) pattern
-              function go(target) {
+              // Mirrors Orca Web 1.4.299 (Ho/Uo in web-*.js): a missing method is a callable Proxy whose every property
+              // (".bind" too) is another stub; calling "on*" returns an unsubscribe, anything else a Promise.
+              function stub(path) {
+                return new Proxy(() => void 0, {
+                  get(_, r) { if (r !== 'then') return stub([...path, String(r)]); },
+                  apply() { const n = path.at(-1) ?? ''; return n.startsWith('on') ? () => {} : Promise.resolve(undefined); }
+                });
+              }
+              function go(target, path) {
                 return new Proxy(target, {
                   get(e, n, r) {
                     if (n in e) {
                       const v = Reflect.get(e, n, r);
-                      return v && typeof v === 'object' && !Array.isArray(v) ? go(v) : v;
+                      return v && typeof v === 'object' && !Array.isArray(v) ? go(v, [...path, String(n)]) : v;
                     }
-                    return () => undefined;
+                    return stub([...path, String(n)]);
                   }
                 });
               }
 
               window.__ORCA_WEB_CLIENT__ = true;
-              window.api = go(rawApi);
+              window.api = go(rawApi, []);
 
               window.api.settings.onChanged((patch) => {
                 window.__settingsEvents.push(patch);
@@ -2017,6 +2035,17 @@ internal static class CentralOrcaChecks
                 await Js("window.__booted===true&&window.__appliedSettings?.terminalFontSize===16&&window.__appliedSettings?.nativeChatAppearance?.fontSize===16&&window.__appliedSettings?.nativeChatAppearance?.codeFontSize===14&&window.__appliedSettings?.theme==='dark'&&window.__appliedSettings?.editorFontSize===15&&window.__hydratedUi?.uiZoomLevel===1") == "true"
                 && Math.Abs((host.ViewForTests?.ZoomFactor ?? 0) - 1.2) < 0.01
                 && await Js("getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom-factor').trim()") == "\"1.2\""));
+
+            // 1b. methods with no web implementation stay callable through the bridge (Orca 1.4.299 crash).
+            Check("live: método sem versão web continua função pela ponte (ui e settings)", await Js("""
+                (() => { try {
+                  const { onTerminalPaneMoveToNewTabRequest: t, replyTerminalPaneMoveToNewTab: n } = window.api.ui;
+                  const s = window.api.settings.onSomethingNew;
+                  if (typeof t !== 'function' || typeof n !== 'function' || typeof s !== 'function') return false;
+                  const un = t(() => {}), un2 = s(() => {});
+                  return typeof un === 'function' && typeof un2 === 'function' && n() instanceof Promise;
+                } catch { return false; } })()
+                """) == "true");
 
             // 2. Live Desktop DB update -> Web without reload
             await Js("window.__reloaded=1");

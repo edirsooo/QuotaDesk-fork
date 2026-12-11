@@ -321,7 +321,7 @@ internal sealed partial class MonitorForm : Form
     private string? MacHotButton => _hover is { } h && h.StartsWith("mac:", StringComparison.Ordinal) ? h[4..] : null;
     private void PaintMacCard(Graphics g, bool rest = false) =>
         PcPaint.MacCard(g, MacCardRect, _mac, !rest && _hover is { } h && (h == "mac" || h.StartsWith("mac:", StringComparison.Ordinal) || h == "macinfo"), _frame,
-            rest ? null : MacHotButton, !rest && _hover == "macinfo");
+            rest ? null : MacHotButton, !rest && _hover == "macinfo", limits: _pcLimits);
 
     /// <summary>A shortcut of the Mac's card was used ("tela", "terminal", "arquivos", "t3").</summary>
     public event Action<string>? MacActionRequested;
@@ -3140,10 +3140,10 @@ internal sealed partial class MonitorForm : Form
             "hide" => "Minimizar para a bandeja",
             "pin" => Pinned ? "Desafixar do topo" : "Manter sempre visível",
             "scene" => CurrentSky().Describe(),
-            "pc:Limpar" => "Revisar arquivos nas pastas autorizadas no disco de revisão",
+            "pc:Limpar" => "Revisar temporários nas pastas autorizadas",
             "pc:Sistema" => "Abrir informações do sistema no Windows",
-            "pc:Processos" => "Ver os processos que mais usam CPU, GPU e memória",
-            "pc:Energia" => "Abrir as opções de energia do Windows",
+            "pc:Processos" => "Ver os processos que mais usam CPU, GPU e memória, reduzir prioridade ou encerrar",
+            "pc:Otimizar" => "Aliviar RAM, CPU e GPU, hibernar abas em 2º plano e limpar temporários nas pastas autorizadas",
             { } m when m.StartsWith("mac:", StringComparison.Ordinal) => MacActions.Tip(m[4..]),
             "macscene" => MacActions.Tip("t3"),
             // the cards no longer pour their details into a tooltip; the "?" opens an organized sheet.

@@ -218,7 +218,7 @@ internal static class PcChecks
             {
                 var rect = new RectangleF(8, 8, width, 296);
                 var (cells, font) = PcPaint.PcLayout(rect);
-                Check($"quatro atalhos do Pc dentro do cartão {width}", cells.Length == 4 && cells.All(c => rect.Contains(c) && c.Bottom < Theme.FooterBox(Theme.Lifted(rect)).Top));
+                Check($"quatro atalhos do Pc dentro do cartão {width}", cells.Length == 4 && PcPaint.PcLabels.Contains("Otimizar") && !PcPaint.PcLabels.Contains("Energia") && cells.All(c => rect.Contains(c) && c.Bottom < Theme.FooterBox(Theme.Lifted(rect)).Top));
                 Check($"rótulos e margens do Pc {width}", cells.Select((c,i) => c.Width >= Theme.TextWidth(mg, PcPaint.PcLabels[i], font) + PcPaint.MacButtonPadding - 0.1f &&
                     (i == 0 || c.Left - cells[i-1].Right >= 7.9f)).All(ok => ok));
             }
