@@ -81,10 +81,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $arquivo = 'QuotaDesk-20261212-0346.zip'
-          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0346/$arquivo"
+          $arquivo = 'QuotaDesk-20261212-0425.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0425/$arquivo"
           Invoke-WebRequest -Uri $url -OutFile $arquivo
-          if ((Get-FileHash $arquivo).Hash -ne 'fb31692d9fa417e1495c339803ff0b49c14f316bf658645f5a560dd785b44066') { throw 'ZIP divergente' }
+          if ((Get-FileHash $arquivo).Hash -ne '7c69c0ae07a83680dd44959e4319d624a530d105ebd4aa6f99b60c15bad0877c') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
       - name: Desenhar exemplos com dados fictícios
         id: exemplos
