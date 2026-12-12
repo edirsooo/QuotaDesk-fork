@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="pt-BR" data-type="software" data-radius="soft" data-buttons="pill" data-motion="quiet">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuotaDesk — Cotas de IA em um só painel</title>
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<meta name="theme-color" content="#090d20">
+<meta name="description" content="Veja quanto já usou de cada IA, o que ainda tem disponível e quando a cota renova. Conheça o QuotaDesk para Windows, macOS e Linux.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="QuotaDesk — Um escritório para as suas IAs">
+<meta property="og:description" content="Acompanhe cotas, renovações e atividade das suas ferramentas de IA. Gratuito e de código aberto.">
+<meta property="og:image" content="https://edirsooo.github.io/QuotaDesk-fork/assets/filme.jpg">
+<meta property="og:locale" content="pt_BR">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/icone.png">
+<link rel="preload" as="font" type="font/ttf" href="assets/sora.ttf" crossorigin>
+<link rel="preload" as="font" type="font/ttf" href="assets/instrument-italic.ttf" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script defer src="site.js"></script>
+</head>
+<body>
+<a class="skip" href="#conteudo">Ir para o conteúdo</a>
+<header>
+ <div class="wrap topo">
+  <a class="marca" href="#inicio"><img src="assets/icone.png" width="38" height="38" alt="">QuotaDesk</a>
+  <nav aria-label="Seções"><a href="#painel">Por dentro</a><a href="#filme">Filme</a><a href="#baixar">Downloads</a></nav>
+  <a class="git" href="https://github.com/edirsooo/QuotaDesk-fork">GitHub <span aria-hidden="true">↗</span></a>
+ </div>
+</header>
+<main id="conteudo">
+ <section id="inicio" class="hero" data-enter>
+  <div class="wrap">
+   <div class="intro">
+    <h1>Suas IAs <em>no mesmo escritório.</em></h1>
+    <p>Veja quanto já usou de cada cota, quanto ainda resta e quando ela renova.</p>
+    <div class="acoes">
+     <a class="botao baixar" href="#baixar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Baixar grátis</a>
+     <a class="botao assistir" href="#filme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Ver o filme</a>
+    </div>
+   </div>
+   <div class="elenco" role="group" aria-label="Personagens do modo Escritório. Toque em uma para ver seu nome e mudar a pose.">
+    <button type="button" aria-label="Claude Code" aria-pressed="false" data-atriz="claude"><img src="assets/claude.webp" alt="" width="204" height="255"><span>Claude Code</span></button>
+    <button type="button" aria-label="Codex" aria-pressed="false" data-atriz="codex"><img src="assets/codex.webp" alt="" width="217" height="283"><span>Codex</span></button>
+    <button type="button" aria-label="Antigravity" aria-pressed="false" data-atriz="antigravity"><img src="assets/antigravity.webp" alt="" width="208" height="264"><span>Antigravity</span></button>
+    <button type="button" aria-label="Criativos" aria-pressed="false" data-atriz="criativos"><img src="assets/criativos.webp" alt="" width="267" height="264"><span>Criativos</span></button>
+   </div>
+   <div class="piso"><a href="#baixar">Windows <i>·</i> macOS e Linux em beta</a><button type="button" class="pausa" aria-label="Pausar animações"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button></div>
+  </div>
+ </section>
+ <section id="painel">
+  <div class="wrap tour">
+   <div class="escolha">
+    <h2>Por dentro do <em>QuotaDesk.</em></h2>
+    <div class="telas" role="group" aria-label="Escolha uma tela para ampliar">
+     <button type="button" data-tela="escritorio" aria-pressed="true">Escritório<span>No Windows, cada IA tem uma sala. As personagens trabalham, tomam café e até cochilam.</span></button>
+     <button type="button" data-tela="moderno" aria-pressed="false">Moderno<span>Compare as cotas nos cartões. A marca branca mostra o ritmo ideal até a próxima renovação.</span></button>
+     <button type="button" data-tela="central" aria-pressed="false">Central<span>Abra sites e o T3 Code junto dos cartões de uso. A instalação completa do Windows inclui os extras.</span></button>
+     <button type="button" data-tela="habblaud" aria-pressed="false">Habblaud<span>Veja as sessões e os subagentes do T3 Code em atividade no escritório virtual do Windows.</span></button>
+     <button type="button" data-tela="desktop" aria-pressed="false">macOS e Linux<span>O painel nativo em beta reúne Codex, Claude Code, Antigravity e o uso do computador.</span></button>
+    </div>
+   </div>
+   <button class="janela" type="button" aria-label="Ampliar a tela selecionada" aria-haspopup="dialog">
+    <img src="assets/escritorio.webp" alt="Escritório do QuotaDesk com seis salas ilustradas e seus cartões de uso" width="2000" height="1339" loading="lazy">
+    <span aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 4h6v6m0-6-6 6M4 14v6h6m-6 0 6-6"/></svg></span>
+   </button>
+  </div>
+ </section>
+ <section id="filme">
+  <div class="wrap cine">
+   <div class="ficha">
+    <h2>Um dia <em>por aqui.</em></h2>
+    <p>Conheça o QuotaDesk em <span data-moment="counter-rolls"><span data-count>87</span> segundos</span>. O filme mostra a edição completa para Windows, com dados de exemplo.</p>
+    <div class="formatos" role="group" aria-label="Formato do filme"><button type="button" data-formato="horizontal" aria-pressed="true">Horizontal</button><button type="button" data-formato="vertical" aria-pressed="false">Vertical</button></div>
+    <div class="capitulos" role="group" aria-label="Ir para uma parte do filme">
+     <button type="button" data-tempo="0"><time>00:00</time>O escritório</button>
+     <button type="button" data-tempo="25.88"><time>00:26</time>Cotas e ritmo de uso</button>
+     <button type="button" data-tempo="46.64"><time>00:47</time>Central e T3 Code</button>
+     <button type="button" data-tempo="58.12"><time>00:58</time>Habblaud</button>
+     <button type="button" data-tempo="66.4"><time>01:06</time>Avisos</button>
+    </div>
+   </div>
+   <div class="projecao">
+    <video controls playsinline preload="none" aria-label="Apresentação do QuotaDesk" poster="assets/capa-horizontal.webp" src="assets/horizontal.mp4" width="1280" height="720">
+     <track kind="captions" label="Português" srclang="pt-BR" src="assets/legendas.vtt">
+    </video>
+    <p role="status" hidden>O vídeo não carregou. <a href="assets/horizontal.mp4">Abra o arquivo MP4.</a></p>
+   </div>
+  </div>
+ </section>
+ <section id="baixar">
+  <div class="wrap instalar">
+   <div class="final">
+    <img src="assets/icone.png" alt="" width="74" height="74">
+    <h2>Leve o QuotaDesk <em>para sua mesa.</em></h2>
+    <p>Gratuito e de código aberto. Use suas próprias contas de IA.</p>
+   </div>
+   <div class="sistemas">
+    <article>
+     <h3>Windows</h3>
+     <p>Versão completa para Windows 10 e 11 de 64 bits. Extraia o ZIP e abra <code>INSTALAR.bat</code>. Escolha a instalação completa para incluir T3 Code e Habblaud.</p>
+     <div><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/v20261212-0326/QuotaDesk-20261212-0326.zip">Baixar para Windows <b>↓</b></a></div>
+    </article>
+    <article>
+     <h3>macOS <small>Beta</small></h3>
+     <p>Painel Moderno para macOS 14 ou superior. Extraia o arquivo e arraste o app para Aplicativos. A assinatura é local, sem notarização da Apple.</p>
+     <div><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/desktop-v0.11.0-beta.1/QuotaDesk-0.11.0-macos-arm64.tar.gz">Apple Silicon <b>↓</b></a><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/desktop-v0.11.0-beta.1/QuotaDesk-0.11.0-macos-x64.tar.gz">Mac Intel <b>↓</b></a></div>
+    </article>
+    <article>
+     <h3>Linux <small>Beta</small></h3>
+     <p>Painel Moderno para Linux com glibc e X11 ou XWayland. Extraia o pacote e execute <code>sh instalar.sh</code> na pasta extraída, sem sudo.</p>
+     <div><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/desktop-v0.11.0-beta.1/quotadesk-0.11.0-linux-x64.tar.gz">Linux x64 <b>↓</b></a><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/desktop-v0.11.0-beta.1/quotadesk-0.11.0-linux-arm64.tar.gz">Linux ARM64 <b>↓</b></a></div>
+    </article>
+   </div>
+   <p class="nota">Escritório, Central e Habblaud estão disponíveis no Windows. <a href="https://github.com/edirsooo/QuotaDesk-fork/releases">Versões e somas SHA-256 ↗</a></p>
+  </div>
+ </section>
+</main>
+<footer><div class="wrap"><a class="marca" href="#inicio"><img src="assets/icone.png" alt="" width="30" height="30">QuotaDesk</a><span>Uma edição da Prestes Design</span><a href="https://github.com/edirsooo/QuotaDesk-fork#créditos">Créditos e licenças ↗</a></div></footer>
+<dialog aria-label="Tela ampliada"><form method="dialog"><button aria-label="Fechar imagem" autofocus>×</button></form><div><img alt=""></div></dialog>
+</body></html>

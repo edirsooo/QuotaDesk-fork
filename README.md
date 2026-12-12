@@ -4,6 +4,29 @@ Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa
 
 [Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1)
 
+[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/#filme)
+
+[**Assistir com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/#baixar)
+
+## Por dentro do QuotaDesk
+
+No Windows, escolha o visual que combina com o seu jeito de trabalhar. Clique em cada imagem para ampliar. As telas usam dados de demonstração.
+
+| Escritório | Moderno |
+|:---:|:---:|
+| [![Salas das ferramentas e consumo por conta](docs/assets/escritorio.webp)](docs/assets/escritorio.webp) | [![Cartões de uso e renovação das cotas](docs/assets/moderno.webp)](docs/assets/moderno.webp) |
+| **Central** | **Habblaud** |
+| [![Ferramentas reunidas em uma janela](docs/assets/central.webp)](docs/assets/central.webp) | [![Agentes trabalhando no escritório](docs/assets/habblaud.webp)](docs/assets/habblaud.webp) |
+
+<details>
+<summary>Ver o painel nativo para macOS e Linux em beta</summary>
+
+[![Painel da versão beta capturado no macOS](docs/assets/desktop.webp)](docs/assets/desktop.webp)
+
+Consulte [os recursos e os requisitos da beta](desktop/README.md). A Central, o Escritório e a integração com o Habblaud estão disponíveis na edição para Windows.
+
+</details>
+
 ## Instalar ou atualizar no Windows
 1. Em **Releases**, baixe o `.zip` marcado como **Latest** e extraia tudo.
 2. Rode **INSTALAR.bat** (sem administrador) e escolha: **completo** (QuotaDesk + T3 Code + Habblaud) ou só o QuotaDesk. Sem os dois, ficam o painel de cotas e a Central com os sites; dá para adicionar depois com o **EXTRAS.bat**. Ele cria os atalhos, liga o início com o Windows e guarda a versão anterior.
@@ -44,6 +67,9 @@ Na mesma aba, ajuste a posição, a ordem e a visibilidade dos cartões da Centr
 - Se usar uma chave de API, digite-a no próprio app. O Windows protege a chave.
 
 ## Créditos
+
+*Um dia por aqui* é uma produção da Prestes Design com narração de Edilson e trilha *Virtual Sky* (Magnific). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Sora](docs/assets/OFL-Sora.txt) e [Instrument Serif](docs/assets/OFL-Instrument.txt) sob a SIL Open Font License.
+
 O QuotaDesk reúne na mesma janela dois projetos independentes, que são instalados à parte:
 - **[T3 Code](https://github.com/pingdotgg/t3code)**, da T3 Tools Inc. (MIT).
 - **[Habblaud](https://github.com/marmottajr/habblaud)**, de Márcio Junior (MIT).
