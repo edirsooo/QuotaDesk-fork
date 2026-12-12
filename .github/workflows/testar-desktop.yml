@@ -63,10 +63,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $arquivo = 'QuotaDesk-20261212-0326.zip'
-          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0326/$arquivo"
+          $arquivo = 'QuotaDesk-20261212-0331.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0331/$arquivo"
           Invoke-WebRequest -Uri $url -OutFile $arquivo
-          if ((Get-FileHash $arquivo).Hash -ne 'cb3270acebded4428cc90728a6c7dd101eac8e5f1b65ec5f278d64fa3bddbc2e') { throw 'ZIP divergente' }
+          if ((Get-FileHash $arquivo).Hash -ne '7793f95614fab62bdd7cce3377a00286b092c314da3adc57ff399b3ea38eff2d') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
           $app = (Resolve-Path 'extraido/QuotaDesk/app/QuotaDesk.exe').Path
           foreach ($nome in 'credits','claude','creative-voxel','antigravity','plans','renewal','todo','pc','mac','extras','central','mcp','sound','credits-ui') {
