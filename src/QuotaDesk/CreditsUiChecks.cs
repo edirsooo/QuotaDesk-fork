@@ -126,6 +126,20 @@ internal static class CreditsUiChecks
         return path;
     }
 
+    private static Form? TestDesktop(CreditsDialog dialog, float scale)
+    {
+        var expected = new Size((int)Math.Round(820 * scale), (int)Math.Round(682 * scale));
+        if (expected.Width <= SystemInformation.MaxWindowTrackSize.Width && expected.Height <= SystemInformation.MaxWindowTrackSize.Height) return null;
+        var surface = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
+            StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000) };
+        dialog.TopLevel = false;
+        surface.Controls.Add(dialog);
+        dialog.Location = Point.Empty;
+        dialog.ClientSize = expected;
+        surface.Show();
+        return surface;
+    }
+
     /// <summary>The window: one action per state, only the fields each service uses, keyboard, margins at 100% and 150%.</summary>
     private static void DialogChecks(List<string> log)
     {
@@ -136,6 +150,8 @@ internal static class CreditsUiChecks
         {
             CreditsDialog.ForcedScale = scale;
             var dialog = new CreditsDialog(agent, _ => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000), ShowInTaskbar = false };
+            var desktop = TestDesktop(dialog, scale);
+            if (desktop is not null) dialog.Disposed += (_, _) => desktop.Dispose();
             dialog.Show();
             Application.DoEvents();
             return dialog;
@@ -211,9 +227,15 @@ internal static class CreditsUiChecks
             }
             agent.ConnectedOverride = null;
 
-            foreach (var scale in new[] { 1f, 1.5f })
+            var compactScale = CreditsDialog.FitScale(1.5f, new Size(1024, 728));
+            Check("Créditos: escala integral em tela grande e colunas dentro de 1024x728",
+                CreditsDialog.FitScale(1.5f, new Size(1920, 1080)) == 1.5f &&
+                compactScale >= 1 && compactScale * 820 <= 1024 && compactScale * 682 <= 728);
+            foreach (var scale in new[] { 1f, compactScale, 1.5f })
             {
                 using var d = Open(scale);
+                Check($"Créditos: cliente previsto em {scale:P0}, obtido {d.ClientSize}",
+                    d.ClientSize == new Size((int)Math.Round(820 * scale), (int)Math.Round(682 * scale)));
                 foreach (var (id, key, cycle) in new[] { ("magnific", false, false), ("magnific", false, true), ("elevenlabs", false, false), ("elevenlabs", true, false),
                              ("flow", false, false), ("flow", false, true), ("suno", false, true), ("heygen", false, false) })
                 {
@@ -683,6 +705,7 @@ internal static class CreditsUiChecks
                 CreditsDialog.ForcedScale = scale;
                 var pct = (int)(scale * 100);
                 using var d = new CreditsDialog(agent, _ => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000), ShowInTaskbar = false };
+                using var desktop = TestDesktop(d, scale);
                 d.Show();
                 Application.DoEvents();
                 d.SelectService("higgsfield");

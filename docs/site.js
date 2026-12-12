@@ -92,8 +92,8 @@ function choose(button) {
   player.classList.toggle('retrato',name === 'vertical');
   player.width = name === 'vertical' ? 720 : 1280;
   player.height = name === 'vertical' ? 1280 : 720;
-  player.poster = 'assets/capa-'+name+'.webp';
-  player.src = 'assets/'+name+'.mp4';
+  player.poster = 'assets/capa-'+name+'.webp?v=2';
+  player.src = 'assets/'+name+'.mp4?v=2';
   error.querySelector('a').href = player.src;
   error.hidden = true;
   if (t > 0) player.currentTime = t;

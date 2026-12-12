@@ -18,7 +18,7 @@ internal sealed class CreditsDialog : DarkForm
 {
     /// <summary>Previews: the scale of another monitor without moving the window there.</summary>
     internal static float? ForcedScale;
-    private float F => ForcedScale ?? DeviceDpi / 96f;
+    private float F { get; set; } = 1f;
     private int Px(float v) => (int)Math.Round(v * F);
 
     private const float WindowWidth = 820, BodyHeight = 584, FooterHeight = 56, ListWidth = 280, Pad = 28;
@@ -253,10 +253,19 @@ internal sealed class CreditsDialog : DarkForm
         return font;
     }
 
-    private int WorkingHeight()
+    private Size WorkingSize()
     {
-        try { return (IsHandleCreated ? Screen.FromHandle(Handle) : Screen.PrimaryScreen)?.WorkingArea.Height ?? int.MaxValue; }
-        catch (ArgumentException) { return int.MaxValue; }
+        try { return (IsHandleCreated ? Screen.FromHandle(Handle) : Screen.PrimaryScreen)?.WorkingArea.Size ?? Size.Empty; }
+        catch (ArgumentException) { return Size.Empty; }
+    }
+
+    // Fit the whole layout, not just the outer frame, when a high DPI screen is short or narrow.
+    // Retain the original scale where it fits. The detail panel already scrolls on very short screens.
+    internal static float FitScale(float requested, Size area)
+    {
+        if (area.Width <= 0 || area.Height <= 0) return requested;
+        var fit = Math.Min(area.Width / (WindowWidth + 16), area.Height / (TitleBar.LogicalHeight + BodyHeight + FooterHeight + 16));
+        return Math.Min(requested, Math.Max(1f, fit));
     }
 
     internal override void RefreshChrome()
@@ -282,8 +291,10 @@ internal sealed class CreditsDialog : DarkForm
 
     private void ApplyScale()
     {
+        var area = WorkingSize();
+        F = ForcedScale ?? FitScale(DeviceDpi / 96f, area);
         var height = Px(TitleBar.LogicalHeight + BodyHeight + FooterHeight);
-        if (ForcedScale is null) height = Math.Min(height, WorkingHeight() - Px(16));
+        if (ForcedScale is null && area.Height > Px(16)) height = Math.Min(height, area.Height - Px(16));
         ClientSize = new Size(Px(WindowWidth), height);
         Bar.Height = Px(TitleBar.LogicalHeight);
         _list.Width = Px(ListWidth);

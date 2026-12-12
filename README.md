@@ -6,7 +6,7 @@ Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa
 
 [![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/#filme)
 
-[**Assistir com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/#baixar)
+[**Assistir com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=2) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=2) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/#baixar)
 
 ## Por dentro do QuotaDesk
 
@@ -68,7 +68,7 @@ Na mesma aba, ajuste a posição, a ordem e a visibilidade dos cartões da Centr
 
 ## Créditos
 
-*Um dia por aqui* é uma produção da Prestes Design com narração de Edilson e trilha *Virtual Sky* (Magnific). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Sora](docs/assets/OFL-Sora.txt) e [Instrument Serif](docs/assets/OFL-Instrument.txt) sob a SIL Open Font License.
+*Um dia por aqui* é uma produção da Prestes Design com narração de Edilson e trilha *Virtual Sky* (Magnific). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Bricolage Grotesque](docs/assets/bricolage-grotesque-LICENSE.txt) e [Manrope](docs/assets/manrope-LICENSE.txt) sob a SIL Open Font License.
 
 O QuotaDesk reúne na mesma janela dois projetos independentes, que são instalados à parte:
 - **[T3 Code](https://github.com/pingdotgg/t3code)**, da T3 Tools Inc. (MIT).

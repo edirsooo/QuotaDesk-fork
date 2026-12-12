@@ -11,14 +11,14 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="QuotaDesk — Um escritório para as suas IAs">
 <meta property="og:description" content="Acompanhe cotas, renovações e atividade das suas ferramentas de IA. Gratuito e de código aberto.">
-<meta property="og:image" content="https://edirsooo.github.io/QuotaDesk-fork/assets/filme.jpg">
+<meta property="og:image" content="https://edirsooo.github.io/QuotaDesk-fork/assets/filme.jpg?v=2">
 <meta property="og:locale" content="pt_BR">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icone.png">
-<link rel="preload" as="font" type="font/ttf" href="assets/sora.ttf" crossorigin>
-<link rel="preload" as="font" type="font/ttf" href="assets/instrument-italic.ttf" crossorigin>
-<link rel="stylesheet" href="site.css">
-<script defer src="site.js"></script>
+<link rel="preload" as="font" type="font/woff2" href="assets/bricolage-grotesque.woff2" crossorigin>
+<link rel="preload" as="font" type="font/woff2" href="assets/manrope.woff2" crossorigin>
+<link rel="stylesheet" href="site.css?v=2">
+<script defer src="site.js?v=2"></script>
 </head>
 <body>
 <header class="nav">
@@ -32,12 +32,12 @@
 <main id="conteudo">
  <section id="inicio" class="hero" data-enter>
   <div class="wrap">
-   <div class="intro">
-    <h1>Cotas de IA <em>no mesmo escritório.</em></h1>
+   <div class="intro hero-text">
+    <h1>Suas cotas de IA <em>em um só painel.</em></h1>
     <p>Veja quanto você já usou de cada IA, quanto ainda resta e quando a cota renova.</p>
     <div class="acoes">
      <a class="botao baixar" href="#baixar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Baixar grátis</a>
-     <a class="botao assistir" href="#filme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Ver o filme</a>
+     <a class="botao secundario assistir" href="#filme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Ver o filme</a>
     </div>
    </div>
    <div class="elenco" role="group" aria-label="Personagens do modo Escritório. Toque em uma para ver seu nome e mudar a pose.">
@@ -50,9 +50,9 @@
   </div>
  </section>
  <section id="painel">
-  <div class="wrap tour">
+  <div class="wrap tour split">
    <div class="escolha">
-    <h2>Por dentro do QuotaDesk.</h2>
+    <h2>Por dentro do <em>QuotaDesk.</em></h2>
     <div class="telas" role="group" aria-label="Escolha uma tela para ampliar">
      <button type="button" data-tela="escritorio" aria-pressed="true">Escritório<span>No Windows, cada IA tem uma sala. As personagens trabalham, tomam café e até cochilam.</span></button>
      <button type="button" data-tela="moderno" aria-pressed="false">Moderno<span>Compare as cotas nos cartões. A marca branca mostra o ritmo ideal até a próxima renovação.</span></button>
@@ -68,7 +68,7 @@
   </div>
  </section>
  <section id="filme">
-  <div class="wrap cine">
+  <div class="wrap cine split">
    <div class="ficha">
     <h2>O QuotaDesk <em>em ação.</em></h2>
     <p>Em 87 segundos, acompanhe um dia de trabalho na edição para Windows. As telas usam dados de exemplo.</p>
@@ -82,15 +82,17 @@
     </div>
    </div>
    <div class="projecao">
-    <video controls playsinline preload="none" aria-label="Apresentação do QuotaDesk" poster="assets/capa-horizontal.webp" src="assets/horizontal.mp4" width="1280" height="720">
+    <video controls playsinline preload="none" aria-label="Apresentação do QuotaDesk" poster="assets/capa-horizontal.webp?v=2" src="assets/horizontal.mp4?v=2" width="1280" height="720">
      <track kind="captions" label="Português" srclang="pt-BR" src="assets/legendas.vtt">
     </video>
-    <p role="status" hidden>O vídeo não carregou. <a href="assets/horizontal.mp4">Abra o arquivo MP4.</a></p>
+    <p role="status" hidden>O vídeo não carregou. <a href="assets/horizontal.mp4?v=2">Abra o arquivo MP4.</a></p>
    </div>
   </div>
  </section>
- <section id="baixar">
-  <div class="wrap instalar">
+ </main>
+<footer id="baixar" class="closing">
+ <div class="wrap">
+  <div class="instalar">
    <div class="final">
     <img src="assets/icone.png" alt="" width="74" height="74">
     <h2>Leve o QuotaDesk <em>para sua mesa.</em></h2>
@@ -100,7 +102,7 @@
     <article>
      <h3>Windows</h3>
      <p>Versão completa para Windows 10 e 11 de 64 bits. Extraia o ZIP e abra <code>INSTALAR.bat</code>. Escolha a instalação completa para incluir T3 Code e Habblaud.</p>
-     <div><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/v20261212-0331/QuotaDesk-20261212-0331.zip">Baixar para Windows <b>↓</b></a></div>
+     <div><a href="https://github.com/edirsooo/QuotaDesk-fork/releases/download/v20261212-0340/QuotaDesk-20261212-0340.zip">Baixar para Windows <b>↓</b></a></div>
     </article>
     <article>
      <h3>macOS (beta)</h3>
@@ -114,10 +116,10 @@
     </article>
    </div>
    <p class="nota">Escritório, Central e Habblaud estão disponíveis no Windows.</p>
-   <a class="botao versoes" href="https://github.com/edirsooo/QuotaDesk-fork/releases">Versões e somas SHA-256 ↗</a>
+   <a class="botao secundario versoes" href="https://github.com/edirsooo/QuotaDesk-fork/releases">Versões e somas SHA-256 ↗</a>
   </div>
- </section>
-</main>
-<footer class="closing"><div class="wrap"><a class="marca" href="#inicio"><img src="assets/icone.png" alt="" width="30" height="30">QuotaDesk</a><span>Uma edição da Prestes Design</span><a href="https://github.com/edirsooo/QuotaDesk-fork#créditos">Créditos e licenças ↗</a></div></footer>
+  <div class="legal"><a class="marca" href="#inicio"><img src="assets/icone.png" alt="" width="30" height="30">QuotaDesk</a><span>Uma edição da Prestes Design</span><a href="https://github.com/edirsooo/QuotaDesk-fork#créditos">Créditos e licenças ↗</a></div>
+ </div>
+</footer>
 <dialog aria-label="Tela ampliada"><form method="dialog"><button aria-label="Fechar imagem" autofocus>×</button></form><div><img alt=""></div></dialog>
 </body></html>
