@@ -92,8 +92,8 @@ function choose(button) {
   player.classList.toggle('retrato',name === 'vertical');
   player.width = name === 'vertical' ? 720 : 1280;
   player.height = name === 'vertical' ? 1280 : 720;
-  player.poster = 'assets/capa-'+name+'.webp?v=2';
-  player.src = 'assets/'+name+'.mp4?v=2';
+  player.poster = 'assets/capa-'+name+'.webp?v=3';
+  player.src = 'assets/'+name+'.mp4?v=3';
   error.querySelector('a').href = player.src;
   error.hidden = true;
   if (t > 0) player.currentTime = t;
@@ -105,7 +105,11 @@ if (matchMedia('(max-width:600px)').matches) choose(formats[1]);
 player.onerror = () => {error.hidden = false};
 player.ontimeupdate = () => {
   const now = chapters.filter(b => +b.dataset.tempo <= player.currentTime).pop();
-  chapters.forEach(b => b.classList.toggle('atual', b === now));
+  chapters.forEach(b => {
+    b.classList.toggle('atual', b === now);
+    if (b === now) b.setAttribute('aria-current','true');
+    else b.removeAttribute('aria-current');
+  });
 };
 chapters.forEach(b => b.onclick = () => {
   player.currentTime = Number(b.dataset.tempo);

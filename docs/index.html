@@ -11,14 +11,14 @@
 <meta property="og:type" content="website">
 <meta property="og:title" content="QuotaDesk — Um escritório para as suas IAs">
 <meta property="og:description" content="Acompanhe cotas, renovações e atividade das suas ferramentas de IA. Gratuito e de código aberto.">
-<meta property="og:image" content="https://edirsooo.github.io/QuotaDesk-fork/assets/filme.jpg?v=2">
+<meta property="og:image" content="https://edirsooo.github.io/QuotaDesk-fork/assets/filme.jpg?v=3">
 <meta property="og:locale" content="pt_BR">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/icone.png">
 <link rel="preload" as="font" type="font/woff2" href="assets/bricolage-grotesque.woff2" crossorigin>
 <link rel="preload" as="font" type="font/woff2" href="assets/manrope.woff2" crossorigin>
-<link rel="stylesheet" href="site.css?v=2b">
-<script defer src="site.js?v=2b"></script>
+<link rel="stylesheet" href="site.css?v=3">
+<script defer src="site.js?v=3"></script>
 </head>
 <body>
 <header class="nav">
@@ -37,7 +37,7 @@
     <p>Veja quanto você já usou de cada IA, quanto ainda resta e quando a cota renova.</p>
     <div class="acoes">
      <a class="botao baixar" href="#baixar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Baixar grátis</a>
-     <a class="botao secundario assistir" href="#filme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Ver o filme</a>
+     <a class="botao secundario assistir" href="#reproduzir"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16l14-8Z" fill="currentColor"/></svg>Ver o filme</a>
     </div>
    </div>
    <div class="elenco" role="group" aria-label="Personagens do modo Escritório. Toque em uma para ver seu nome e mudar a pose.">
@@ -71,21 +71,28 @@
   <div class="wrap cine split">
    <div class="ficha">
     <h2>O QuotaDesk <em>em ação.</em></h2>
-    <p>Em 87 segundos, acompanhe um dia de trabalho na edição para Windows. As telas usam dados de exemplo.</p>
+    <p>Em 3 min e 13 s, veja como organizar seu painel, acompanhar tarefas e trabalhar na Central. As telas do Windows usam dados de exemplo.</p>
     <div class="formatos" role="group" aria-label="Formato do filme"><button type="button" data-formato="horizontal" aria-pressed="true">Horizontal</button><button type="button" data-formato="vertical" aria-pressed="false">Vertical</button></div>
-    <div class="capitulos" role="group" aria-label="Ir para uma parte do filme">
-     <button type="button" data-tempo="0"><time>00:00</time>O escritório</button>
-     <button type="button" data-tempo="25.88"><time>00:26</time>Cotas e ritmo de uso</button>
-     <button type="button" data-tempo="46.64"><time>00:47</time>Central e T3 Code</button>
-     <button type="button" data-tempo="58.12"><time>00:58</time>Habblaud</button>
-     <button type="button" data-tempo="66.4"><time>01:06</time>Avisos</button>
-    </div>
    </div>
    <div class="projecao">
-    <video controls playsinline preload="none" aria-label="Apresentação do QuotaDesk" poster="assets/capa-horizontal.webp?v=2" src="assets/horizontal.mp4?v=2" width="1280" height="720">
-     <track kind="captions" label="Português" srclang="pt-BR" src="assets/legendas.vtt">
+    <video id="reproduzir" controls playsinline preload="none" aria-label="Apresentação do QuotaDesk" poster="assets/capa-horizontal.webp?v=3" src="assets/horizontal.mp4?v=3" width="1280" height="720">
+     <track kind="captions" label="Português" srclang="pt-BR" src="assets/legendas.vtt?v=3">
     </video>
-    <p role="status" hidden>O vídeo não carregou. <a href="assets/horizontal.mp4?v=2">Abra o arquivo MP4.</a></p>
+    <p role="status" hidden>O vídeo não carregou. <a href="assets/horizontal.mp4?v=3">Abra o arquivo MP4.</a></p>
+   </div>
+   <div class="capitulos" role="group" aria-label="Ir para uma parte do filme">
+    <button type="button" data-tempo="0"><time datetime="PT0S">00:00</time>O escritório</button>
+    <button type="button" data-tempo="25.88"><time datetime="PT25.88S">00:26</time>Cotas e créditos</button>
+    <button type="button" data-tempo="51.84"><time datetime="PT51.84S">00:52</time>Personalizar o painel</button>
+    <button type="button" data-tempo="58.8"><time datetime="PT58.8S">00:59</time>Rotina e histórico</button>
+    <button type="button" data-tempo="75.08"><time datetime="PT75.08S">01:15</time>PC e limpeza</button>
+    <button type="button" data-tempo="91.48"><time datetime="PT91.48S">01:31</time>Atalhos e outras telas</button>
+    <button type="button" data-tempo="105.6"><time datetime="PT105.6S">01:46</time>Central e T3 Code</button>
+    <button type="button" data-tempo="131.12"><time datetime="PT131.12S">02:11</time>Habblaud</button>
+    <button type="button" data-tempo="145.44"><time datetime="PT145.44S">02:25</time>Navegador</button>
+    <button type="button" data-tempo="155.79"><time datetime="PT155.79S">02:36</time>OpenBot e guias</button>
+    <button type="button" data-tempo="161.51"><time datetime="PT161.51S">02:42</time>Biblioteca</button>
+    <button type="button" data-tempo="169"><time datetime="PT169S">02:49</time>Avisos no celular</button>
    </div>
   </div>
  </section>

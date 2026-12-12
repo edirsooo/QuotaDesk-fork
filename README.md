@@ -4,9 +4,11 @@ Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa
 
 [Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1)
 
-[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/#filme)
+[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=3#filme)
 
-[**Assistir com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=2) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=2) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/#baixar)
+[**Assistir à apresentação de 3min13s com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/?v=3#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=3) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=3) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/?v=3#baixar)
+
+A demonstração percorre a montagem do painel, a Rotina, a revisão de arquivos, os atalhos locais e remotos, os projetos do T3, o OpenBot e a Biblioteca.
 
 ## Por dentro do QuotaDesk
 
@@ -77,7 +79,7 @@ Na mesma aba, ajuste a posição, a ordem e a visibilidade dos cartões da Centr
 
 ## Créditos
 
-*Um dia por aqui* é uma produção da Prestes Design com narração de Edilson e trilha *Virtual Sky* (Magnific). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Bricolage Grotesque](docs/assets/bricolage-grotesque-LICENSE.txt) e [Manrope](docs/assets/manrope-LICENSE.txt) sob a SIL Open Font License.
+*Um dia por aqui* é uma produção da Prestes Design com narração de Edilson e trilha *Game Loop* (MyLoot). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Bricolage Grotesque](docs/assets/bricolage-grotesque-LICENSE.txt) e [Manrope](docs/assets/manrope-LICENSE.txt) sob a SIL Open Font License.
 
 O QuotaDesk reúne na mesma janela dois projetos independentes, que são instalados à parte:
 - **[T3 Code](https://github.com/pingdotgg/t3code)**, da T3 Tools Inc. (MIT).

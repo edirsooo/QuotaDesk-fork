@@ -52,3 +52,29 @@ dialog{max-width:100%;max-height:100%;padding:0;border:0;margin:auto;background:
 @media(max-width:730px){.telas button:focus-visible{outline-offset:1px}.elenco span{font-size:11px}.versoes{padding:0 16px}.intro h1{letter-spacing:-.046em}}
 
 .janela:has(img[src*="escritorio.webp"]){max-width:min(100%,52svh);justify-self:center}.janela img{height:auto}
+
+/* Capítulos do filme */
+@media(min-width:881px){
+ .cine{row-gap:0;grid-template-rows:auto auto;align-content:center}
+ .cine .ficha{grid-column:1;grid-row:1}
+ .capitulos{grid-column:1;grid-row:2;margin-top:23px}
+ .cine .projecao{grid-column:2;grid-row:1 / 3}
+ .capitulos button{display:flex;align-items:center;line-height:1.3;min-height:42px;padding:9px 0}
+ .capitulos button:after{margin-left:auto}
+ .capitulos time{margin-right:14px}
+ .cine .projecao{position:sticky;top:max(36px,calc(50svh - 18vw));align-self:start;margin-top:clamp(35px,14svh,170px)}
+ .cine .projecao:has(.retrato){top:5svh;margin-top:0}
+}
+@media(max-width:880px){
+ .cine .capitulos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 13px;text-align:left;margin:0 auto;width:100%;max-width:575px}
+ .cine .capitulos button{display:flex;width:100%;font-size:clamp(13px,2.3vw,16px);align-items:center;min-height:46px;padding:6px 0;line-height:1.3;border-top:1px solid var(--line)}
+ .cine .capitulos time{display:inline;margin-right:8px;flex-shrink:0;font-size:12px}
+ .cine .capitulos button:after{display:none}
+ .cine.split{gap:22px}
+}
+@media(max-width:380px){
+ .cine .capitulos button{display:block;min-height:58px;padding-block:8px}
+ .cine .capitulos time{display:block;margin:0 0 3px}
+}
+#reproduzir{scroll-margin-block-start:max(12px,calc(50svh - 28vw))}
+#reproduzir.retrato{scroll-margin-block-start:max(12px,calc(50svh - min(37svh,80vw)))}
