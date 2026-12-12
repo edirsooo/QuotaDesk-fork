@@ -47,6 +47,8 @@ jobs:
           base=$(mktemp -d)
           export HOME="$base" TMPDIR="$base/"
           python3 -c 'from pathlib import Path; from testar import samples; import sys; samples(Path(sys.argv[1]))' "$base/exemplo"
+          # Tests park three I/O workers deliberately. Reserve capacity for the UI on small runners.
+          export DOTNET_ThreadPool_ForceMinWorkerThreads=8
           "$exe" --selftest "$base/teste.txt" --home "$base/exemplo" || { grep FAIL "$base/teste.txt"; exit 1; }
           head -n 1 "$base/teste.txt"
           head -n 1 "$base/teste.txt" | grep -E '[1-9][0-9]+ verificações .*FAIL 0$'
@@ -61,10 +63,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $arquivo = 'QuotaDesk-20261212-0311.zip'
-          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0311/$arquivo"
+          $arquivo = 'QuotaDesk-20261212-0326.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0326/$arquivo"
           Invoke-WebRequest -Uri $url -OutFile $arquivo
-          if ((Get-FileHash $arquivo).Hash -ne 'a5cc5deec4d113ba299161fb155f4132b7c610a2286b4176db77d2194cfcbb30') { throw 'ZIP divergente' }
+          if ((Get-FileHash $arquivo).Hash -ne 'cb3270acebded4428cc90728a6c7dd101eac8e5f1b65ec5f278d64fa3bddbc2e') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
           $app = (Resolve-Path 'extraido/QuotaDesk/app/QuotaDesk.exe').Path
           foreach ($nome in 'credits','claude','creative-voxel','antigravity','plans','renewal','todo','pc','mac','extras','central','mcp','sound','credits-ui') {
