@@ -93,7 +93,7 @@ internal sealed class WelcomeForm : DarkForm
             back.Click += (_, _) => ShowStep(_step - 1);
             _foot.Controls.Add(back);
         }
-        _foot.Controls.Add(Text($"{_step + 1} de {Steps}", 300, 16, 120, 38, F(13), Dim, ContentAlignment.MiddleCenter));
+        _foot.Controls.Add(Text($"{_step + 1} de {(_step == 2 && !CardCatalog.Visible().Contains("creative") ? 3 : Steps)}", 300, 16, 120, 38, F(13), Dim, ContentAlignment.MiddleCenter));
         ResumeLayout(true);
     }
 
@@ -203,6 +203,8 @@ internal sealed class WelcomeForm : DarkForm
             }
             if (_foot.Controls.OfType<Button>().FirstOrDefault() is { } next)
                 next.Text = chosen.Contains("creative") ? "Continuar" : "Concluir";
+            if (_foot.Controls.OfType<Label>().FirstOrDefault() is { } counter)
+                counter.Text = chosen.Contains("creative") ? $"3 de {Steps}" : "3 de 3";
             count.Text = chosen.Count == 1 ? "1 cartão visível" : $"{chosen.Count} cartões visíveis";
         }
         var i = 0;

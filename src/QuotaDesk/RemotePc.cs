@@ -94,6 +94,10 @@ internal static class RemotePc
         { return "Não foi possível abrir o RustDesk. Confira a instalação neste computador."; }
     }
 
+    internal static Form Preview() => new Manager("", [
+        new Target("Estúdio", "estudio@example.invalid"), new Target("Notebook", "notebook@example.invalid"),
+        new Target("Sala de edição", "edicao@example.invalid")]);
+
     private sealed class Manager : DarkForm
     {
         private readonly ListBox _list = new()

@@ -213,7 +213,7 @@ internal sealed partial class CentralForm : DarkForm
         foreach (var choice in startup) if (!(skipPc && choice.Id == T3Id)) _tabs.Add(CreateTab(choice));
         // the T3 on the Mac is the default T3; the local one stays as "T3 (este PC)" (checks keep the old layout).
         var withMac = UsesT3Mac && !_settings.HiddenTabs.Contains(T3MacId);
-        if (withMac) _tabs.Insert(Math.Max(0, _tabs.FindIndex(tab => tab.IsT3)), CreateTab(T3MacChoice));
+        if (withMac) _tabs.Insert(_tabs.FindIndex(tab => tab.IsT3) is var at and >= 0 ? at : SlotFor(T3Id), CreateTab(T3MacChoice));
         var selectedId = _settings.StartupTabId(startup);
         if (withMac && (selectedId == T3Id || _settings.LastTab is T3Id or T3MacId)) selectedId = T3MacId;
         _current = _tabs.Find(tab => tab.Id == selectedId) ?? _tabs[0];
@@ -839,8 +839,53 @@ internal sealed partial class CentralForm : DarkForm
             return anchor >= 0 ? anchor + 1 : _tabs.FindLastIndex(tab => FixedTabs.Any(f => f.Id == tab.Id)) + 1;
         }
         for (var i = 0; i < _tabs.Count; i++)
-            if (order.IndexOf(_tabs[i].Id) is var other && (other < 0 || other > rank)) return i;
+            if (order.IndexOf(OrderId(_tabs[i])) is var other && (other < 0 || other > rank)) return i;
         return _tabs.Count;
+    }
+
+    // The two T3 sessions share one position in preferences. Moving the pair never reloads their pages.
+    private static string OrderId(CentralTab tab) => tab.Id == T3MacId ? T3Id : tab.Id;
+
+    internal void AddTabPreferences(ContextMenuStrip menu, CentralTab tab)
+    {
+        var id = OrderId(tab);
+        var order = _settings.OrderedTabs().Select(t => t.Id).ToList();
+        var index = order.IndexOf(id);
+        if (index < 0) return;
+        if (IsWebChatId(id) || _settings.SiteLabels.ContainsKey(id))
+        {
+            var startup = _settings.StartupTabs();
+            var pinned = startup.Any(t => t.Id == id);
+            var item = AppMenu.Check(menu, "Abrir com a Central", pinned, () =>
+            {
+                if (!_settings.SetStartup(id, !pinned)) ReportBarProblem();
+            });
+            item.Enabled = !pinned || startup.Length > 1;
+            menu.Items.Add(item);
+        }
+        var visible = _tabs.Select(OrderId).Distinct().ToList();
+        var position = visible.IndexOf(id);
+        if (position < 0) return;
+        void Offer(int step, string title)
+        {
+            var slot = position + step;
+            if (slot < 0 || slot >= visible.Count) return;
+            var neighbor = visible[slot];
+            var target = order.IndexOf(neighbor);
+            if (target < 0) return;
+            menu.Items.Add(AppMenu.Item(menu, title, () =>
+            {
+                if (!_tabs.Contains(tab) || !_tabs.Any(t => OrderId(t) == neighbor)) return;
+                if (!_settings.MoveTab(id, target - index)) { ReportBarProblem(); return; }
+                var moving = _tabs.Where(t => OrderId(t) == id).ToList();
+                _tabs.RemoveAll(t => OrderId(t) == id);
+                var at = step < 0 ? _tabs.FindIndex(t => OrderId(t) == neighbor) : _tabs.FindLastIndex(t => OrderId(t) == neighbor) + 1;
+                _tabs.InsertRange(at, moving);
+                _strip.Arrange();
+            }));
+        }
+        Offer(-1, "Mover guia para a esquerda");
+        Offer(1, "Mover guia para a direita");
     }
 
     internal void OpenArsenal() =>
@@ -989,6 +1034,8 @@ internal sealed partial class CentralForm : DarkForm
 
     private async Task ShowAsync(CentralTab tab)
     {
+        // A form becomes visible before Shown. The isolated preview must never open the selected web account.
+        if (_settings.PreviewLibrary && !tab.IsArsenal) return;
         if (tab.IsT3) { ShowT3(); UpdateAgentIconStates(); return; }
         if (tab.IsOrca) { ShowOrca(); UpdateAgentIconStates(); return; }
         if (tab.IsHabblaud) { ShowHabblaud(); UpdateAgentIconStates(); return; }
@@ -4279,6 +4326,7 @@ internal sealed partial class CentralStrip : Control
         {
             menu.Items.Add(AppMenu.Item(menu, "Fechar", () => { if (_form.Tabs.Contains(tab)) _form.CloseTab(tab); }));
         }
+        _form.AddTabPreferences(menu, tab);
         _form.AddT3Tools(menu, tab);
         _tabMenu = menu;
         return menu;

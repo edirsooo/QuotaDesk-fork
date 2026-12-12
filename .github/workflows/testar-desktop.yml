@@ -96,9 +96,9 @@ jobs:
           $fotos = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'amostras')
           $painel = Start-Process $app -ArgumentList '--preview-personalizacao', $fotos.FullName -Wait -PassThru
           $central = Start-Process $app -ArgumentList '--central-shot', $fotos.FullName, 'demonstracao', '--moderno' -Wait -PassThru
-          Get-ChildItem $fotos.FullName -Filter 'demonstracao-*.png' | Select-Object Name, Length
-          if ($painel.ExitCode -ne 0 -or $central.ExitCode -ne 0) {
-            Get-ChildItem $fotos.FullName -Filter '*.txt' | Select-String -Pattern 'FAIL|Exception' | Select-Object -First 6
+          Get-ChildItem $fotos.FullName -Filter 'demonstracao-*.png' | ForEach-Object { Write-Host $_.Name $_.Length }
+          if ($painel.ExitCode -ne 0 -or $central.ExitCode -ne 0 -or !(Test-Path (Join-Path $fotos.FullName 'demonstracao-biblioteca.png'))) {
+            Get-ChildItem $fotos.FullName -Filter '*.txt' | Select-String -Pattern 'FAIL|Exception' | Select-Object -First 6 | ForEach-Object { Write-Host $_.Line }
             throw "Falha na prévia do painel ($($painel.ExitCode)) ou da Central ($($central.ExitCode))"
           }
       - uses: actions/upload-artifact@v4
@@ -117,7 +117,14 @@ jobs:
           foreach ($nome in 'personalizacao','cleanup','credits','claude','creative-voxel','antigravity','plans','renewal','todo','pc','mac','extras','central','mcp','sound','credits-ui') {
             $pasta = New-Item -Type Directory -Path (Join-Path $env:RUNNER_TEMP $nome)
             $log = Join-Path $pasta 'teste.txt'
-            $teste = Start-Process $app -ArgumentList "--selftest-$nome", $log -Wait -PassThru
+            Write-Host "Iniciando $nome"
+            $teste = Start-Process $app -ArgumentList "--selftest-$nome", $log -PassThru
+            if (!$teste.WaitForExit(150000)) {
+              $teste.Kill($true)
+              Write-Host "Tempo esgotado em $nome"
+              $problemas += $nome
+              continue
+            }
             if (!(Test-Path $log)) { Write-Host "Sem relatório para $nome"; $problemas += $nome; continue }
             $falhas = Select-String -Path $log -Pattern '^FAIL'
             if ($teste.ExitCode -ne 0 -or $falhas) { $falhas.Line; $problemas += $nome; continue }

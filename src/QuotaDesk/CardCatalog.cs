@@ -45,10 +45,12 @@ internal static class CardCatalog
     };
 
     /// <summary>The saved order cleaned up: known cards once each, in that order, then the missing ones.</summary>
-    public static List<string> Normalize(IEnumerable<string>? order)
+    public static List<string> Normalize(IEnumerable<string>? order) => Normalize(order, All);
+
+    private static List<string> Normalize(IEnumerable<string>? order, IReadOnlyList<string> catalog)
     {
-        var result = (order ?? []).Where(All.Contains).Distinct().ToList();
-        result.AddRange(All.Where(id => !result.Contains(id)));
+        var result = (order ?? []).Where(catalog.Contains).Distinct().ToList();
+        result.AddRange(catalog.Where(id => !result.Contains(id)));
         return result;
     }
 
@@ -120,8 +122,9 @@ internal static class CardCatalog
     {
         _titles = (titles ?? []).Where(x => Seven.Contains(x.Key) && x.Key != "pc" &&
             !string.IsNullOrWhiteSpace(x.Value) && ValidTitle(x.Value)).ToDictionary(x => x.Key, x => x.Value.Trim());
-        var clean = order is null ? null : Normalize(order);
-        _order = clean is null || clean.SequenceEqual(All) ? null : clean;
+        // A temporarily disabled SSH profile keeps its slot across settings saves and application restarts.
+        var clean = order is null ? null : Normalize(order, Seven);
+        _order = clean is null || clean.SequenceEqual(Seven) ? null : clean;
         _hidden = (hidden ?? []).Where(Seven.Contains).ToHashSet();
         if (All.All(_hidden.Contains)) _hidden.ExceptWith(All);
         Version++;
@@ -183,10 +186,14 @@ internal static class CardCatalog
     /// <summary>Back to the default order; what is hidden stays hidden.</summary>
     public static void ResetOrder()
     {
-        if (_order is not null) SetOrder(All.ToList());
+        if (_order is not null) Change(() => _order = null);
     }
 
-    private static bool SetOrder(List<string> order) => Change(() => _order = order.SequenceEqual(All) ? null : order);
+    private static bool SetOrder(List<string> order) => Change(() =>
+    {
+        if (!MacOn && _order?.IndexOf("mac") is >= 0 and var index) order.Insert(index, "mac");
+        _order = order.SequenceEqual(All) || order.SequenceEqual(Seven) ? null : order;
+    });
 
     /// <summary>
     /// One change of the choice: written first, announced after. When it cannot be written, the last saved choice

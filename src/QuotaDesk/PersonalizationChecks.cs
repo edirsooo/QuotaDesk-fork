@@ -43,10 +43,13 @@ internal static class PersonalizationChecks
             CardCatalog.SetMac(true);
             Check("adicionar Mac não troca a Rotina", CardCatalog.Visible().Contains("mac") && CardCatalog.Visible().Contains("todo"));
             CardCatalog.Rename("mac","Segunda mesa");
+            CardCatalog.Move("mac", "codex");
             CardCatalog.SetHidden("mac",true);
             CardCatalog.SetMac(false);
             CardCatalog.Load(CardCatalog.OrderSetting, CardCatalog.HiddenSetting, CardCatalog.TitleSetting);
+            CardCatalog.Shift("pc", 1);
             CardCatalog.SetMac(true);
+            Check("a posição do Mac sobrevive a edições com o perfil desligado", CardCatalog.Order[0] == "mac");
             Check("Mac oculto reaparece na lista com o apelido, sem voltar ao painel", CardCatalog.IsHidden("mac") && CardCatalog.Name("mac") == "Segunda mesa");
             CardCatalog.SetMac(false);
             CardCatalog.Reset();
@@ -132,7 +135,11 @@ internal static class PersonalizationChecks
             SetWeather = _ => { }, ChooseCity = () => Task.CompletedTask, Refresh = () => { }, OpenCredits = () => { },
             TestNotification = () => { }, AppearanceChanged = () => { }, HidePanel = () => { }, Exit = () => { }
         };
-        foreach (var (page,name) in new[] { ("Aparência", "temas"), ("Aparência", "cartoes"), ("PC","discos"), ("PC","atalhos") })
+        using (var remote = RemotePc.Preview()) FormShot(remote, "remoto");
+        host.Central.AdoptT3();
+        host.Central.StartupWebTabs = [CentralForm.OpenBotId];
+        host.Central.EditSite(null, "Documentação", "https://example.com/docs");
+        foreach (var (page,name) in new[] { ("Central","guias"), ("Aparência", "temas"), ("Aparência", "cartoes"), ("PC","discos"), ("PC","atalhos") })
         {
             using var form = new SettingsForm(host);
             form.ShowTab(page);

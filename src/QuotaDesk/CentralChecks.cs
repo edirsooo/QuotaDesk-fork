@@ -80,7 +80,7 @@ internal static class CentralChecks
                 log.AppendLine((panel.FooterHot(new PointF(size.Width * 0.1f, size.Height * 0.8f)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o primeiro cartão é clicável");
                 if (!panel.Modern) log.AppendLine((!panel.FooterHot(new PointF(size.Width * 0.1f, 40)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o escritório não é");
             }
-            using var form = new CentralForm(settings, Path.Combine(folder, settings.PreviewLibrary ? "perfil-" + Guid.NewGuid().ToString("N") : "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
+            using var form = new CentralForm(settings, Path.Combine(folder, settings.PreviewLibrary ? Guid.NewGuid().ToString("N") : "", "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
             // As the app wires it (MonitorContext): only the cards with that setting or in the modern panel.
             if (panel is not null) form.CardsOnlyGet = () => panel.CardsOnly || panel.Modern;
             form.T3ProfileRoot = Path.Combine(folder, "perfil-t3");   // never the user's paired profile
@@ -1364,7 +1364,7 @@ internal static class CentralChecks
         }
         if (form.Current.View?.CoreWebView2 is not { } core || !form.Current.IsArsenal
             || form.FindPage(CentralForm.OpenBotId) is not { View: null } || form.Tabs.Any(t => t.View != null))
-            throw new InvalidOperationException("Biblioteca de demonstração indisponível ou outra página carregada.");
+            throw new InvalidOperationException($"Prévia inválida. Biblioteca {form.Current.IsArsenal}, WebView {form.Current.View?.CoreWebView2 != null}, OpenBot {form.FindPage(CentralForm.OpenBotId) != null}, outras páginas {form.Tabs.Count(t => t.View != null)}.");
         await form.EvalAsync("arsenal", "document.getElementById('viewFlat').click()");
         async Task Save(string file, string selector)
         {
@@ -2954,7 +2954,7 @@ internal static class CentralChecks
         yield return J(new { type = "turn.completed", usage = new { input_tokens = 100, output_tokens = 20 } });
     }
 
-    /// <summary>What needs no window: the Flow date and amount readers, the saved reading and the conversation lists.</summary>
+    /// <summary>Independent of installed tools, user accounts, real remote computers and browser profiles.</summary>
     private static void CheckPersonalization(string folder, Action<string, bool> check)
     {
         var previousSave = CentralSettings.SaveOverrideForTests;
@@ -2975,7 +2975,7 @@ internal static class CentralChecks
                 !prefs.EditSite(id, "Link", "file:///arquivo") && !prefs.EditSite(id, "", "https://example.com/"));
             check("Central: OpenBot pode iniciar antes do T3 e a guia do projeto mantém a posição",
                 prefs.EditSite(id, "Documentação", "https://example.com/docs") &&
-                prefs.SetStartup(CentralForm.OpenBotId, true) && prefs.MoveTab(CentralForm.OpenBotId, -3)
+                prefs.SetStartup(CentralForm.OpenBotId, true) && prefs.MoveTab(CentralForm.OpenBotId, -Array.FindIndex(prefs.OrderedTabs(), tab => tab.Id == CentralForm.OpenBotId))
                 && prefs.MoveTool(CentralForm.OpenBotId, CentralForm.T3Id));
             var back = CentralSettings.FromJson(JsonSerializer.Serialize(prefs));
             back.Volatile = true;
@@ -3014,6 +3014,7 @@ internal static class CentralChecks
         }
     }
 
+    /// <summary>What needs no window: the Flow date and amount readers, the saved reading and the conversation lists.</summary>
     public static string Run(string folder)
     {
         var report = new StringBuilder();
