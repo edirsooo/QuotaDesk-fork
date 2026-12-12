@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 namespace AIUsageMonitor;
 
 /// <summary>What the Central remembers between openings (central.json in the app's data folder). No credentials.</summary>
-internal sealed class CentralSettings
+internal sealed partial class CentralSettings
 {
     public string? ClaudeCwd { get; set; }
     public string? CodexCwd { get; set; }
@@ -119,11 +119,13 @@ internal sealed class CentralSettings
     {
         CentralSettings settings;
         var readable = true;
-        try { settings = File.Exists(FilePath) ? FromJson(File.ReadAllText(FilePath)) : new(); }
+        try { settings = FromJson(File.ReadAllText(FilePath)); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { settings = new(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { settings = new(); readable = false; }
         settings.AiEverywhereAdopted = true;
         // Only after a good read (or on a computer with no file yet): an unreadable file is never overwritten by the
         // switch.
+        settings._readable = readable;
         if (readable && File.Exists(CentralT3Discovery.DesktopExe)) settings.AdoptT3();
         if (readable && settings.ApplyBarDefaults()) settings.Save();
         return settings;
@@ -182,7 +184,7 @@ internal sealed class CentralSettings
 
     internal static CentralSettings FromJson(string json)
     {
-        var settings = JsonSerializer.Deserialize<CentralSettings>(json) ?? new();
+        var settings = JsonSerializer.Deserialize<CentralSettings>(json) ?? throw new JsonException();
         if (settings.FloatButtonMode is not ("requests" or "hidden")) settings.FloatButtonMode = "always";
         if (!settings.AiGlobalConsentRecorded) settings.AiEverywhere = false;
         settings.AiSites ??= [];
@@ -195,6 +197,10 @@ internal sealed class CentralSettings
         settings.HiddenTabs ??= [];
         settings.BarHidden ??= [];
         settings.TabOrder ??= [];
+        settings.StartupWebTabs = (settings.StartupWebTabs ?? []).Where(CentralForm.IsWebChatId).Distinct().ToList();
+        settings.BarOrder ??= [];
+        settings.SiteLabels = (settings.SiteLabels ?? []).Where(p => p.Key.StartsWith("extra-", StringComparison.Ordinal) && Label(p.Value) != null)
+            .ToDictionary(p => p.Key, p => p.Value.Trim());
         settings.CreativeStartupTabs ??= [];
         settings.Sidebar = settings.Sidebar is null ? new(StringComparer.Ordinal) : new(settings.Sidebar.Where(p => p.Value.ValueKind == JsonValueKind.Object), StringComparer.Ordinal);
         if (settings.ExtraTabIds.Count == 0 && settings.ExtraTabs.Count > 0)
@@ -218,7 +224,7 @@ internal sealed class CentralSettings
                 id = $"extra-legacy-{index}";
                 while (!seen.Add(id)) id += "-";
             }
-            return new CentralTabChoice(id, CentralTabChoice.SiteName(url ?? ""), Theme.Label, url ?? "", true);
+            return new CentralTabChoice(id, SiteLabels.GetValueOrDefault(id) ?? CentralTabChoice.SiteName(url ?? ""), Theme.Label, url ?? "", true);
         }).Where((_, index) => index >= ExtraTabIds.Count || ExtraTabIds[index] != CentralForm.BrowserId).ToArray();   // saved by mistake until the AI's page never opens on the signed-in profile
     }
 
@@ -236,7 +242,7 @@ internal sealed class CentralSettings
         // Habblaud: T3, Orca, then Habblaud; it opens by its own button, but keeps its place in the row.
         var habblaud = HabblaudInstalled();
         if (habblaud) fixedTabs.Insert(fixedTabs.FindLastIndex(tab => tab.Id is CentralForm.T3Id or CentralForm.OrcaId) + 1, HabblaudChoice);
-        var defaults = fixedTabs.Concat(SavedTabs()).ToArray();
+        var defaults = fixedTabs.Concat(CentralForm.WebChatChoices).Concat(SavedTabs()).ToArray();
         var catalog = defaults.ToDictionary(tab => tab.Id);
         var order = TabOrder.ToList();
         if (!order.Contains(CentralForm.OrcaId) && order.IndexOf(CentralForm.T3Id) is var t3 and >= 0) order.Insert(t3 + 1, CentralForm.OrcaId);
@@ -248,7 +254,8 @@ internal sealed class CentralSettings
 
     internal CentralTabChoice[] StartupTabs()
     {
-        var ordered = OrderedTabs().Where(tab => !CentralForm.IsCreativeUrl(tab.Url) && tab.Id != CentralForm.HabblaudId).ToArray();   // Habblaud starts minimized
+        var ordered = OrderedTabs().Where(tab => !CentralForm.IsCreativeUrl(tab.Url) && tab.Id != CentralForm.HabblaudId &&
+            (!CentralForm.IsWebChatId(tab.Id) || StartupWebTabs.Contains(tab.Id))).ToArray();   // Habblaud starts minimized
         var visible = ordered.Where(tab => !HiddenTabs.Contains(tab.Id)).ToArray();
         var creative = CentralForm.CreativeTabChoices().Where(tab => CreativeStartupTabs.Contains(tab.Id) && CreditChoice.InCentral(tab.Id)).ToArray();
         var regular = visible.Length > 0 || creative.Length > 0 ? visible : [ordered[0]];
@@ -260,9 +267,12 @@ internal sealed class CentralSettings
 
     internal static Func<CentralSettings, bool>? SaveOverrideForTests { get; set; }
 
+    private bool _readable = true;
+
     /// <summary>False when the file could not be written; a test's settings (Volatile) count as saved.</summary>
     public bool Save()
     {
+        if (!_readable) return false;
         if (SaveOverrideForTests is { } hook && !hook(this)) return false;
         if (Volatile) return true;
         try

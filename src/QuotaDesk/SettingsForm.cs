@@ -8,6 +8,9 @@ namespace AIUsageMonitor;
 internal sealed class SettingsHost
 {
     public required AppSettings Settings { get; init; }
+    public Action<int> SetPanelColumns { get; init; } = _ => { };
+    public bool DemoHardware { get; init; }
+    public Action MacChanged { get; init; } = () => { };
 #if WITH_CENTRAL
     public CentralSettings Central { get; init; } = new() { Volatile = true };
     /// <summary>"Embaixo" or "À direita", applied to an open Central too; without it the choice is only saved.</summary>
@@ -41,7 +44,7 @@ internal sealed class SettingsHost
 /// <summary>
 /// Gear button → Configurações: every option that used to live only in the tray menu, in tabs. Each change saves at once; nothing here touches other tools' configuration.
 /// </summary>
-internal sealed class SettingsForm : DarkForm
+internal sealed partial class SettingsForm : DarkForm
 {
     private static Color Back => Theme.Modern ? Theme.ModernBg : Color.FromArgb(12, 14, 24);
     private static Color Row => Theme.Modern ? Theme.ModernRaised : Color.FromArgb(22, 25, 40);
@@ -170,6 +173,13 @@ internal sealed class SettingsForm : DarkForm
     internal void ShowTab(string name) { _tab = name; Build(); }
     /// <summary>For the previews: the last rows of the tab (the list scrolled to the end).</summary>
     internal void ScrollToEnd() { _body.PerformLayout(); _body.AutoScrollPosition = new Point(0, _body.DisplayRectangle.Height); _body.VerticalScroll.Value = _body.VerticalScroll.Maximum; _body.PerformLayout(); }
+
+    internal void ScrollToActionList()
+    {
+        _body.PerformLayout();
+        var group = _body.Controls.Cast<Control>().FirstOrDefault(c => c.Controls.OfType<ListView>().Any(v => v.AccessibleName == "Atalhos deste PC"));
+        if (group != null) _body.AutoScrollPosition = new Point(0, Math.Max(0, group.Top - Px(60)));
+    }
 
     internal ComboBox? FindCreditComboForTests()
     {
@@ -463,13 +473,7 @@ internal sealed class SettingsForm : DarkForm
                 rows.Add(Section("Monitoramento", first: true));
                 rows.Add(ToggleRow("Monitorar o computador", "Cartão PC no painel e anel na barra lateral: CPU, GPU, memória, discos e tarefas pesadas",
                     s.PcMonitor, on => { s.PcMonitor = on; Changed(); }));
-                var drives = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed).Select(d => d.Name[..1].ToUpperInvariant()).ToArray();
-                if (drives.Length > 0)
-                {
-                    var main = (s.PcDisks ?? "E,C").Split(',')[0].Trim().ToUpperInvariant();
-                    rows.Add(ChoiceRow("Disco principal", "Aparece primeiro e é o único com alerta de pouco espaço", drives.Select(d => d + ":").ToArray(),
-                        Math.Max(0, Array.IndexOf(drives, main)), i => { s.PcDisks = string.Join(",", new[] { drives[i] }.Concat(drives.Where(d => d != drives[i]))); Changed(); }));
-                }
+                AddPcPreferences(rows);
                 rows.Add(Section("Avisos"));
                 rows.Add(ToggleRow("Avisar problemas do computador", "Só para situação mantida por minutos: calor, memória ou VRAM no limite, pouco espaço em disco",
                     s.NotifyPcAlerts, on => { s.NotifyPcAlerts = on; s.Save(); }));
@@ -482,8 +486,17 @@ internal sealed class SettingsForm : DarkForm
                 rows.Add(Limit("Alerta de temperatura da GPU", "Mantida por mais de 2 minutos", [80, 85, 90], "°C", () => s.PcGpuTempLimit, v => s.PcGpuTempLimit = v));
                 rows.Add(Limit("Alerta de temperatura da CPU", "Mantida por mais de 3 minutos fora de um render (durante o render o calor é esperado)",
                     [90, 95, 97, 100], "°C", () => s.PcCpuTempLimit, v => s.PcCpuTempLimit = v));
-                if (MacQuota.Enabled)
+                if (!_host.DemoHardware && (MacQuota.Enabled || s.MacMonitor is true))
                 {
+                    rows.Add(ToggleRow("Monitorar o Mac", "Usa o perfil SSH mac deste computador. Rotina continua disponível no painel.",
+                        MacConfig.Present(s), on =>
+                        {
+                            var before = s.MacMonitor;
+                            s.MacMonitor = on;
+                            if (s.Save()) _host.MacChanged();
+                            else { s.MacMonitor = before; CardCatalog.Warn?.Invoke(CardCatalog.SaveFailedText); }
+                            if (IsHandleCreated) BeginInvoke(() => { if (!IsDisposed) Rebuild(() => { }); });
+                        }));
                     // The Mac: address and user from ~/.ssh/config ("Host mac"); the T3 page typed here or found in Tailscale.
                     rows.Add(Section(MacConfig.Name));
                     rows.Add(Info("Endereço do Mac", $"{MacConfig.Host}{(MacConfig.User is { } u ? " · usuário " + u : "")} (do ssh config, alias \"mac\")"));
@@ -685,38 +698,39 @@ internal sealed class SettingsForm : DarkForm
         var column = list.Columns.Add("Aba");
         list.Resize += (_, _) => column.Width = Math.Max(1, list.ClientSize.Width);   // already without the bar
         list.HandleCreated += (_, _) => SetWindowTheme(list.Handle, "DarkMode_Explorer", null);
-        var actions = new FlowLayoutPanel
+        var actions = new TableLayoutPanel
         {
-            Dock = DockStyle.Bottom, Height = Px(44), WrapContents = false, BackColor = Back
+            Dock = DockStyle.Bottom, Height = Px(44), ColumnCount = 6, RowCount = 1, BackColor = Back
         };
         panel.Controls.Add(actions);
         panel.Controls.Add(list);
 
         Button AddAction(string text)
         {
-            // DarkButton: a disabled button stays readable (the Windows one turned into black text on black).
             var button = new DarkButton
             {
-                Text = text, AutoSize = true, MinimumSize = new Size(Px(72), Px(38)),
-                Margin = new Padding(0, 0, Px(8), 0), Padding = new Padding(Px(8), 0, Px(8), 0), Font = RowFont(10f)
+                Text = text, Dock = DockStyle.Fill, Margin = new Padding(0, 0, Px(4), Px(4)), Font = RowFont(10f)
             };
+            actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / actions.ColumnCount));
             actions.Controls.Add(button);
             return button;
         }
 
+        var add = AddAction("+ Site");
+        var edit = AddAction("Editar");
         var up = AddAction("Subir");
         var down = AddAction("Descer");
-        var remove = AddAction("Remover extra");
-        var reset = AddAction("Restaurar padrão");
+        var remove = AddAction("Remover");
+        var reset = AddAction("Padrão");
         var loading = false;
         ListViewItem? Selected() => list.SelectedItems.Count > 0 ? list.SelectedItems[0] : null;
-        void UpdateActions(int checkedCount, bool? selectedChecked = null)
+        void UpdateActions()
         {
             var selected = Selected();
             up.Enabled = selected is { Index: > 0 };
             down.Enabled = selected is not null && selected.Index < list.Items.Count - 1;
-            remove.Enabled = selected is { Tag: CentralTabChoice { IsExtra: true } } &&
-                (!(selectedChecked ?? selected.Checked) || checkedCount > 1);
+            edit.Enabled = selected is { Tag: CentralTabChoice { IsExtra: true } };
+            remove.Enabled = edit.Enabled && !(settings.StartupTabs() is [var only] && only.Id == ((CentralTabChoice)selected!.Tag!).Id);
         }
         void Reload(int index)
         {
@@ -730,65 +744,70 @@ internal sealed class SettingsForm : DarkForm
                     list.Items.Add(tab.Id == CentralForm.HabblaudId
                         // Habblaud: only its place in the row is chosen here; it opens by its own button.
                         ? new ListViewItem("Habblaud (abre pelo botão dele)") { Tag = tab, ToolTipText = "Só a posição: o Habblaud começa minimizado e abre pelo botão dele" }
-                        : new ListViewItem(tab.Title) { Tag = tab, Checked = visible.Contains(tab.Id), ToolTipText = tab.Url ?? tab.Title });
+                        : new ListViewItem(tab.Id == CentralForm.ClaudeWebId ? "Claude na web" : tab.Title) { Tag = tab, Checked = visible.Contains(tab.Id), ToolTipText = tab.Url ?? tab.Title });
             }
             finally { list.EndUpdate(); loading = false; }
             var item = list.Items[Math.Clamp(index, 0, list.Items.Count - 1)];
             item.Selected = true;
             item.Focused = true;
             list.EnsureVisible(item.Index);
-            UpdateActions(list.CheckedItems.Count);
+            UpdateActions();
         }
-        void SaveAndReload(int index)
-        {
-            settings.Save();
-            Reload(index);
-        }
+        void ReportProblem() => MessageBox.Show(this, CentralSettings.WriteProblem, "QuotaDesk · Central", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         void Move(int step)
         {
-            var index = Selected()?.Index ?? -1;
-            var next = index + step;
-            var order = settings.OrderedTabs().Select(tab => tab.Id).ToList();
-            if (index < 0 || next < 0 || next >= order.Count) return;
-            (order[index], order[next]) = (order[next], order[index]);
-            // Preserve the visible fallback if every saved tab was hidden.
-            if (settings.StartupTabs() is [var only]) settings.HiddenTabs.RemoveAll(id => id == only.Id);
-            settings.TabOrder = order;
-            SaveAndReload(next);
+            if (Selected() is not { Tag: CentralTabChoice tab } item) return;
+            if (settings.MoveTab(tab.Id, step)) Reload(item.Index + step);
+            else ReportProblem();
         }
-
+        void EditSite(CentralTabChoice? site)
+        {
+            if (CentralAddressDialog.Ask(this, false, site?.Title, site?.Url) is not { } entry) return;
+            if (!settings.EditSite(site?.Id, entry.Name, entry.Value)) { ReportProblem(); return; }
+            Reload(site is null ? int.MaxValue : Selected()?.Index ?? 0);
+        }
+        add.Click += (_, _) => EditSite(null);
+        edit.Click += (_, _) => { if (Selected()?.Tag is CentralTabChoice { IsExtra: true } site) EditSite(site); };
         up.Click += (_, _) => Move(-1);
         down.Click += (_, _) => Move(1);
         remove.Click += (_, _) =>
         {
             if (Selected() is not { Tag: CentralTabChoice { IsExtra: true } choice } item) return;
-            if (item.Checked && list.CheckedItems.Count == 1) return;
-            var index = item.Index;
-            settings.SetSavedTabs(settings.SavedTabs().Where(tab => tab.Id != choice.Id));
-            settings.HiddenTabs.RemoveAll(id => id == choice.Id);
-            settings.TabOrder.RemoveAll(id => id == choice.Id);
-            SaveAndReload(index);
+            if (MessageBox.Show(this, $"Remover a guia “{choice.Title}” da Central?", "QuotaDesk · Central",
+                MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (settings.RemoveSite(choice.Id)) Reload(item.Index);
+            else ReportProblem();
         };
         reset.Click += (_, _) =>
         {
-            settings.HiddenTabs.Clear();
-            settings.TabOrder.Clear();
-            SaveAndReload(0);
+            if (settings.ChangeNavigation(() =>
+            {
+                settings.HiddenTabs.Clear();
+                settings.HiddenTabs.Add(CentralForm.OrcaId);
+                settings.TabOrder.Clear();
+                settings.StartupWebTabs.Clear();
+            })) Reload(0);
+            else ReportProblem();
         };
-        list.SelectedIndexChanged += (_, _) => { if (!loading) UpdateActions(list.CheckedItems.Count); };
+        list.SelectedIndexChanged += (_, _) => { if (!loading) UpdateActions(); };
         list.ItemCheck += (_, e) =>
         {
             if (loading || e.CurrentValue == e.NewValue) return;
-            var visible = settings.StartupTabs().Select(tab => tab.Id).ToHashSet();
-            var item = list.Items[e.Index];
-            var id = ((CentralTabChoice)item.Tag!).Id;
-            if (id == CentralForm.HabblaudId) { e.NewValue = e.CurrentValue; return; }   // only its place is chosen here
-            if (e.NewValue == CheckState.Checked) visible.Add(id);
-            else visible.Remove(id);
-            if (visible.Count == 0) { e.NewValue = e.CurrentValue; return; }
-            settings.HiddenTabs = settings.OrderedTabs().Where(tab => !visible.Contains(tab.Id)).Select(tab => tab.Id).ToList();
-            settings.Save();
-            UpdateActions(visible.Count, item.Selected ? e.NewValue == CheckState.Checked : null);
+            var choice = (CentralTabChoice)list.Items[e.Index].Tag!;
+            var show = e.NewValue == CheckState.Checked;
+            if (choice.Id == CentralForm.HabblaudId || (!show && settings.StartupTabs() is [var only] && only.Id == choice.Id))
+            {
+                e.NewValue = e.CurrentValue;
+                return;
+            }
+            if (show && CentralForm.IsCreativeUrl(choice.Url))
+            {
+                e.NewValue = e.CurrentValue;
+                MessageBox.Show(this, "Use o menu Criativos da Central para abrir esse serviço.", "QuotaDesk · Central");
+                return;
+            }
+            if (!settings.SetStartup(choice.Id, show)) { e.NewValue = e.CurrentValue; ReportProblem(); }
+            UpdateActions();
         };
         Reload(0);
         return panel;
@@ -810,7 +829,34 @@ internal sealed class SettingsForm : DarkForm
                 if (central.CardsPosition != position) RefreshAppearanceCards();
             }));
 #endif
+        var s = _host.Settings;
+        rows.Add(ChoiceRow("Cartões por linha", "Automático usa até três por linha e se adapta à tela. Fileira mantém a disposição antiga.",
+            ["Automático", "1 cartão", "2 cartões", "3 cartões", "Fileira"], s.PanelColumns is >= 0 and <= 3 ? s.PanelColumns : 4, index =>
+            {
+                int before = s.PanelColumns;
+                s.PanelColumns = index == 4 ? -1 : index;
+                if (s.Save()) _host.SetPanelColumns(s.PanelColumns);
+                else
+                {
+                    s.PanelColumns = before;
+                    CardCatalog.Warn?.Invoke(CardCatalog.SaveFailedText);
+                    RefreshAppearanceCards();
+                }
+            }));
         rows.Add(Section("Cartões do painel e da Central"));
+        rows.Add(ChoiceRow("Começar com três", "Escolha uma IA para acompanhar com Rotina e Computador. Depois marque os demais cartões que quiser.",
+            ["Selecionar…", "Codex", "Claude", "Antigravity"], 0, index =>
+            {
+                if (index == 0) return;
+                if (!CardCatalog.TodoOn || !CardCatalog.PcOn)
+                {
+                    MessageBox.Show(this, "Ative Rotina em Geral e o monitor do computador em PC para usar o trio.", "QuotaDesk");
+                    RefreshAppearanceCards();
+                    return;
+                }
+                var id = index == 1 ? "codex" : index == 2 ? "claude" : "antigravity";
+                CardCatalog.SelectCards([id, "todo", "pc"]);
+            }));
         rows.Add(CardList());
     }
 
@@ -855,12 +901,14 @@ internal sealed class SettingsForm : DarkForm
 
         var up = AddAction("Subir");
         var down = AddAction("Descer");
+        var rename = AddAction("Renomear");
         var reset = AddAction("Restaurar padrão");
         var loading = false;
         string? SelectedId() => list.SelectedItems.Count > 0 ? (string)list.SelectedItems[0].Tag! : null;
         void UpdateActions()
         {
             var index = list.SelectedItems.Count > 0 ? list.SelectedItems[0].Index : -1;
+            rename.Enabled = index >= 0;
             up.Enabled = index > 0;
             down.Enabled = index >= 0 && index < list.Items.Count - 1;
         }
@@ -871,6 +919,7 @@ internal sealed class SettingsForm : DarkForm
             loading = true;
             var order = CardCatalog.Order;
             var shown = CardCatalog.Visible();
+            while (list.Items.Count > order.Count) list.Items.RemoveAt(list.Items.Count - 1);
             while (list.Items.Count < order.Count) list.Items.Add(new ListViewItem(""));
             for (var i = 0; i < order.Count; i++)
             {
@@ -896,6 +945,31 @@ internal sealed class SettingsForm : DarkForm
             Fill(id);
         }
 
+        rename.Click += (_, _) =>
+        {
+            if (SelectedId() is not { } id) return;
+            var s = _host.Settings;
+            var current = id == "pc" ? s.PcName ?? "" : CardCatalog.Title(id, "");
+            var max = id == "pc" ? 14 : 24;
+            var wanted = TextPrompt.Ask(this, "Nome do cartão", $"Até {max} caracteres. Deixe em branco para usar {CardCatalog.DefaultName(id)}.", current);
+            if (wanted is null) return;
+            var clean = wanted.Trim();
+            if (clean.Length > max || !CardCatalog.ValidTitle(clean))
+            {
+                MessageBox.Show(this, $"Use uma única linha com até {max} caracteres.", "QuotaDesk");
+                return;
+            }
+            if (id == "pc")
+            {
+                var old = s.PcName;
+                s.PcName = clean.Length == 0 ? null : clean;
+                if (!s.Save()) { s.PcName = old; CardCatalog.Warn?.Invoke(CardCatalog.SaveFailedText); return; }
+                pcName = PcText.MachineName(s.PcName);
+                _host.PcChanged();
+            }
+            else ChangingCards(() => CardCatalog.Rename(id, clean));
+            Fill(id);
+        };
         up.Click += (_, _) => Move(-1);
         down.Click += (_, _) => Move(1);
         reset.Click += (_, _) => { ChangingCards(CardCatalog.Reset); Fill(CardCatalog.Order[0]); };

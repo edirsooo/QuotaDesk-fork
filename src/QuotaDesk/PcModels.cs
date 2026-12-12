@@ -157,6 +157,7 @@ internal sealed class PcAlerts
     }
 
     private readonly Dictionary<string, State> _states = [];
+    private string? _mainVolume;
     private static readonly TimeSpan Release = TimeSpan.FromSeconds(60);
 
     public IReadOnlyList<PcAlert> Update(PcLimits limits, double? cpuTemp, double? gpuTemp, double ramPercent, double? vramPercent,
@@ -198,8 +199,17 @@ internal sealed class PcAlerts
         Rule("vram", vramPercent is { } v && v >= 95, TimeSpan.FromMinutes(2), half,
             () => new("vram", "Memória de vídeo quase cheia", $"VRAM em {vramPercent:0}% há mais de 2 min"));
         var main = disks.Count > 0 ? disks[0] : null;
-        Rule("disk", main is not null && main.FreeGb < limits.DiskFreeGb, TimeSpan.Zero, TimeSpan.FromHours(12),
-            () => new("disk", $"Pouco espaço no {main!.Letter}:", $"{main.Letter}: com {PcText.Gb(main.FreeGb)} GB livres (limite {limits.DiskFreeGb} GB)"));
+        // Never keep the previous disk's warning on a different letter (or dereference an absent disk
+        // during the one-minute recovery period). Cooldowns remain independent for each volume.
+        if (_mainVolume != main?.Letter)
+        {
+            if (_mainVolume is { } previous && _states.TryGetValue("disk:" + previous, out var old))
+                _states["disk:" + previous] = new State { Notified = old.Notified };
+            _mainVolume = main?.Letter;
+        }
+        if (main is not null)
+            Rule("disk:" + main.Letter, main.FreeGb < limits.DiskFreeGb, TimeSpan.Zero, TimeSpan.FromHours(12),
+                () => new("disk", $"Pouco espaço no {main.Letter}:", $"{main.Letter}: com {PcText.Gb(main.FreeGb)} GB livres (limite {limits.DiskFreeGb} GB)"));
         toNotify = notify;
         return active;
     }

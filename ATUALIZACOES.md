@@ -6,6 +6,10 @@
 | T3 Code | EXTRAS.bat (winget, do autor) | o próprio T3 ou a Central, com confirmação | `%USERPROFILE%\.t3` |
 | Habblaud | EXTRAS.bat (código oficial + `habblaud-quotadesk.patch`) | ATUALIZAR.bat | `habblaud-docker\.env` e o volume `habblaud_habblaud-data` |
 
+## Personalização no Windows
+
+Quem atualiza mantém a fileira anterior, os cartões ocultos, a ordem escolhida e os discos configurados. Para experimentar a nova grade, em **Aparência → Cartões por linha** escolha **Automático**. Em **PC**, volte à detecção automática para acompanhar mudanças nos volumes. O destino anterior do RustDesk pode ser editado com **Ctrl + clique** em **Remoto**.
+
 ## Ligações
 - **Central → T3:** a Central mostra a página do T3 aberto neste PC (127.0.0.1). As conversas são as mesmas nos dois. Cada pessoa pareia uma vez na aba T3 Code.
 - **T3 → Habblaud:** o QuotaDesk lê, só leitura, quem espera aprovação no T3 e grava `~/.habblaud/usage/quotadesk/t3-waits.json` (ferramenta, identificador da conversa, tipo e horário; nunca o conteúdo). Aprovar continua no T3.

@@ -82,7 +82,7 @@ internal static class OrgPaint
     {
         Theme.PaintCardFrame(g, r, Accent, hovered);
         Glyph(g, new RectangleF(r.X + 18, r.Y + 20, 44, 44), Accent);
-        Theme.PaintCardTitle(g, "Rotina", r, infoHot);
+        Theme.PaintCardTitle(g, CardCatalog.Name("todo"), r, infoHot);
         Theme.PaintCardStatus(g, Theme.CardStatusBounds(r), Theme.CardStatusLabel(view.StateLabel), Accent, StateColor(view), 0, Theme.CardSurface(hovered));
         using (var line = new Pen(Line, Theme.Modern ? 1f : 2f)) g.DrawLine(line, r.X + 18, r.Y + Theme.CardRuleY, r.Right - 18, r.Y + Theme.CardRuleY);
         r = Theme.Lifted(r);   // the body sits higher in the modern panel (Theme.BodyLift)

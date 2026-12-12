@@ -96,6 +96,9 @@ internal sealed class AppSettings
     public List<string>? CardOrder { get; set; }
     /// <summary>Cards kept off the screen; null = none. The routine and the computer are still switched by their own settings.</summary>
     public List<string>? HiddenCards { get; set; }
+    /// <summary>-1 preserves the legacy strip on update. 0 adapts, 1–3 request a column count.</summary>
+    public int PanelColumns { get; set; } = -1;
+    public Dictionary<string, string>? CardTitles { get; set; }
     /// <summary>"modern" = painel Moderno (minimalista, sem personagens); anything else = Escritório voxel 3D.</summary>
     public string? PanelStyle { get; set; }
     public string? ModernBackground { get; set; }
@@ -116,8 +119,11 @@ internal sealed class AppSettings
     /// <summary>Balloon when a detected render/export ends.</summary>
     public bool NotifyRenderDone { get; set; } = true;
 
-    /// <summary>Drive letters shown, the working drive first.</summary>
-    public string? PcDisks { get; set; } = "C";
+    /// <summary>Null follows ready local volumes. An explicit list keeps the preferred order.</summary>
+    public string? PcDisks { get; set; }
+    public List<string>? PcHiddenDisks { get; set; }
+    /// <summary>PC action ids in visual order. Null adapts to tools found on the machine.</summary>
+    public List<string>? PcShortcuts { get; set; }
 
     /// <summary>The routine: tasks of the day, reminders, goals (its card, its character and its dock gauge).</summary>
     public bool TodoEnabled { get; set; } = true;
@@ -270,6 +276,7 @@ internal sealed class AppSettings
             {
                 if (!File.Exists(candidate)) continue;
                 var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(candidate)) ?? new AppSettings();
+                if (loaded.PanelColumns is < -1 or > 3) loaded.PanelColumns = 0;
                 loaded.CustomPath = customPath;
                 return loaded;
             }
@@ -281,7 +288,7 @@ internal sealed class AppSettings
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
         // No file at all = a new installation; a file that could not be read is not one.
-        return new AppSettings { CustomPath = customPath, IsNew = !File.Exists(path) && !File.Exists(path + ".bak") };
+        return new AppSettings { CustomPath = customPath, PanelColumns = 0, IsNew = !File.Exists(path) && !File.Exists(path + ".bak") };
     }
 
     private static readonly object SaveSync = new();

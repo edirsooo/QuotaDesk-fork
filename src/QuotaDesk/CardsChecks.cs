@@ -16,12 +16,14 @@ internal static class CardsChecks
     {
         void Check(string name, bool ok) => log.AppendLine((ok ? "ok   " : "FAIL ") + "cartões: " + name);
         var (order, hidden, persist, todoOn, pcOn) = (CardCatalog.OrderSetting, CardCatalog.HiddenSetting, CardCatalog.Persist, CardCatalog.TodoOn, CardCatalog.PcOn);
+        var (titles, macOn) = (CardCatalog.TitleSetting, CardCatalog.MacOn);
         var (modern, credits) = (Theme.Modern, CreditChoice.Selected);
         var warn = CardCatalog.Warn;
         try
         {
             CardCatalog.Persist = null;
             CardCatalog.Warn = null;
+            CardCatalog.SetMac(false);
             CardCatalog.Load(null, null);
             CardCatalog.SetAvailable(true, true);
             Theme.Modern = false;
@@ -31,6 +33,7 @@ internal static class CardsChecks
             Recovery(Check);
             SaveFailures(Check);
             Panel(Check, log);
+            AdaptiveColumns(Check);
 #if WITH_CENTRAL
             Central(Check, log);
 #endif
@@ -41,7 +44,8 @@ internal static class CardsChecks
             Theme.Modern = modern;
             CreditChoice.Selected = credits;
             CardCatalog.SetAvailable(todoOn, pcOn);
-            CardCatalog.Load(order, hidden);
+            CardCatalog.SetMac(macOn);
+            CardCatalog.Load(order, hidden, titles);
             CardCatalog.Persist = persist;
             CardCatalog.Warn = warn;
         }
@@ -228,7 +232,7 @@ internal static class CardsChecks
         using var panel = NewPanel();
         var plain = CardCatalog.All.Select(panel.RectOfCard).ToArray();
         var size = (Read<int>(panel, "LogicalWidth"), Read<int>(panel, "TotalHeight"));
-        check("painel padrão: seis cartões em uma fileira", panel.ShownCards.SequenceEqual(CardCatalog.All) && plain.All(r => r.Top == plain[0].Top) && Fits(panel));
+        check("fileira clássica: os seis cartões lado a lado", panel.ShownCards.SequenceEqual(CardCatalog.All) && plain.All(r => r.Top == plain[0].Top) && Fits(panel));
 
         CardCatalog.Move("claude", "codex");
         foreach (var id in new[] { "antigravity", "creative", "todo" }) CardCatalog.SetHidden(id, true);
@@ -323,6 +327,97 @@ internal static class CardsChecks
         Mouse("OnMouseMove", At("codex"));
         Mouse("OnMouseUp", At("creative", .75f));
         check("soltar de volta no próprio cartão não move nem clica", !CardCatalog.IsCustom && CreditChoice.Selected == "magnific");
+    }
+
+    private static void AdaptiveColumns(Action<string, bool> check)
+    {
+        check("automático prefere três colunas e equilibra quatro cartões",
+            Enumerable.Range(1, 7).Select(n => PanelGrid.ColumnsFor(0, n, 1400, 640)).SequenceEqual([1, 2, 3, 2, 3, 3, 3]));
+        check("a largura disponível limita a escolha, inclusive com escala alta",
+            PanelGrid.ColumnsFor(3, 6, 880, 640) == 2 && PanelGrid.ColumnsFor(3, 6, 635, 640) == 1 &&
+            PanelGrid.ColumnsFor(2, 6, 1400, 640) == 2 && PanelGrid.ColumnsFor(1, 6, 1400, 640) == 1);
+
+        using var panel = NewPanel();
+        var dpi = panel.DeviceDpi / 96f;
+        void SizeTo(int w, int h) => panel.RestoreFreeBounds(new Rectangle(0, 0, (int)(w * dpi), (int)(h * dpi)));
+        int FirstRow() => panel.ShownCards.Select(panel.RectOfCard).Count(r => r.Top == panel.RectOfCard(panel.ShownCards[0]).Top);
+        T Field<T>(string name) => (T)typeof(MonitorForm).GetField(name, Hidden)!.GetValue(panel)!;
+        Point Centre(RectangleF r)
+        {
+            var offset = Field<PointF>("_offset");
+            var scale = Field<float>("_scale");
+            return new((int)(offset.X + (r.X + r.Width / 2) * scale), (int)(offset.Y + (r.Y + r.Height / 2) * scale));
+        }
+        void Mouse(string method, Point p) =>
+            typeof(MonitorForm).GetMethod(method, Hidden)!.Invoke(panel, [new MouseEventArgs(MouseButtons.Left, 1, p.X, p.Y, 0)]);
+        bool TopFits()
+        {
+            var buttons = panel.KeyPartsForTests().TakeWhile(p => p.Id != "card0").Select(p => p.Rect).ToArray();
+            return Apart(buttons) && buttons.All(r => r.Left >= 0 && r.Right <= Read<int>(panel, "LogicalWidth") && r.Bottom < 90);
+        }
+        try
+        {
+            foreach (var modern in new[] { false, true })
+            {
+                panel.Modern = modern;
+                var style = modern ? "Moderno" : "Escritório";
+                panel.PanelColumns = 0;
+                SizeTo(1200, 900);
+                check($"{style}: 3 × 2 com Rotina e PC na segunda linha", Fits(panel) && FirstRow() == 3 &&
+                    panel.RectOfCard("todo").Top == panel.RectOfCard("pc").Top && panel.RectOfCard("todo").Top > panel.RectOfCard("codex").Bottom);
+                CardCatalog.SetHidden("antigravity", true);
+                CardCatalog.SetHidden("claude", true);
+                check($"{style}: quatro em pares e sem espaços para os ocultos", Fits(panel) && FirstRow() == 2 &&
+                    panel.RectOfCard("claude").IsEmpty && panel.RectOfCard("antigravity").IsEmpty);
+                CardCatalog.SetHidden("creative", true);
+                check($"{style}: Codex, Rotina e PC em uma linha", panel.ShownCards.SequenceEqual(["codex", "todo", "pc"]) &&
+                    FirstRow() == 3 && Fits(panel));
+                panel.PanelColumns = 2;
+                var last = panel.RectOfCard("pc");
+                check($"{style}: dois por linha e último centralizado", FirstRow() == 2 && Fits(panel) &&
+                    Math.Abs(last.Left + last.Right - Read<int>(panel, "LogicalWidth")) <= 1);
+                for (var s = 0; s < 20 && panel.KeyNavIdForTests != "card0"; s++) panel.PressDialogKeyForTests(Keys.Tab);
+                panel.PressDialogKeyForTests(Keys.Control | Keys.Right);
+                check($"{style}: Ctrl + direita atravessa ocultos e conserva o foco", panel.KeyNavIdForTests == "card0" &&
+                    panel.ShownCards.SequenceEqual(["todo", "codex", "pc"]) && Fits(panel));
+                CardCatalog.Reset();
+                panel.PanelColumns = 3;
+                SizeTo(402, 376);
+                check($"{style}: janela estreita, uma coluna, cabeçalho inteiro", FirstRow() == 1 && TopFits() && Fits(panel) &&
+                    Field<float>("_scrollMax") > 0 && Read<int>(panel, "LogicalWidth") * Field<float>("_scale") <= panel.ClientSize.Width + 1);
+                for (var s = 0; s < 25 && panel.KeyNavIdForTests != "pc"; s++) panel.PressDialogKeyForTests(Keys.Tab);
+                var pc = panel.RectOfCard("pc");
+                var offset = Field<PointF>("_offset").Y;
+                var scale = Field<float>("_scale");
+                check($"{style}: a rolagem acompanha o foco do teclado", panel.KeyNavIdForTests == "pc" && offset < 0 &&
+                    pc.Top * scale + offset >= 0 && pc.Bottom * scale + offset <= panel.ClientSize.Height + 1);
+                panel.PressDialogKeyForTests(Keys.Home);
+                check($"{style}: Home devolve a barra de ferramentas", Field<float>("_scroll") == 0);
+                using (var shot = panel.Snapshot(4, new Size(1000, 790)))
+                    check($"{style}: a prévia não altera a grade e a rolagem da janela",
+                        panel.RectOfCard("pc") == pc && Field<float>("_scroll") == 0 && Field<float>("_scrollMax") > 0);
+                for (var s = 0; s < 20 && panel.KeyNavIdForTests != "card0"; s++) panel.PressDialogKeyForTests(Keys.Tab);
+                var start = Centre(panel.RectOfCard("codex"));
+                var edge = new Point(start.X, panel.ClientSize.Height - 1);
+                var outside = !panel.ClientRectangle.Contains(Centre(pc));
+                Mouse("OnMouseDown", start);
+                Mouse("OnMouseMove", edge);
+                var drag = typeof(MonitorForm).GetMethod("ScrollDrag", Hidden)!;
+                for (var t = 0; t < 240 && Field<float>("_scroll") < Field<float>("_scrollMax"); t++) drag.Invoke(panel, [edge]);
+                var end = Centre(pc);
+                Mouse("OnMouseUp", end);
+                check($"{style}: arraste pela borda até a última linha", outside && panel.ClientRectangle.Contains(end) &&
+                    !panel.Dragging && panel.ShownCards[^1] == "codex");
+                CardCatalog.Reset();
+                SizeTo(1200, 900);
+                check($"{style}: largura restaurada recupera a preferência", panel.PanelColumns == 3 && FirstRow() == 3 && Fits(panel));
+            }
+        }
+        finally
+        {
+            panel.Modern = false;
+            CardCatalog.Load(null, null);
+        }
     }
 
 #if WITH_CENTRAL

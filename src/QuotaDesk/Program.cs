@@ -28,6 +28,13 @@ internal static class Program
         if (args.Length >= 3 && args[0] == "--render-status") return RenderStatus.Write(args);
         // Self-tests see the same tabs on every computer: Orca's tab only where a check asks for it.
         if (args.Length > 0 && args[0].StartsWith("--selftest", StringComparison.Ordinal)) { CentralSettings.OrcaInstalled = () => false; CentralSettings.HabblaudInstalled = () => false; }
+        if (args.Length == 2 && args[0] is "--preview-personalizacao" or "--selftest-personalizacao")
+        {
+            ApplicationConfiguration.Initialize();
+            if (args[0] == "--selftest-personalizacao") return PersonalizationChecks.Run(args[1]);
+            PersonalizationChecks.Preview(args[1]);
+            return 0;
+        }
         // The UI watchdog's helper: --write-dump <pid> <file.dmp> writes a dump of a frozen QuotaDesk.
         if (args.Length == 3 && args[0] == "--write-dump") return UiWatchdog.WriteDump(args[1], args[2]);
         // Routine from the command line (scripts, other programs): see TodoCommand.

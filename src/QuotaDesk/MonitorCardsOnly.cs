@@ -33,7 +33,7 @@ internal sealed partial class MonitorForm
     /// The rooms are off: only the cards, or the modern panel (which never shows the characters). Without the voxel rooms
     /// (art missing) a custom order has no room to keep beside each card, so it shows the cards alone too.
     /// </summary>
-    private bool CardsLayout => _cardsOnly || Theme.Modern || _agents.Count > 0 && !Voxel && Custom;
+    private bool CardsLayout => _cardsOnly || Theme.Modern || _agents.Count > 0 && !Voxel && (Custom || UseColumns);
 
     /// <summary>Settings → Aparência → Modelo de painel: Escritório voxel 3D or Moderno (minimalista), live.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -55,7 +55,8 @@ internal sealed partial class MonitorForm
 
     // On the panel the title bar must fit above the grid (brand, the Central's button and the row of buttons): with two
     // columns the cards widen a little instead of the Central's button landing on the brand. The footer has no title.
-    private float TitleMinWidth => BrandRight + 16 + 36 + 10 + ButtonCount * 33 + 4 + WindowGroupGap + 8 + Margin;
+    private float FullTitleMinWidth => BrandRight + 16 + 36 + 10 + ButtonCount * 33 + 4 + WindowGroupGap + 8 + Margin;
+    private float TitleMinWidth => CompactHeader ? SingleColumnWidth : FullTitleMinWidth;
     private float GridCell => _inFooter ? (FooterCard >= FooterGridCode ? FooterCard % FooterGridCode : FooterCard > 0 ? FooterCard : GridCard)
         : Math.Max(_gridCellWide, Math.Max(GridCard, (TitleMinWidth - 2 * Margin - (_grid - 1) * CardGap) / Math.Max(1, _grid)));
 

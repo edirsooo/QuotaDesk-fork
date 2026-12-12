@@ -23,11 +23,16 @@ internal static class CardCatalog
     }
 
     public const string LastOneHint = "Deixe pelo menos um cartão visível";
-    public const string DragHint = "Você também pode arrastar os cartões direto na tela para mudar a ordem.";
+    public const string DragHint = "Marque para mostrar, desmarque para ocultar. Arraste no painel para mudar a ordem.";
     public const string SaveFailedText = "Não foi possível salvar a configuração dos cartões. Nada mudou.";
     public const string PositionSaveFailedText = "Não foi possível salvar a posição dos cartões. Nada mudou.";
 
-    public static string Name(string id, string? pcName = null) => id switch
+    // Display aliases are local. Billing, data providers and shortcuts still use stable ids.
+    private static Dictionary<string, string> _titles = [];
+    public static Dictionary<string, string>? TitleSetting => _titles.Count == 0 ? null : new(_titles);
+    public static string Title(string id, string fallback) => _titles.GetValueOrDefault(id, fallback);
+    public static string Name(string id, string? pcName = null) => Title(id, DefaultName(id, pcName));
+    public static string DefaultName(string id, string? pcName = null) => id switch
     {
         "codex" => "Codex e Work",
         "claude" => "Claude Code",
@@ -35,7 +40,7 @@ internal static class CardCatalog
         "creative" => "Criativos",
         "todo" => "Rotina",
         "pc" => pcName is { Length: > 0 } name && name != "PC" ? name : "Computador",
-        "mac" => MacConfig.Name,
+        "mac" => "Mac",
         _ => id
     };
 
@@ -64,7 +69,7 @@ internal static class CardCatalog
     /// <summary>The user's order, or null while it is the default one.</summary>
     public static List<string>? OrderSetting => _order?.ToList();
     /// <summary>The hidden cards, or null while there are none.</summary>
-    public static List<string>? HiddenSetting => _hidden.Count == 0 ? null : All.Where(_hidden.Contains).ToList();
+    public static List<string>? HiddenSetting => _hidden.Count == 0 ? null : Seven.Where(_hidden.Contains).ToList();
 
     /// <summary>All six cards in the order in use.</summary>
     public static List<string> Order => Normalize(_order);
@@ -82,14 +87,43 @@ internal static class CardCatalog
     public static List<string> Visible() => EffectiveVisibleIds(Order.Where(IsAvailable), _hidden);
     /// <summary>False for the last card on screen.</summary>
     public static bool CanHide(string id) => Visible() is var shown && (!shown.Contains(id) || shown.Count > 1);
-    public static bool IsCustom => _order is not null || _hidden.Count > 0;
+    public static bool IsCustom => _order is not null || _hidden.Count > 0 || _titles.Count > 0;
 
-    public static void Load(IEnumerable<string>? order, IEnumerable<string>? hidden)
+    // Reject controls, line breaks, directional overrides and overlong names from manually edited settings.
+    internal static bool ValidTitle(string? text) => text is { Length: <= 24 } &&
+        !text.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) is System.Globalization.UnicodeCategory.Format
+            or System.Globalization.UnicodeCategory.LineSeparator or System.Globalization.UnicodeCategory.ParagraphSeparator);
+
+    public static bool Rename(string id, string label)
     {
+        if (!All.Contains(id) || id == "pc") return false;
+        var name = label.Trim();
+        if (!ValidTitle(name)) return false;
+        if (name == DefaultName(id)) name = "";
+        if (name == Title(id, "")) return true;
+        return Change(() => { if (name.Length == 0) _titles.Remove(id); else _titles[id] = name; });
+    }
+
+    // A preset changes only visibility, never the user's order, names, accounts or running services.
+    public static bool SelectCards(IEnumerable<string> ids)
+    {
+        var keep = ids.Where(id => All.Contains(id) && IsAvailable(id)).ToHashSet();
+        if (keep.Count == 0) return false;
+        return Change(() =>
+        {
+            _hidden.ExceptWith(keep);
+            _hidden.UnionWith(All.Where(id => IsAvailable(id) && !keep.Contains(id)));
+        });
+    }
+
+    public static void Load(IEnumerable<string>? order, IEnumerable<string>? hidden, Dictionary<string, string>? titles = null)
+    {
+        _titles = (titles ?? []).Where(x => Seven.Contains(x.Key) && x.Key != "pc" &&
+            !string.IsNullOrWhiteSpace(x.Value) && ValidTitle(x.Value)).ToDictionary(x => x.Key, x => x.Value.Trim());
         var clean = order is null ? null : Normalize(order);
         _order = clean is null || clean.SequenceEqual(All) ? null : clean;
-        _hidden = (hidden ?? []).Where(All.Contains).ToHashSet();
-        if (_hidden.Count >= All.Count) _hidden.Clear();
+        _hidden = (hidden ?? []).Where(Seven.Contains).ToHashSet();
+        if (All.All(_hidden.Contains)) _hidden.ExceptWith(All);
         Version++;
         Changed?.Invoke();
     }
@@ -143,7 +177,7 @@ internal static class CardCatalog
     /// <summary>The six cards, all on screen, in the default order.</summary>
     public static void Reset()
     {
-        if (IsCustom) Change(() => { _order = null; _hidden.Clear(); });
+        if (IsCustom) Change(() => { _order = null; _hidden.Clear(); _titles.Clear(); });
     }
 
     /// <summary>Back to the default order; what is hidden stays hidden.</summary>
@@ -160,10 +194,10 @@ internal static class CardCatalog
     /// </summary>
     private static bool Change(Action apply)
     {
-        var (order, hidden) = (_order?.ToList(), _hidden.ToHashSet());
+        var (order, hidden, titles) = (_order?.ToList(), _hidden.ToHashSet(), TitleSetting);
         apply();
         var saved = Persist?.Invoke() ?? true;
-        if (!saved) (_order, _hidden) = (order, hidden);
+        if (!saved) (_order, _hidden, _titles) = (order, hidden, titles ?? []);
         Version++;
         Changed?.Invoke();
         if (!saved) Warn?.Invoke(SaveFailedText);

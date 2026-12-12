@@ -1,6 +1,6 @@
 # QuotaDesk
 
-Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, o Arsenal, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz o painel Moderno, avisos e histórico.
+Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, a Biblioteca, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz o painel Moderno, avisos e histórico.
 
 [Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1)
 
@@ -26,6 +26,15 @@ No Windows, escolha o visual que combina com o seu jeito de trabalhar. Clique em
 Consulte [os recursos e os requisitos da beta](desktop/README.md). A Central, o Escritório e a integração com o Habblaud estão disponíveis na edição para Windows.
 
 </details>
+
+## Configure o painel para o seu computador
+
+- **Usa só uma IA?** Nas boas-vindas, escolha Codex, Claude ou Antigravity junto de Rotina e PC. Em **Configurações → Aparência**, escolha os cartões, edite os nomes e mude a ordem. Também dá para arrastar no painel. Ocultar mantém os dados e as contas.
+- **Cartões por linha** tem modo automático, uma, duas ou três colunas e a fileira anterior. O automático usa até três colunas e organiza quatro cartões em dois pares. Ao atualizar, a disposição anterior é mantida.
+- **Configurações → PC** permite nomear a máquina, ordenar os volumes locais e escolher os atalhos. A detecção automática lista volumes fixos montados com letra no Windows. Duas partições do mesmo disco podem aparecer separadas. Um perfil que já escolheu letras conserva a lista.
+- **Desktop** mostra ou restaura a área de trabalho. **Telas** abre as configurações de vídeo do Windows. **Limpar** abre a revisão de arquivos. Escolha o que fazer antes de confirmar.
+- **Central** permite incluir, editar, reordenar e remover sites, escolher quais guias abrem junto e acessar o OpenBot. Clique com o botão direito em uma ferramenta da barra para mudar sua posição ou ocultá-la. Na Biblioteca, consulte seus prompts e habilidades.
+- **Rotina** continua disponível com ou sem Mac. O cartão de Mac depende do perfil SSH opcional. Para acessar outras telas pelo RustDesk, configure os destinos em **Remoto**.
 
 ## Instalar ou atualizar no Windows
 1. Em **Releases**, baixe o `.zip` marcado como **Latest** e extraia tudo.
@@ -87,7 +96,7 @@ Com o Mac e o T3 remoto configurados, o cartão do Codex considera o trabalho em
 A conexão SSH do Mac também pode manter **cópias locais de trechos das conversas** nas pastas de perfil do Windows `.claude-mac` e `.codex-mac`. Proteja essas pastas como protegeria as conversas originais. O QuotaDesk usa o Habblaud local e mantém o histórico de sessões fora do pacote.
 
 ## PC remoto opcional
-Com o RustDesk instalado, o cartão do PC mostra **Remoto**. Informe o ID do outro computador. O QuotaDesk salva apenas o ID e deixa a autenticação com o RustDesk. Use **Ctrl + clique** para trocar o ID.
+Com o RustDesk instalado, o cartão do PC mostra **Remoto**. Use **Ctrl + clique** para adicionar, renomear, ordenar ou remover computadores. Com um destino, o clique abre direto. Com vários, você escolhe na lista. A autenticação fica no RustDesk. O ID da configuração anterior é preservado.
 
 ## Configuração local
 Para mostrar o botão Link, defina QUOTADESK_LINK_URL com uma URL HTTP ou HTTPS e reinicie o aplicativo.

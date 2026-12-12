@@ -29,7 +29,17 @@ internal static class CentralChecks
         var beforeHabblaud = CentralSettings.HabblaudInstalled;
         try
         {
-            if (only is "t3" or "habblaud" or "nav") settings.AdoptT3();   // the T3 tab in front, as on a computer with T3
+            if (only is "t3" or "habblaud" or "nav" or "demonstracao") settings.AdoptT3();   // the T3 tab in front, as on a computer with T3
+            if (only == "demonstracao" && !live)
+            {
+                CentralSettings.OrcaInstalled = () => false;
+                CentralSettings.HabblaudInstalled = () => true;
+                settings.PreviewLibrary = true;
+                settings.ShowScene = false;
+                settings.StartupWebTabs = [CentralForm.OpenBotId];
+                settings.LastTab = CentralForm.OpenBotId;
+                settings.ApplyBarDefaults();
+            }
             if (only == "nav")
             {
                 CentralSettings.OrcaInstalled = () => true;
@@ -43,7 +53,7 @@ internal static class CentralChecks
             }
             // Chromium stops painting a window nothing can see; the picture needs it painted.
             // The footer needs a panel to draw the rooms: one that is never shown, with whatever it has at start.
-            using var panel = live ? null : new MonitorForm();
+            using var panel = live || settings.PreviewLibrary ? null : new MonitorForm();
             if (panel is not null)
             {
                 var now = DateTimeOffset.Now;
@@ -70,7 +80,7 @@ internal static class CentralChecks
                 log.AppendLine((panel.FooterHot(new PointF(size.Width * 0.1f, size.Height * 0.8f)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o primeiro cartão é clicável");
                 if (!panel.Modern) log.AppendLine((!panel.FooterHot(new PointF(size.Width * 0.1f, 40)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o escritório não é");
             }
-            using var form = new CentralForm(settings, Path.Combine(folder, "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
+            using var form = new CentralForm(settings, Path.Combine(folder, settings.PreviewLibrary ? "perfil-" + Guid.NewGuid().ToString("N") : "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
             // As the app wires it (MonitorContext): only the cards with that setting or in the modern panel.
             if (panel is not null) form.CardsOnlyGet = () => panel.CardsOnly || panel.Modern;
             form.T3ProfileRoot = Path.Combine(folder, "perfil-t3");   // never the user's paired profile
@@ -86,6 +96,7 @@ internal static class CentralChecks
                 try
                 {
                     if (live) await LiveAsync(form, folder, log, only);
+                    else if (settings.PreviewLibrary) await SampleLibraryAsync(form, folder, log);
                     else if (only == "arsenal") await CheckArsenalVideoAsync(form, folder, log);
                     else if (only == "composer") await CheckComposerAsync(form, folder, log);
                     else if (only == "menus") await CheckSidebarMenusAsync(form, folder, log);
@@ -464,8 +475,8 @@ internal static class CentralChecks
             var scale = form.DeviceDpi / 96f;
             var tag = $"{(area.Width < area.Height ? "vertical" : "horizontal")}-{form.DeviceDpi * 100 / 96}";
             var hasBrowserBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Navegador");
-            var letters = bar.Controls.OfType<Button>().Where(b => b.Text == "Arsenal").Select(b => b.Font.Size).ToList();
-            Check($"topo {tag}: sem botão Navegador e Arsenal na escala da tela ({string.Join("/", letters)})",
+            var letters = bar.Controls.OfType<Button>().Where(b => b.Text == "Biblioteca").Select(b => b.Font.Size).ToList();
+            Check($"topo {tag}: sem botão Navegador e Biblioteca na escala da tela ({string.Join("/", letters)})",
                 !hasBrowserBtn && letters.Count == 1 && letters.All(s => Math.Abs(s - Theme.Font("mono", 14f * scale, FontStyle.Bold).Size) < 0.6f));
             form.Select(CentralForm.T3Id);
             await Task.Delay(900);
@@ -1328,6 +1339,55 @@ internal static class CentralChecks
         await form.EvalAsync("claude", "setContext(227100, 1000000); compacted();");
         await Task.Delay(300);
         using (var shot = form.Capture()) shot.Save(Path.Combine(folder, "central-barra-compactada.png"), ImageFormat.Png);
+    }
+
+    // Only this offline preview uses these examples. No files are synced from the user's Library.
+    internal static IReadOnlyList<ArsenalItem> SampleLibrary =>
+    [
+        new("revisar-interface", "prompt", "Projeto", "Revisar uma interface", "Teste o caminho de quem usa o app pela primeira vez.",
+            "Abra o painel em uma tela pequena.\n\nConfira se os cartões ficam legíveis e se todos os botões têm uma ação clara. Use apenas dados de exemplo.\n\nRegistre o que aconteceu, o resultado esperado e uma sugestão para cada problema.", ["interface", "testes"], Origem: "meu"),
+        new("planejar-semana", "skill", "Projeto", "Planejar a semana", "Organize as entregas e reserve tempo para revisão.",
+            "Separe as tarefas por projeto. Dê prioridade às entregas com data marcada e reserve um bloco de foco para cada uma.", ["rotina", "tarefas"], Origem: "meu"),
+        new("guia-de-texto", "instrucao", "Projeto", "Guia de escrita", "Use palavras simples em botões e mensagens.",
+            "Comece cada botão com um verbo. Quando houver um erro, explique o que aconteceu e como seguir.", ["texto"], Origem: "meu")
+    ];
+
+    private static async Task SampleLibraryAsync(CentralForm form, string folder, StringBuilder log)
+    {
+        // The real browser uses a temporary, unpaired profile. Only the local library page is loaded.
+        // OpenBot and T3 are visible in the strip and are never selected or warmed.
+        form.Size = new Size(1440, 900);
+        for (int i = 0; i < 140; i++)
+        {
+            if (form.Current.PageReady && await form.EvalAsync("arsenal", "document.getElementById('cntAll')?.textContent == '3'") == "true") break;
+            await Task.Delay(125);
+        }
+        if (form.Current.View?.CoreWebView2 is not { } core || !form.Current.IsArsenal
+            || form.FindPage(CentralForm.OpenBotId) is not { View: null } || form.Tabs.Any(t => t.View != null))
+            throw new InvalidOperationException("Biblioteca de demonstração indisponível ou outra página carregada.");
+        await form.EvalAsync("arsenal", "document.getElementById('viewFlat').click()");
+        async Task Save(string file, string selector)
+        {
+            if (await form.EvalAsync("arsenal", $"(() => {{const cards = [...document.querySelectorAll('#list .card')]; if (cards.length !== 3) return false; const card = cards.find(c => c.dataset.slug === '{selector}'); if (!card) return false; card.click(); return true; }})()") != "true")
+                throw new InvalidOperationException("Os três exemplos da Biblioteca não estão disponíveis.");
+            await Task.Delay(400);
+            using var page = new MemoryStream();
+            await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, page);
+            page.Position = 0;
+            using var rendered = Image.FromStream(page);
+            using var shot = form.Capture();
+            var bounds = form.RectangleToClient(form.Current.View!.RectangleToScreen(form.Current.View.ClientRectangle));
+            using (var g = Graphics.FromImage(shot)) g.DrawImage(rendered, bounds);
+            shot.Save(Path.Combine(folder, file + ".png"), ImageFormat.Png);
+        }
+        await Save("demonstracao-biblioteca", "revisar-interface");
+        await Save("demonstracao-skill", "planejar-semana");
+        var strip = form.Strip;
+        var headerHeight = strip.Bottom + form.Padding.Top;
+        using var chrome = form.Capture();
+        using var top = chrome.Clone(new Rectangle(0, 0, chrome.Width, headerHeight), chrome.PixelFormat);
+        top.Save(Path.Combine(folder, "demonstracao-openbot.png"), ImageFormat.Png);
+        log.AppendLine("ok   Biblioteca com 3 exemplos e abas de T3 e OpenBot sem acesso a contas.");
     }
 
     private static async Task CheckArsenalVideoAsync(CentralForm form, string folder, StringBuilder log)
@@ -2895,6 +2955,65 @@ internal static class CentralChecks
     }
 
     /// <summary>What needs no window: the Flow date and amount readers, the saved reading and the conversation lists.</summary>
+    private static void CheckPersonalization(string folder, Action<string, bool> check)
+    {
+        var previousSave = CentralSettings.SaveOverrideForTests;
+        var previousOrca = CentralSettings.OrcaInstalled;
+        var previousHabblaud = CentralSettings.HabblaudInstalled;
+        try
+        {
+            CentralSettings.OrcaInstalled = () => false;
+            CentralSettings.HabblaudInstalled = () => false;
+            var prefs = new CentralSettings { Volatile = true, T3Adopted = true };
+            check("Central: sites só abrem depois da escolha", prefs.StartupTabs() is [{ Id: CentralForm.T3Id }]
+                && prefs.OrderedTabs().Any(t => t.Id == CentralForm.OpenBotId));
+            check("Central: adicionar, editar e manter o endereço de uma guia",
+                prefs.EditSite(null, "Projeto", "example.com") && prefs.SavedTabs() is [{ Url: "https://example.com/" }]);
+            var id = prefs.SavedTabs().FirstOrDefault()?.Id ?? "";
+            check("Central: endereço de login ou arquivo local não é salvo",
+                !prefs.EditSite(id, "Link", "https://example.com/?code=teste") &&
+                !prefs.EditSite(id, "Link", "file:///arquivo") && !prefs.EditSite(id, "", "https://example.com/"));
+            check("Central: OpenBot pode iniciar antes do T3 e a guia do projeto mantém a posição",
+                prefs.EditSite(id, "Documentação", "https://example.com/docs") &&
+                prefs.SetStartup(CentralForm.OpenBotId, true) && prefs.MoveTab(CentralForm.OpenBotId, -3)
+                && prefs.MoveTool(CentralForm.OpenBotId, CentralForm.T3Id));
+            var back = CentralSettings.FromJson(JsonSerializer.Serialize(prefs));
+            back.Volatile = true;
+            check("Central: nomes, endereços e ordem de guias e botões sobrevivem à reabertura",
+                back.SavedTabs() is [{ Title: "Documentação", Url: "https://example.com/docs" } doc] && doc.Id == id
+                && back.StartupTabs().Select(t => t.Id).SequenceEqual([CentralForm.OpenBotId, CentralForm.T3Id, id])
+                && back.OrderedTools()[0].Id == CentralForm.OpenBotId);
+            var before = JsonSerializer.Serialize(back);
+            CentralSettings.SaveOverrideForTests = _ => false;
+            check("Central: falha de gravação mantém todas as escolhas",
+                !back.RemoveSite(id) && !back.MoveTab(id, -1) && !back.SetStartup(CentralForm.OpenBotId, false) &&
+                !back.MoveTool(CentralForm.OpenBotId, CentralForm.T3Id) && JsonSerializer.Serialize(back) == before);
+            CentralSettings.SaveOverrideForTests = previousSave;
+            check("Central: ocultar um serviço e excluir uma guia preserva ao menos uma aba",
+                back.SetStartup(CentralForm.OpenBotId, false) && back.RemoveSite(id) && !back.SiteLabels.ContainsKey(id)
+                && !back.SetStartup(CentralForm.T3Id, false) && back.StartupTabs() is [{ Id: CentralForm.T3Id }]);
+
+            var path = Path.Combine(folder, $"remotos-{Guid.NewGuid():N}", "teste.json");
+            var targets = new List<RemotePc.Target> { new("Notebook", "654321"), new("Escritório", "123456") };
+            check("Remoto: o ID antigo vale até a primeira edição da lista",
+                RemotePc.Read(path, "123 456") is [{ Id: "123456" }] && RemotePc.Save(path, targets)
+                && RemotePc.Read(path, null)?.SequenceEqual(targets) == true);
+            check("Remoto: ID inválido ou repetido não substitui a lista",
+                !RemotePc.Save(path, [targets[0], targets[0]]) && !RemotePc.Save(path, [new("PC", "Inválido")])
+                && RemotePc.Read(path, null)?.SequenceEqual(targets) == true);
+            check("Remoto: remover todos não recria o atalho antigo",
+                RemotePc.Save(path, []) && RemotePc.Read(path, "123456") is []);
+            File.WriteAllText(path, "{");
+            check("Remoto: arquivo ilegível é preservado", RemotePc.Read(path, "123456") is null && File.ReadAllText(path) == "{");
+        }
+        finally
+        {
+            CentralSettings.SaveOverrideForTests = previousSave;
+            CentralSettings.OrcaInstalled = previousOrca;
+            CentralSettings.HabblaudInstalled = previousHabblaud;
+        }
+    }
+
     public static string Run(string folder)
     {
         var report = new StringBuilder();
@@ -2922,6 +3041,7 @@ internal static class CentralChecks
             if (line.StartsWith("ok   ", StringComparison.Ordinal) || line.StartsWith("FAIL ", StringComparison.Ordinal)) Check(line[5..].TrimEnd(), line.StartsWith("ok", StringComparison.Ordinal));
             else report.AppendLine(line.TrimEnd());
 
+        CheckPersonalization(folder, Check);
         var originalIds = new[] { "mesa", "claude", "codex" };
         var old = CentralSettings.FromJson("""{"LastTab":"claude","ExtraTabs":["https://example.com/","https://example.com/"]}""");
         var extras = old.SavedTabs();
@@ -4001,7 +4121,7 @@ internal static class CentralChecks
             var hasBrowserBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Navegador");
             var hasArsenalBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Arsenal");
             var shelf = bar.Controls.OfType<CreativeShelf>().FirstOrDefault();
-            Check("topo: Biblioteca e Arsenal presentes sem botão Navegador", !hasBrowserBtn && hasArsenalBtn
+            Check("topo: Biblioteca pessoal sem atalhos do curso", !hasBrowserBtn && !hasArsenalBtn
                 && bar.Controls.OfType<Button>().Any(b => b.Text == "Biblioteca"));
             Check("topo: T3, Orca, Habblaud, divisor e criativos em ordem sem sobreposição",
                 form.T3Tile is { Visible: true } t3Btn &&

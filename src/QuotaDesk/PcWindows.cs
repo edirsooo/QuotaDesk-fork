@@ -245,7 +245,9 @@ internal sealed class PcFlyout : Form
 /// </summary>
 internal sealed class PcDetailsForm : DarkForm
 {
-    private const int LogicalW = 800, LogicalH = 664;
+    private const int LogicalW = 800;
+    // The graph column has room for three volumes at its original height.
+    private int LogicalH => 664 + Math.Max(0, (_pc?.Disks.Count ?? 0) - 3) * 21;
     private float _scale = 1;
     private PcSnapshot? _pc;
     private IReadOnlyList<PcSample> _history = [];
@@ -287,7 +289,9 @@ internal sealed class PcDetailsForm : DarkForm
 
     public void ShowData(PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits)
     {
+        var height = LogicalH;
         (_pc, _history, _limits) = (pc, history, limits);
+        if (height != LogicalH && IsHandleCreated) ApplyScale(DeviceDpi);
         Invalidate();
     }
 
@@ -370,7 +374,10 @@ internal sealed class PcDetailsForm : DarkForm
                 PcPaint.Text(g, "30°", Theme.Font("mono", 9.5f), Theme.TextFaint, r.X + 3, r.Bottom - 14);
             });
         var ioMax = Math.Max(10d * 1024 * 1024, _history.Count == 0 ? 0 : _history.Max(s => s.DiskBps) * 1.15);
-        GraphBlock("Discos (leitura + gravação)", string.Join(" · ", pc.Disks.Select(d => $"{d.Letter}: {PcText.Rate(d.IoBps)}")), Theme.Text, r =>
+        var rates = pc.Disks.Count > 2
+            ? $"{pc.Disks.Count} unidades · {PcText.Rate(pc.Disks.Sum(d => d.IoBps))}"
+            : string.Join(" · ", pc.Disks.Select(d => $"{d.Letter}: {PcText.Rate(d.IoBps)}"));
+        GraphBlock("Discos (leitura + gravação)", rates, Theme.Text, r =>
         {
             PcPaint.Graph(g, r, _history, s => s.DiskBps, ioMax, Theme.Green, span);
             PcPaint.Text(g, PcText.Rate(ioMax), Theme.Font("mono", 9.5f), Theme.TextFaint, r.X + 3, r.Y + 1);

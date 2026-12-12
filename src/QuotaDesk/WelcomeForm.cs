@@ -22,7 +22,7 @@ internal sealed class WelcomeHost
 /// </summary>
 internal sealed class WelcomeForm : DarkForm
 {
-    internal const int Steps = 3;
+    internal const int Steps = 4;
     private static Color Accent => Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220);
     private static readonly Color Dim = Color.FromArgb(160, 168, 186);
     private readonly WelcomeHost _host;
@@ -81,8 +81,8 @@ internal sealed class WelcomeForm : DarkForm
         }
         foreach (var f in _fonts) f.Dispose();
         _fonts.Clear();
-        switch (_step) { case 0: BuildLook(); break; case 1: BuildCity(); break; default: BuildTools(); break; }
-        var next = Button(_step == Steps - 1 ? "Concluir" : "Continuar", true);
+        switch (_step) { case 0: BuildLook(); break; case 1: BuildCity(); break; case 2: BuildCards(); break; default: BuildTools(); break; }
+        var next = Button(_step == Steps - 1 || _step == 2 && !CardCatalog.Visible().Contains("creative") ? "Concluir" : "Continuar", true);
         next.Location = new Point(Px(720 - 32 - 150), Px(16));
         next.Click += (_, _) => Next();
         _foot.Controls.Add(next);
@@ -186,6 +186,53 @@ internal sealed class WelcomeForm : DarkForm
         return _cityOk;
     }
 
+    // A new installation starts with local tools. Choosing fewer never removes an account or its history.
+    private void BuildCards()
+    {
+        Head("O que fica no seu painel?", "Marque o que usa. Você pode começar só com uma IA, Rotina e este computador.");
+        var chosen = CardCatalog.Visible().ToHashSet();
+        var checks = new Dictionary<string, DarkCheckBox>();
+        var count = Text("", 32, 388, 656, 44, F(14, FontStyle.Bold), Accent, ContentAlignment.MiddleLeft);
+        void RefreshChoices()
+        {
+            chosen = CardCatalog.Visible().ToHashSet();
+            foreach (var (id, button) in checks)
+            {
+                button.Checked = chosen.Contains(id);
+                button.Enabled = CardCatalog.IsAvailable(id) && (!button.Checked || chosen.Count > 1);
+            }
+            if (_foot.Controls.OfType<Button>().FirstOrDefault() is { } next)
+                next.Text = chosen.Contains("creative") ? "Continuar" : "Concluir";
+            count.Text = chosen.Count == 1 ? "1 cartão visível" : $"{chosen.Count} cartões visíveis";
+        }
+        var i = 0;
+        foreach (var id in CardCatalog.Order)
+        {
+            var name = CardCatalog.Name(id, "Este computador");
+            var button = new DarkCheckBox
+            {
+                Text = name, AccessibleName = name, Checked = chosen.Contains(id), AutoCheck = false, AutoEllipsis = true,
+                Location = new Point(Px(i % 2 == 0 ? 32 : 370), Px(110 + i / 2 * 54)),
+                Size = new Size(Px(316), Px(46)), Font = F(16), ForeColor = Theme.Text, UseMnemonic = false
+            };
+            button.Click += (_, _) => { CardCatalog.SetHidden(id, chosen.Contains(id)); RefreshChoices(); };
+            checks[id] = button;
+            _page.Controls.Add(button);
+            i++;
+        }
+        var minimal = Button("Codex, Rotina e PC", false);
+        minimal.Location = new Point(Px(32), Px(340));
+        minimal.Width = Px(208);
+        minimal.Enabled = CardCatalog.TodoOn && CardCatalog.PcOn;
+        minimal.Click += (_, _) => { CardCatalog.SelectCards(["codex","todo","pc"]); RefreshChoices(); };
+        var all = Button("Mostrar todos", false);
+        all.Location = new Point(Px(252), Px(340));
+        all.Click += (_, _) => { CardCatalog.SelectCards(CardCatalog.All); RefreshChoices(); };
+        _page.Controls.AddRange([minimal, all, count]);
+        RefreshChoices();
+        Note("Em Configurações → Aparência, ajuste os nomes, a ordem e os cartões por linha.");
+    }
+
     private void BuildTools()
     {
         _toolsSeen = true;
@@ -233,6 +280,7 @@ internal sealed class WelcomeForm : DarkForm
             }
             if (IsDisposed) return;
         }
+        if (_step == 2 && !CardCatalog.Visible().Contains("creative")) { Close(); return; }
         if (_step < Steps - 1) { ShowStep(_step + 1); return; }
         Keep();
         Close();

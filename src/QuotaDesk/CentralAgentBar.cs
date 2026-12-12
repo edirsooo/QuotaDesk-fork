@@ -176,9 +176,10 @@ internal sealed partial class CentralForm
     // OpenBot's web app (openbot.run/app) as one more fixed tab, right after Habblaud; sign-in is his.
     public const string OpenBotId = "openbot";
     private static readonly CentralTabChoice OpenBotChoice = new(OpenBotId, "OpenBot", Color.FromArgb(212, 172, 242), "https://openbot.run/app");
+    internal static readonly CentralTabChoice[] WebChatChoices = [ClaudeWebChoice, ChatGptChoice, OpenBotChoice];
     internal static bool IsWebChatId(string id) => id is ClaudeWebId or ChatGptId or OpenBotId;
     private readonly Dictionary<string, CentralTab> _hiddenPages = new(StringComparer.Ordinal);
-    private bool UsesWebChats => !_settings.Volatile;
+    private bool UsesWebChats => !_settings.Volatile || _settings.PreviewLibrary;
     private static bool IsParkable(string id) => id is T3MacId || IsWebChatId(id);
 
     private static Image? _openBotLogo;
@@ -306,18 +307,44 @@ internal sealed partial class CentralForm
         _agentDivider.Visible = AnyAgentIcon() && ((_shelf?.Visible ?? false) || _wisprButton is { Visible: true });
     }
 
-    /// <summary>
-    /// Places installed agent icons in fixed T3 → Orca → Habblaud order at the top-left of the title bar, followed
-    /// by a thin divider when any creative shelf items follow it.
-    /// </summary>
+    private IEnumerable<(string Id, Control Icon)> OrderedAgentIcons()
+    {
+        foreach (var tool in _settings.OrderedTools())
+        {
+            Control? icon = tool.Id switch
+            {
+                T3Id => _t3Button,
+                ClaudeWebId => _claudeWebButton,
+                ChatGptId => _chatGptButton,
+                OpenBotId => _openBotButton,
+                AntigravityToolId => _antigravityButton,
+                OrcaId => _orcaButton,
+                HabblaudId when HasHabblaud => _habblaudButton,
+                _ => null
+            };
+            if (icon is not null) yield return (tool.Id, icon);
+        }
+    }
+
+    /// <summary>Restore icons in their chosen order when space returns. A small window never changes the saved list.</summary>
     private int ArrangeAgentIcons(int startX, int barHeight, float scale)
     {
         var x = startX;
         var any = false;
-        // T3, Claude, Codex, Antigravity, Orca, Habblaud (each one only when switched on), then the divider.
-        foreach (var icon in new Control?[] { _t3Button, _claudeWebButton, _chatGptButton, _antigravityButton, _orcaButton, HasHabblaud ? _habblaudButton : null, _openBotButton })
+        var limit = _arsenalButton.Left - Px(12);
+        var shelfNeeds = _shelf is not null && TopSites.Length > 0 ? (int)Math.Round(20 * scale) : 0;
+        var agentLimit = limit - shelfNeeds - (shelfNeeds > 0 || _wisprButton != null && ToolOn(WisprToolId) ? Px(14) : 0);
+        var icons = OrderedAgentIcons().ToArray();
+        int WidthOf(Control icon) => icon is HabblaudButton ? HabblaudButton.WidthFor(scale) : AgentIconButton.WidthFor(scale);
+        var remaining = icons.Where(t => ToolOn(t.Id)).Sum(t => WidthOf(t.Icon));
+        var showUpdate = false;
+        foreach (var (id, icon) in icons)
         {
-            if (icon is not { Visible: true }) continue;
+            var enabled = ToolOn(id);
+            if (enabled) remaining -= WidthOf(icon);
+            var fits = enabled && x + WidthOf(icon) <= agentLimit;
+            icon.Visible = fits;
+            if (!fits) continue;
             switch (icon)
             {
                 case AgentIconButton agent: agent.Fit(x, barHeight, scale); break;
@@ -325,8 +352,14 @@ internal sealed partial class CentralForm
             }
             x = icon.Right;
             any = true;
-            if (ReferenceEquals(icon, _t3Button) && _updatePill is { Visible: true } pill) { pill.Fit(x, barHeight, scale); x = pill.Right; }
+            if (id == T3Id && _t3Update.Any && _updatePill is { } pill)
+            {
+                pill.Fit(x, barHeight, scale);
+                showUpdate = pill.Right + remaining <= agentLimit;
+                if (showUpdate) x = pill.Right;
+            }
         }
+        if (_updatePill != null) _updatePill.Visible = showUpdate;
         var beforeDivider = x;
         if (_agentDivider is not null && any)
         {
@@ -336,8 +369,6 @@ internal sealed partial class CentralForm
         // The creative tools: Wispr Flow first, then the sites (the shelf). (CEN-01): nothing goes behind
         // "Biblioteca"/"Arsenal" any more. In a narrow window Wispr steps out first, and the shelf keeps at least the room
         // of its "…" (with every site in it) instead of a zero-width row.
-        var limit = _arsenalButton.Left - Px(12);
-        var shelfNeeds = _shelf is not null && CentralForm.TopSites.Length > 0 ? (int)Math.Round(20 * scale) : 0;
         if (_wisprButton is { } wispr)
         {
             var show = ToolOn(WisprToolId);
@@ -420,9 +451,7 @@ internal sealed partial class CentralForm
                 // Right after the T3 / Orca / Habblaud tabs, Claude, ChatGPT, OpenBot; a parked page comes back as it was.
                 tab = _hiddenPages.Remove(id, out var parked) ? parked
                     : CreateTab(id switch { ClaudeWebId => ClaudeWebChoice, ChatGptId => ChatGptChoice, _ => OpenBotChoice });
-                var after = _tabs.FindLastIndex(t => t.IsT3 || t.IsOrca || t.IsHabblaud || t.Id is T3MacId ||
-                    (id != ClaudeWebId && t.Id == ClaudeWebId) || (id == OpenBotId && t.Id == ChatGptId));
-                _tabs.Insert(after + 1, tab);
+                _tabs.Insert(SlotFor(id), tab);
                 _strip.Arrange();
             }
             else if (id == T3MacId && _hiddenPages.Remove(id, out var parkedMac))
@@ -516,6 +545,19 @@ internal sealed partial class CentralForm
             }
             if (id is T3Id or T3MacId) AddT3Items(menu);
         }
+        var moving = id == T3MacId ? T3Id : id;
+        var shownTools = OrderedAgentIcons().Where(t => ToolOn(t.Id)).Select(t => t.Id).ToList();
+        var index = shownTools.IndexOf(moving);
+        if (index >= 0 && shownTools.Count > 1)
+        {
+            menu.Items.Add(AppMenu.Separator());
+            void MoveTo(string neighbor)
+            {
+                if (_settings.MoveTool(moving, neighbor)) ApplyBarTools(); else ReportBarProblem();
+            }
+            if (index > 0) menu.Items.Add(AppMenu.Item(menu, "Mover para a esquerda", () => MoveTo(shownTools[index - 1])));
+            if (index + 1 < shownTools.Count) menu.Items.Add(AppMenu.Item(menu, "Mover para a direita", () => MoveTo(shownTools[index + 1])));
+        }
         // the bar is editable: every tool on or off, from any icon, the divider or the gear.
         if (menu.Items.Count > 0) menu.Items.Add(AppMenu.Separator());
         FillBarTools(menu, menu.Items);
@@ -524,15 +566,12 @@ internal sealed partial class CentralForm
         menu.Show(owner, at);
     }
 
-    /// <summary>Verifies grouped top-left order: T3 → Orca → Habblaud → divider → creative shelf → Arsenal.</summary>
+    /// <summary>Verifies the chosen order, divider and available space before the library.</summary>
     internal bool AgentsGroupInRow
     {
         get
         {
-            var icons = new Control?[] { _t3Button, _orcaButton, HasHabblaud ? _habblaudButton : null }
-                .Where(c => c is { Visible: true })
-                .Cast<Control>()
-                .ToArray();
+            var icons = OrderedAgentIcons().Select(t => t.Icon).Where(c => c.Visible).ToArray();
             if (icons.Length == 0) return true;
             if (icons[0].Left < Bar.TitleEnd()) return false;
             for (var i = 1; i < icons.Length; i++)

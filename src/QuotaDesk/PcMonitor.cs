@@ -218,24 +218,20 @@ internal sealed unsafe class PcMonitor : IDisposable
         if (now - _spaceAt > TimeSpan.FromSeconds(30) || _space.Count == 0)
         {
             _spaceAt = now;
-            var space = new List<(string, double, double)>();
-            try
-            {
-                foreach (var drive in DriveInfo.GetDrives())
-                    if (drive.DriveType == DriveType.Fixed && drive.IsReady)
-                        space.Add((drive.Name[..1].ToUpperInvariant(), drive.TotalSize / 1073741824d, drive.AvailableFreeSpace / 1073741824d));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            _space = space;
+            _space = PcHardware.LocalVolumes();
+            // Added volumes need their own rate counters, even when Windows was already being sampled.
+            if (_pdhReady)
+                foreach (var (letter, _, _) in _space)
+                    if (!_diskCounters.ContainsKey(letter))
+                        _diskCounters[letter] = (Add(_query, $@"\LogicalDisk({letter}:)\Disk Read Bytes/sec"),
+                            Add(_query, $@"\LogicalDisk({letter}:)\Disk Write Bytes/sec"), Add(_query, $@"\LogicalDisk({letter}:)\% Idle Time"));
         }
-        // Configured order first (the working drive leads), then nothing else: the card has room for two.
-        var wanted = (_settings.PcDisks ?? "E,C").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(l => l[..1].ToUpperInvariant()).Distinct().ToList();
-        var chosen = wanted.Select(l => _space.FirstOrDefault(s => s.Letter == l)).Where(s => s.Letter is not null).ToList();
-        if (chosen.Count == 0) chosen = _space.Take(2).ToList();
+        var order = PcHardware.Order(_space.Select(d => d.Letter), _settings.PcDisks, PcHardware.SystemDrive);
+        var chosen = PcHardware.Visible(order, _settings.PcHiddenDisks);
         var result = new List<DiskReading>();
-        foreach (var (letter, total, free) in chosen)
+        foreach (var letter in chosen)
         {
+            var (_, total, free) = _space.First(d => d.Letter == letter);
             double? read = null, write = null, activePercent = null;
             if (_diskCounters.TryGetValue(letter, out var c))
             {
@@ -272,13 +268,6 @@ internal sealed unsafe class PcMonitor : IDisposable
             _cpuPerformance = Add(_query, @"\Processor Information(_Total)\% Processor Performance");
             _cpuFrequency = Add(_query, @"\Processor Information(_Total)\Processor Frequency");
             _thermal = Add(_query, @"\Thermal Zone Information(*)\High Precision Temperature");
-            foreach (var drive in DriveInfo.GetDrives())
-            {
-                if (drive.DriveType != DriveType.Fixed) continue;
-                var letter = drive.Name[..1].ToUpperInvariant();
-                _diskCounters[letter] = (Add(_query, $@"\LogicalDisk({letter}:)\Disk Read Bytes/sec"),
-                    Add(_query, $@"\LogicalDisk({letter}:)\Disk Write Bytes/sec"), Add(_query, $@"\LogicalDisk({letter}:)\% Idle Time"));
-            }
             PdhCollectQueryData(_query);
             if (PdhOpenQueryW(null, IntPtr.Zero, out _gpuQuery) == 0)
             {

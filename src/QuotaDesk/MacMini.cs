@@ -19,7 +19,7 @@ internal sealed record MacState(bool? Online, PcSnapshot? Pc, DateTimeOffset? La
 
 internal static class MacConfig
 {
-    public const string Name = "Mac";
+    public static string Name => CardCatalog.Title("mac", "Mac");
     public const string SshAlias = "mac";
     public static string ExchangeFolder => Environment.GetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE") ?? "";
     public static readonly string SshExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "OpenSSH", "ssh.exe");
@@ -590,7 +590,7 @@ internal static class MacActions
                     if (File.Exists(wt))
                     {
                         var info = new ProcessStartInfo(wt) { UseShellExecute = false };
-                        foreach (var a in new[] { "new-tab", "--title", MacConfig.Name, MacConfig.SshExe, MacConfig.SshAlias }) info.ArgumentList.Add(a);
+                        foreach (var a in new[] { "new-tab", "--title", "Mac", MacConfig.SshExe, MacConfig.SshAlias }) info.ArgumentList.Add(a);
                         Start(info);
                     }
                     else

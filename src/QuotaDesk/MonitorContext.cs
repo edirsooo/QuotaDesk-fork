@@ -34,18 +34,17 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     public MonitorContext(EventWaitHandle? showSignal = null, bool openNow = false, EventWaitHandle? centralSignal = null, bool centralNow = false)
     {
-        PcPaint.RemotePcOn = RemotePc.Enabled;
-        // The user's order and hidden cards, before the panel draws anything. The Mac's card first: a hidden "mac"
-        // is only kept by Load when that card exists.
+        PcPaint.ConfigureShortcuts(_settings.PcShortcuts, RemotePc.Enabled);
+        // Establish the available computers before drawing any cards.
         CardCatalog.SetMac(MacConfig.Present(_settings));
-        CardCatalog.Load(_settings.CardOrder, _settings.HiddenCards);
+        CardCatalog.Load(_settings.CardOrder, _settings.HiddenCards, _settings.CardTitles);
         CardCatalog.Persist = () => PersistCards(_settings);
         // Posted: the warning never opens inside the click or the drag that caused it.
         CardCatalog.Warn = text => _uiContext?.Post(_ => MessageBox.Show(Form.ActiveForm, text, "QuotaDesk"), null);
         // Changed on the panel, in the Central or here: an open settings window follows.
         CardCatalog.Changed += () => _settingsForm?.RefreshAppearanceCards();
         Theme.Configure(_settings);
-        _form = new MonitorForm();
+        _form = new MonitorForm { PanelColumns = _settings.PanelColumns };
         // Creating the first control installs the WinForms context on this thread.
         _uiContext = SynchronizationContext.Current;
         _form.FormClosing += (_, e) =>
@@ -238,11 +237,18 @@ internal sealed partial class MonitorContext : ApplicationContext
         }
         _form.FreeBoundsChanged += SavePanelBounds;
         _form.EmptyTrashRequested += OpenCleanup;
-        ApplyPcName();
+
         _dock.PcDetailsRequested += OpenPcDetails;
         _dock.WatchingChanged += () => { ApplyPcForeground(); ApplyForeground(); };
         _form.VisibleChanged += (_, _) => ApplyPcForeground();
         ApplyPcMonitor();
+        _form.MacActionRequested += id =>
+        {
+            MacUi.Handle(id, CardActionOwner, () => _mac?.Poke());
+            if (id == "login") _form.Invalidate();
+        };
+        _form.VisibleChanged += (_, _) => ApplyMacForeground();
+        _dock.WatchingChanged += ApplyMacForeground;
         StartMac();
         StartExtras();
         UpdateDisplay();
@@ -366,6 +372,8 @@ internal sealed partial class MonitorContext : ApplicationContext
     /// <summary>Starts or stops the reading according to Settings → PC; off means no counters, no timer, no card.</summary>
     private void ApplyPcMonitor()
     {
+        ApplyPcName();
+        PcPaint.ConfigureShortcuts(_settings.PcShortcuts, RemotePc.Enabled);
         if (_settings.PcMonitor && _pc is null)
         {
             _pc = new PcMonitor(_settings);
@@ -418,6 +426,23 @@ internal sealed partial class MonitorContext : ApplicationContext
     // the Mac's card, beside the computer's. Read over ssh in the background; nothing waits on it.
     private MacMonitor? _mac;
 
+    private void ApplyMacMonitor()
+    {
+        if (MacConfig.Present(_settings))
+        {
+            CardCatalog.SetMac(true);
+            StartMac();
+        }
+        else
+        {
+            var previous = _mac;
+            _mac = null;
+            previous?.Dispose();
+            _form.ShowMac(false, MacState.Unknown);
+        }
+        UpdateDisplay();
+    }
+
     private void StartMac()
     {
         if (!CardCatalog.MacOn || _mac is not null) return;
@@ -446,13 +471,6 @@ internal sealed partial class MonitorContext : ApplicationContext
             if (_exiting) return;
             try { _form.BeginInvoke(UpdateMac); } catch (InvalidOperationException) { }
         };
-        _form.MacActionRequested += id =>
-        {
-            MacUi.Handle(id, CardActionOwner, () => _mac?.Poke());
-            if (id == "login") _form.Invalidate();
-        };
-        _form.VisibleChanged += (_, _) => ApplyMacForeground();
-        _dock.WatchingChanged += ApplyMacForeground;
         ApplyMacForeground();
         UpdateMac();
     }
@@ -685,6 +703,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         var name = PcText.MachineName(_settings.PcName);
         _form.PcName = name;
         _dock.PcName = name;
+        if (_pcDetails is { IsDisposed: false }) _pcDetails.PcName = name;
         _form.Invalidate();
     }
 
@@ -747,6 +766,8 @@ internal sealed partial class MonitorContext : ApplicationContext
         {
             switch (action)
             {
+                case "Desktop": PcActions.ShowDesktop(CardActionOwner); break;
+                case "Telas": PcActions.ShowDisplays(); break;
                 case "Limpar": OpenCleanupTool(false); break;
                 case "Sistema":
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:about") { UseShellExecute = true })?.Dispose();
@@ -1001,10 +1022,10 @@ internal sealed partial class MonitorContext : ApplicationContext
     /// <summary>The cards' order and hidden ones, kept only if they can be written.</summary>
     internal static bool PersistCards(AppSettings settings)
     {
-        var before = (settings.CardOrder, settings.HiddenCards);
-        (settings.CardOrder, settings.HiddenCards) = (CardCatalog.OrderSetting, CardCatalog.HiddenSetting);
+        var before = (settings.CardOrder, settings.HiddenCards, settings.CardTitles);
+        (settings.CardOrder, settings.HiddenCards, settings.CardTitles) = (CardCatalog.OrderSetting, CardCatalog.HiddenSetting, CardCatalog.TitleSetting);
         if (settings.Save()) return true;
-        (settings.CardOrder, settings.HiddenCards) = before;
+        (settings.CardOrder, settings.HiddenCards, settings.CardTitles) = before;
         return false;
     }
 
@@ -1064,6 +1085,8 @@ internal sealed partial class MonitorContext : ApplicationContext
             TestNotification = () => ToolToast.Show(_icon, "codex", "QuotaDesk · aviso de teste",
                 "Assim aparece o aviso quando uma cota renova, com o ícone da ferramenta.", ToolTipIcon.Info, 6_000),
             AppearanceChanged = () => { _form.Invalidate(); UpdateDisplay(); },
+            SetPanelColumns = value => _form.PanelColumns = value,
+            MacChanged = ApplyMacMonitor,
             PcChanged = ApplyPcMonitor,
             ResetPanelSize = () => _form.ResetSize(),
             TodoChanged = ApplyTodo,

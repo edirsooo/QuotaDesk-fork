@@ -141,24 +141,32 @@ internal static class PcPaint
             Text(g, "lendo o computador…", Theme.Font("mono", 12.5f), Theme.Label, x, r.Y + 112);
             return;
         }
-        var y = r.Y + MacTop;
-        const float step = 19;
+        // The optional second shortcut row costs one reading. A PC without GPU telemetry
+        // uses that space for storage instead of showing a permanent empty GPU row.
+        var capacity = DiskCapacity(pc.HasGpu, layout.Cells.Length);
+        var overflow = pc.Disks.Count > capacity;
+        var shown = overflow ? capacity - 1 : pc.Disks.Count;
+        var rows = (pc.HasGpu ? 3 : 2) + shown + (overflow ? 1 : 0);
+        var y = r.Y + (layout.Cells.Length > 4 ? MacTop - 6 : MacTop);
+        var bottom = layout.Cells.Length == 0 ? Theme.FooterBox(r).Top : layout.Cells[0].Top;
+        var step = Math.Min(22f, (bottom - y - 5) / rows);
         // every bar ends at the same x (CPU/GPU used to be ~20 px longer than RAM and the drives): the value
         // column is as wide as the widest value of this reading.
         var ramText = $"{PcText.Gb(pc.RamUsedGb)}/{pc.RamTotalGb:0} GB";
-        var diskTexts = pc.Disks.Take(2).Select(d => $"{PcText.Gb(d.FreeGb)} GB livres").ToArray();
+        var diskTexts = pc.Disks.Take(shown).Select(d => $"{PcText.Gb(d.FreeGb)} GB livres").ToArray();
         var small = Theme.Font("mono", 12.5f);
         var column = Math.Max(104f, new[] { ramText }.Concat(diskTexts).Max(t => Theme.TextWidth(g, t, small)) + 4);
         Row(g, x, right, y, column, "CPU", pc.CpuPercent, $"{pc.CpuPercent:0}%", PcText.Temp(pc.CpuTempC), LoadColor(pc.CpuPercent), TempColor(pc.CpuTempC, limits.CpuTemp));
         y += step;
         if (pc.HasGpu)
+        {
             Row(g, x, right, y, column, "GPU", pc.GpuPercent ?? 0, pc.GpuPercent is { } gp ? $"{gp:0}%" : "--", PcText.Temp(pc.GpuTempC),
                 LoadColor(pc.GpuPercent ?? 0), TempColor(pc.GpuTempC, limits.GpuTemp));
-        else Row(g, x, right, y, column, "GPU", 0, "sem leitura", "", Theme.TextFaint, Theme.TextFaint);
-        y += step;
+            y += step;
+        }
         Row(g, x, right, y, column, "RAM", pc.RamPercent, ramText, "", LoadColor(pc.RamPercent), Theme.Label);
         y += step;
-        for (var i = 0; i < Math.Min(2, pc.Disks.Count); i++)
+        for (var i = 0; i < shown; i++)
         {
             var disk = pc.Disks[i];
             var low = i == 0 && disk.FreeGb < limits.DiskFreeGb;
@@ -167,6 +175,8 @@ internal static class PcPaint
                 low ? Theme.Red : i == 0 ? Accent : Theme.Mix(Accent, Theme.TextFaint, 0.55f), low ? Theme.Red : Theme.Label, busy);
             y += step;
         }
+        if (overflow)
+            Theme.OnBaseline(g, $"+ {pc.Disks.Count - shown} unidades nos detalhes", Theme.Font("mono", 11f), Theme.Label, x, y + 14, right - x);
         TaskBox(g, Theme.FooterBox(r), pc, frame);
     }
 
@@ -198,41 +208,63 @@ internal static class PcPaint
         g.FillEllipse(light, body.Right - body.Height * 0.55f, body.Y + body.Height * 0.32f, body.Height * 0.34f, body.Height * 0.34f);
     }
 
-    /// <summary>
-    /// The card's controls under the readings, in <see cref="MacActions.Ids"/> order: Tela, Terminal, Arquivos, Processos on
-    /// the first row; Atualizar, Limpar and the "Abrir no login" box (two cells wide) on the second.
-    /// </summary>
-    private static readonly string[] PcLabelsBase = ["Limpar", "Sistema", "Processos", "Otimizar"];
-    private static readonly string[] PcLabelsRemote = ["Limpar", "Sistema", "Remoto", "Otimizar"];
-    /// <summary>with the remote PC on its button takes the place of "Processos" (still inside Otimizar).</summary>
-    public static bool RemotePcOn { get; set; }
-    public static string[] PcLabels => RemotePcOn ? PcLabelsRemote : PcLabelsBase;
+    public static string[] PcLabels { get; private set; } = PcActions.Visible(null, false);
+    private static (RectangleF Card, bool Modern, bool Bundled, RectangleF[] Cells, Font Font)? _pcLayout;
+
+    public static void ConfigureShortcuts(IEnumerable<string>? saved, bool remote)
+    {
+        PcLabels = PcActions.Visible(saved, remote);
+        _pcLayout = null;
+    }
+
+    internal static int DiskCapacity(bool gpu, int shortcuts) =>
+        (shortcuts switch { 0 => 7, > 4 => 5, _ => 6 }) - (gpu ? 3 : 2);
+
+    // Painting, hover, mouse and keyboard all use these same labels and coordinates.
     public static (RectangleF[] Cells, Font Font) PcLayout(RectangleF card)
     {
+        if (_pcLayout is { } cached && cached.Card == card && cached.Modern == Theme.Modern && cached.Bundled == Theme.UseBundledFont)
+            return (cached.Cells, cached.Font);
         var r = Theme.Lifted(card);
-        var width = r.Width - 32 - 3 * MacButtonGap;
-        var equal = width / 4;
-        var size = MacButtonFont(card).Size;
-        float[] needed;
-        Font font;
-        do
+        var labels = PcLabels;
+        var font = Theme.Font("mono", 11f, FontStyle.Bold);
+        if (labels.Length == 0) return ([], font);
+        int first = labels.Length > 4 ? (labels.Length + 1) / 2 : labels.Length;
+        float Available(int count) => r.Width - 32 - (count - 1) * MacButtonGap;
+        var needed = new float[labels.Length];
+        for (var size = 11f; size >= 6; size -= .5f)
         {
             font = Theme.Font("mono", size, FontStyle.Bold);
-            needed = PcLabels.Select(label => Theme.TextWidth(MacMeasure, label, font) + MacButtonPadding).ToArray();
-            size -= 0.5f;
-        } while (needed.Sum() > width && size >= 6);
-        var spare = (width - needed.Sum()) / 4;
-        var left = r.Left + 16;
-        var cells = new RectangleF[4];
-        for (var i = 0; i < cells.Length; i++)
-        {
-            var w = needed.Max() <= equal ? equal : needed[i] + spare;
-            cells[i] = new RectangleF(left, r.Y + MacControlsTop + 19 + MacRowGap, w, 19);
-            left += w + MacButtonGap;
+            for (var i = 0; i < labels.Length; i++)
+                needed[i] = Theme.TextWidth(MacMeasure, labels[i], font) + MacButtonPadding;
+            if (needed.Take(first).Sum() <= Available(first) && needed.Skip(first).Sum() <= Available(labels.Length - first)) break;
         }
+        var cells = new RectangleF[labels.Length];
+        void LayoutRow(int start, int count, float top)
+        {
+            var width = Available(count);
+            var equal = width / count;
+            var needs = needed.AsSpan(start, count);
+            var sum = 0f;
+            var uniform = true;
+            foreach (var need in needs) { sum += need; if (need > equal) uniform = false; }
+            var spare = (width - sum) / count;
+            var left = r.Left + 16;
+            for (var i = start; i < start + count; i++)
+            {
+                var w = uniform ? equal : needed[i] + spare;
+                cells[i] = new RectangleF(left, r.Y + top, w, 19);
+                left += w + MacButtonGap;
+            }
+        }
+        var lower = MacControlsTop + 19 + MacRowGap;
+        LayoutRow(0, first, first == labels.Length ? lower : MacControlsTop);
+        if (first < labels.Length) LayoutRow(first, labels.Length - first, lower);
+        _pcLayout = (card, Theme.Modern, Theme.UseBundledFont, cells, font);
         return (cells, font);
     }
 
+    /// <summary>Mac controls in <see cref="MacActions.Ids"/> order.</summary>
     public static RectangleF[] MacButtons(RectangleF card) => MacButtonLayout(card).Cells;
 
     /// <summary>The one letter size of the card's buttons and box (all the same, whatever the card's width).</summary>

@@ -43,7 +43,7 @@ internal sealed partial class MonitorForm : Form
     private bool _cells;
     // -3: three wide and two high, for a wide window; -4: one column, for one to three cards.
     private int TowerCols => FooterCard <= -4 ? 1 : FooterCard <= -3 ? 3 : 2;
-    private float CellWidth => _inFooter && FooterCard > 0 ? FooterCard : GridCard;
+    private float CellWidth => _inFooter && FooterCard > 0 ? FooterCard : CompactHeader ? GridCellMax : GridCard;
     private float CellRoomHeight => CellWidth * CreativeVoxelOffice.LogicalHeight / CreativeVoxelOffice.LogicalWidth;
     private float CellHeight => CellRoomHeight + SideJoin + CardHeight;
     private float CellsContent => _side * CellWidth + (_side - 1) * CardGap;
@@ -536,6 +536,7 @@ internal sealed partial class MonitorForm : Form
             if (MacAnimated && _frame % 2 == 0) Invalidate(Scale(MacCardRect));
         };
         _spin.Tick += (_, _) => Invalidate(Scale(RefreshRect));
+        _dragScroll.Tick += (_, _) => ScrollDrag(PointToClient(Cursor.Position));
         Activated += (_, _) => _activated = true;
         _focusRetry.Tick += (_, _) => { _focusRetry.Stop(); if (Visible && !_activated && !TopMost) TakeForeground(); };
         VisibleChanged += (_, _) => UpdateAnimation();
@@ -808,26 +809,38 @@ internal sealed partial class MonitorForm : Form
             return;
         }
         if (_freeSize) { FitLayout(ClientSize); KeepReadableMinimum(); return; }
-        // Automatic: the compact single-row panel at its natural size, like a tray flyout.
-        // Reordered or with some hidden, the row is one room-above-card cell per card.
-        _cells = !CardsLayout && Custom && ItemCount > 0;
-        (_columns, _side, _grid) = (0, _cells ? ItemCount : 0, CardsLayout ? ItemCount : 0);
-        _gridCellWide = 0;
-        _offset = PointF.Empty;
-        _scroll = _scrollMax = 0;
         // (revisão): the readable minimum belongs to a window the user sized; back to the compact panel the old
         // floor returns, or Windows would stretch the natural size (an empty strip, and the next resize turned it "free").
         if (MinimumSize != BaseMinimum) MinimumSize = BaseMinimum;
         var area = (_userMoved ? Screen.FromControl(this) : Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
-        _scale = Math.Min(DeviceDpi / 96f * PanelScale,
-            Math.Min((area.Width - 24f) / LogicalWidth, (area.Height - 24f) / TotalHeight));
-        var size = new Size((int)Math.Ceiling(LogicalWidth * _scale), (int)Math.Ceiling(TotalHeight * _scale));
+        Size size;
+        if (UseColumns)
+            size = FitColumns(new Size(Math.Max(1, area.Width - 24), Math.Max(1, area.Height - 24)), tray: true);
+        else
+        {
+            // The classic tray row. A reordered room stays directly above its own card.
+            _cells = !CardsLayout && Custom && ItemCount > 0;
+            (_columns, _side, _grid) = (0, _cells ? ItemCount : 0, CardsLayout ? ItemCount : 0);
+            _gridCellWide = 0;
+            _offset = PointF.Empty;
+            _scroll = _scrollMax = 0;
+            _scale = Math.Min(DeviceDpi / 96f * PanelScale,
+                Math.Min((area.Width - 24f) / LogicalWidth, (area.Height - 24f) / TotalHeight));
+            size = new Size((int)Math.Ceiling(LogicalWidth * _scale), (int)Math.Ceiling(TotalHeight * _scale));
+        }
         _autoSize = size;
         if (Size != size)
         {
             // The window has no drawn frame, so window size and client size are the same thing.
             _applying = true;
-            try { Size = size; } finally { _applying = false; }
+            try
+            {
+                Size = size;
+                if (UseColumns && _userMoved)
+                    Location = new Point(Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width)),
+                        Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height)));
+            }
+            finally { _applying = false; }
             if (Visible) PlaceNearTray();
         }
     }
@@ -858,6 +871,7 @@ internal sealed partial class MonitorForm : Form
     private void FitLayout(Size size)
     {
         if (size.Width <= 0 || size.Height <= 0) return;
+        if (UseColumns) { FitColumns(size, tray: false); return; }
         var floor = ReadableFloor;
         var natural = Math.Max(floor, DeviceDpi / 96f * PanelScale);
         if (CardsLayout && ItemCount > 0)
@@ -965,6 +979,7 @@ internal sealed partial class MonitorForm : Form
         // Any size we did not set ourselves came from the user: an edge dragged, a snap, a maximize.
         if (!_fullscreen && !_freeSize && _userCanSize && Visible && ClientSize != _autoSize) { _freeSize = true; _userMoved = true; }
         ApplySize();
+        RevealFocusedPart();
         Invalidate();
         if (!_fullscreen && !_inSizeMove && _userCanSize) FreeBoundsChanged?.Invoke();
     }
@@ -1034,7 +1049,7 @@ internal sealed partial class MonitorForm : Form
     /// <summary>Previews: the panel as it lays itself out in a window of <paramref name="fit"/> pixels.</summary>
     public Bitmap Snapshot(int frame, Size fit)
     {
-        var saved = (_columns, _scale, _offset, _side, _sideCard, _grid, _cells);
+        var saved = (_columns, _scale, _offset, _side, _sideCard, _grid, _cells, _gridCellWide, _scroll, _scrollMax, _minLogicalWidth);
         _frame = frame;
         FitLayout(fit);
         var bmp = new Bitmap(fit.Width, fit.Height);
@@ -1047,7 +1062,7 @@ internal sealed partial class MonitorForm : Form
             g.TextRenderingHint = TextHint;
             PaintAll(g);
         }
-        (_columns, _scale, _offset, _side, _sideCard, _grid, _cells) = saved;
+        (_columns, _scale, _offset, _side, _sideCard, _grid, _cells, _gridCellWide, _scroll, _scrollMax, _minLogicalWidth) = saved;
         _voxel.ReleaseBuffers();
         return bmp;
     }
@@ -1068,7 +1083,8 @@ internal sealed partial class MonitorForm : Form
     private static int ButtonCount => ActionCount + 2;   // + full, close (separated as window controls)
     private const int WindowGroupGap = 6;
     private RectangleF CastRect => ButtonRect(0);
-    private RectangleF ButtonBox => new(LogicalWidth - Margin - 8 - (ButtonCount * 33 + 4 + WindowGroupGap), 14, ButtonCount * 33 + 4 + WindowGroupGap, 28);
+    private RectangleF ButtonBox => new(LogicalWidth - Margin - 8 - (ButtonCount * 33 + 4 + WindowGroupGap),
+        CompactHeader ? 46 : 14, ButtonCount * 33 + 4 + WindowGroupGap, 28);
     private RectangleF ButtonRect(int index) => new(ButtonBox.X + 2 + index * 33 + (index >= ActionCount ? WindowGroupGap : 0), ButtonBox.Y, 32, 28);
     private RectangleF SweepRect => ButtonRect(CastSlot);
     private RectangleF TrashRect => ButtonRect(CastSlot + 1);
@@ -1081,7 +1097,8 @@ internal sealed partial class MonitorForm : Form
     // The Central's button stands apart, left of the box: a labelled pill, or only its icon when the panel is narrow.
     private float BrandRight => Margin + 68 + PixelFont.Measure("QUOTA", 3, 4, bold: true) + 5 + PixelFont.Measure("DESK", 3, 4, bold: true);
     private bool CentralWide => ButtonBox.X - 12 - 108 > BrandRight + 16;
-    private RectangleF CentralRect => CentralWide ? new(ButtonBox.X - 12 - 108, 14, 108, 28) : new(ButtonBox.X - 10 - 36, 14, 36, 28);
+    private RectangleF CentralRect => CompactHeader ? new(Margin, ButtonBox.Y, ButtonBox.X - Margin - 10, 28)
+        : CentralWide ? new(ButtonBox.X - 12 - 108, 14, 108, 28) : new(ButtonBox.X - 10 - 36, 14, 36, 28);
     // With three tools, the one used the least stays folded into a narrow card so the other two get the room.
     private const bool FoldSideTool = false; // folded Antigravity card: turned off, the card is always full size
     private const string CompactId = "antigravity";
@@ -1240,6 +1257,7 @@ internal sealed partial class MonitorForm : Form
         var cur = KeyNavIndex(parts);
         var next = cur < 0 ? (step > 0 ? 0 : parts.Count - 1) : (cur + step + parts.Count) % parts.Count;
         _keyNavId = parts[next].Id;
+        RevealPart(parts[next].Rect);
         InvalidateKeyNav(parts);
         // The Narrator hears the part's name (its child number among every part, empty ones included).
         var id = parts[next].Id;
@@ -1275,8 +1293,22 @@ internal sealed partial class MonitorForm : Form
 
     protected override bool ProcessDialogKey(Keys keyData)
     {
+        if (_scrollMax > 0 && keyData is Keys.PageDown or Keys.PageUp or Keys.Home or Keys.End)
+        {
+            ClearKeyNav();
+            ScrollPanel(keyData switch
+            {
+                Keys.Home => 0,
+                Keys.End => _scrollMax,
+                Keys.PageDown => _scroll + ClientSize.Height * .85f,
+                _ => _scroll - ClientSize.Height * .85f,
+            });
+            return true;
+        }
         switch (keyData)
         {
+            case Keys.Control | Keys.Left when MoveFocusedCard(-1): return true;
+            case Keys.Control | Keys.Right when MoveFocusedCard(1): return true;
             case Keys.Tab or Keys.Right or Keys.Down: MoveKeyNav(1); return true;
             case Keys.Tab | Keys.Shift or Keys.Left or Keys.Up: MoveKeyNav(-1); return true;
             case Keys.Enter or Keys.Space when PressKeyNav(): return true;
@@ -1706,12 +1738,32 @@ internal sealed partial class MonitorForm : Form
 
     private void PaintTitle(Graphics g)
     {
-        using (var logo = TrayIconRenderer.Render(48, TrayIconRenderer.Logo)) g.DrawImage(logo, Margin + 4, 20, 48, 48);
-
-        if (Theme.Modern) PaintModernBrand(g);
-        else PaintPixelBrand(g);
+        if (CompactHeader)
+        {
+            // In one column the actions sit below the identity, with the clock on the brand line.
+            using var logo = TrayIconRenderer.Render(32, TrayIconRenderer.Logo);
+            g.DrawImage(logo, Margin + 2, 8, 32, 32);
+            if (Theme.Modern)
+                Theme.OnBaseline(g, "QuotaDesk", Theme.Font("display", 21f, FontStyle.Bold), Theme.ModernText, Margin + 44, 31);
+            else
+            {
+                PixelFont.Draw(g, "QUOTA", Margin + 44, 16, 2, Color.FromArgb(240, 242, 248), 3, bold: true);
+                PixelFont.Draw(g, "DESK", Margin + 48 + PixelFont.Measure("QUOTA", 2, 3, bold: true), 16, 2, Theme.Orange, 3, bold: true);
+            }
+            var state = g.Save();
+            g.TranslateTransform(0, -42);
+            PaintClock(g);
+            g.Restore(state);
+        }
+        else
+        {
+            using var logo = TrayIconRenderer.Render(48, TrayIconRenderer.Logo);
+            g.DrawImage(logo, Margin + 4, 20, 48, 48);
+            if (Theme.Modern) PaintModernBrand(g);
+            else PaintPixelBrand(g);
+            PaintClock(g);
+        }
         PaintTitleButtons(g);
-        PaintClock(g);
         using var line = new Pen(Line, Theme.Modern ? 1f : 2f);
         g.DrawLine(line, Margin, TitleHeight - 8, LogicalWidth - Margin, TitleHeight - 8);
     }
@@ -1808,6 +1860,13 @@ internal sealed partial class MonitorForm : Form
                 using (var fill = new LinearGradientBrush(r, Color.FromArgb(hover ? 110 : 70, Theme.Blue), Color.FromArgb(hover ? 110 : 70, Theme.Orange), 0f)) g.FillPath(fill, path);
                 Theme.Glow(g, path, hover ? Color.White : Color.FromArgb(120, 190, 255), 1.6f, hover ? 3 : 2);
             }
+        }
+        if (CompactHeader)
+        {
+            using var brush = new SolidBrush(Theme.Modern ? Theme.ModernText : Color.White);
+            using var centred = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+            g.DrawString(Theme.Modern ? "Central" : "CENTRAL", Theme.Font("mono", 13f, FontStyle.Bold), brush, r, centred);
+            return;
         }
         // A chat balloon, then the name.
         var ix = r.X + (CentralWide ? 11 : (r.Width - 16) / 2);
@@ -2328,7 +2387,7 @@ internal sealed partial class MonitorForm : Form
         if (index == CompactIndex) { PaintCompactCard(g, agent, look, r, now); return; }
 
         PaintToolIcon(g, agent.Id, look, r.X + 18, r.Y + 20);
-        Theme.PaintCardTitle(g, agent.Name, r, _hover == $"info{index}");
+        Theme.PaintCardTitle(g, CardCatalog.Title(agent.Id, agent.Name), r, _hover == $"info{index}");
         PaintStatus(g, agent, look, StatusRect(index), hovered);
 
         using (var line = new Pen(Line, Theme.Modern ? 1f : 2f)) g.DrawLine(line, r.X + 18, r.Y + Theme.CardRuleY, r.Right - 18, r.Y + Theme.CardRuleY);
@@ -3142,8 +3201,8 @@ internal sealed partial class MonitorForm : Form
         if (FullRect.Contains(p)) return "full";
         // The "?" after each card title (a little larger than drawn, so it is easy to land on).
         foreach (var i in VisibleAgents())
-            if (i != CompactIndex && RectangleF.Inflate(Theme.CardInfoRect(_agents[i].Name, CardRect(i)), 4, 4).Contains(p)) return $"info{i}";
-        if (ShowsTodo && RectangleF.Inflate(Theme.CardInfoRect("Rotina", OrgCardRect), 4, 4).Contains(p)) return "orginfo";
+            if (i != CompactIndex && RectangleF.Inflate(Theme.CardInfoRect(CardCatalog.Title(_agents[i].Id, _agents[i].Name), CardRect(i)), 4, 4).Contains(p)) return $"info{i}";
+        if (ShowsTodo && RectangleF.Inflate(Theme.CardInfoRect(CardCatalog.Name("todo"), OrgCardRect), 4, 4).Contains(p)) return "orginfo";
         if (ShowsPc && RectangleF.Inflate(Theme.CardInfoRect(PcName, PcCardRect), 4, 4).Contains(p)) return "pcinfo";
         foreach (var i in VisibleAgents())
             if (CardRect(i).Contains(p)) return $"card{i}";
@@ -3237,6 +3296,8 @@ internal sealed partial class MonitorForm : Form
             "hide" => "Minimizar para a bandeja",
             "pin" => Pinned ? "Desafixar do topo" : "Manter sempre visível",
             "scene" => CurrentSky().Describe(),
+            "pc:Desktop" => "Mostrar a área de trabalho sem fechar os aplicativos",
+            "pc:Telas" => "Abrir as configurações de vídeo e dos monitores",
             "pc:Limpar" => "Revisar temporários nas pastas autorizadas",
             "pc:Sistema" => "Abrir informações do sistema no Windows",
             "pc:Remoto" => RemotePc.Tip,
@@ -3282,9 +3343,8 @@ internal sealed partial class MonitorForm : Form
         // a panel taller than its window scrolls (except over the speaker, where the wheel is the volume).
         if (_scrollMax > 0 && HitTest(e.Location) != "sound")
         {
-            var before = _scroll;
-            _scroll = Math.Clamp(_scroll - e.Delta * 0.6f * DeviceDpi / 96f, 0, _scrollMax);
-            if (_scroll != before) { _offset = new PointF(_offset.X, -_scroll); _lastTip = null; Invalidate(); }
+            ClearKeyNav();
+            ScrollPanel(_scroll - e.Delta * 0.6f * DeviceDpi / 96f);
             return;
         }
         if (HitTest(e.Location) == "sound")
@@ -3354,9 +3414,9 @@ internal sealed partial class MonitorForm : Form
     {
         "pcinfo" => Theme.CardInfoRect(PcName, PcCardRect),
         "macinfo" => Theme.CardInfoRect(MacConfig.Name, MacCardRect),
-        "orginfo" => Theme.CardInfoRect("Rotina", OrgCardRect),
+        "orginfo" => Theme.CardInfoRect(CardCatalog.Name("todo"), OrgCardRect),
         _ when hit.StartsWith("info", StringComparison.Ordinal) && int.TryParse(hit.AsSpan(4), out var i) && i >= 0 && i < _agents.Count
-            => Theme.CardInfoRect(_agents[i].Name, CardRect(i)),
+            => Theme.CardInfoRect(CardCatalog.Title(_agents[i].Id, _agents[i].Name), CardRect(i)),
         _ => null
     };
 
@@ -3410,7 +3470,7 @@ internal sealed partial class MonitorForm : Form
         // In the order they show on screen.
         foreach (var item in Slots)
         {
-            if (item >= 0) yield return ("card" + item, $"{_agents[item].Name}: {Details(_agents[item]).Split('\n')[0]}", CardRect(item));
+            if (item >= 0) yield return ("card" + item, $"{CardCatalog.Title(_agents[item].Id, _agents[item].Name)}: {Details(_agents[item]).Split('\n')[0]}", CardRect(item));
             else if (item == PcItem)
             {
                 yield return ("pc", "Computador", PcCardRect);
@@ -3427,7 +3487,7 @@ internal sealed partial class MonitorForm : Form
             }
             else
             {
-                yield return ("org", "Rotina", OrgCardRect);
+                yield return ("org", CardCatalog.Name("todo"), OrgCardRect);
                 var tasks = OrgPaint.VisibleTasks(_todo);
                 for (var t = 0; t < tasks.Count; t++)
                     yield return ("orgtask:" + tasks[t].Id, (tasks[t].Done ? "Desmarcar tarefa: " : "Marcar tarefa: ") + tasks[t].Text, OrgPaint.TaskRect(OrgCardRect, t));
@@ -3592,8 +3652,8 @@ internal sealed partial class MonitorForm : Form
             m.Result = IntPtr.Zero;
             return;
         }
-        if (m.Msg == WM_DISPLAYCHANGE && _fullscreen && IsHandleCreated)
-            try { BeginInvoke(() => { if (!IsDisposed && _fullscreen) { ApplySize(); Invalidate(); } }); } catch (InvalidOperationException) { }
+        if (m.Msg == WM_DISPLAYCHANGE && (_fullscreen || UseColumns) && IsHandleCreated)
+            try { BeginInvoke(() => { if (!IsDisposed) { ApplySize(); Invalidate(); } }); } catch (InvalidOperationException) { }
         if (m.Msg == WM_DPICHANGED)
         {
             _dpiChanging = true;
@@ -3631,6 +3691,7 @@ internal sealed partial class MonitorForm : Form
             _windowIcon?.Dispose();
             _spin.Dispose();
             _focusRetry.Dispose();
+            _dragScroll.Dispose();
             PanelSound.Changed -= _soundChanged;
             Cast.Changed -= _castChanged;
             CardCatalog.Changed -= _cardsChanged;

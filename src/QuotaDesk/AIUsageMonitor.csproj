@@ -25,7 +25,7 @@
   </PropertyGroup>
 
   <PropertyGroup>
-    <DefineConstants>$(DefineConstants);WITH_CENTRAL;WITH_ARSENAL</DefineConstants>
+    <DefineConstants>$(DefineConstants);WITH_CENTRAL</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

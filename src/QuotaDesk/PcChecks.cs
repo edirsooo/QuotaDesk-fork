@@ -9,6 +9,44 @@ namespace AIUsageMonitor;
 /// </summary>
 internal static class PcChecks
 {
+    internal static void CheckPreferences(Action<string, bool> check)
+    {
+        var fresh = new AppSettings();
+        check("PC novo segue o equipamento e os atalhos disponíveis", fresh.PcDisks is null && fresh.PcHiddenDisks is null && fresh.PcShortcuts is null);
+        check("um SSD sem C ou E", PcHardware.Order(["F"], null, "F").SequenceEqual(["F"]));
+        check("Windows em D vem antes do segundo disco C", PcHardware.Order(["C", "D"], null, "D").SequenceEqual(["D", "C"]));
+        check("o padrão C antigo descobre os demais discos", PcHardware.Order(["Z", "C", "D"], "C", "C").SequenceEqual(["C", "D", "Z"]));
+        check("a ordem salva vem primeiro, sem duplicatas nem discos ausentes",
+            PcHardware.Order(["E", "D", "C", "G"], "e:,E, X, D:\\, lixo", "C").SequenceEqual(["E", "D", "C", "G"]));
+        check("sem unidade pronta não se inventa uma letra", PcHardware.Order([], "E,C", "C").Length == 0);
+        check("unidade oculta não recebe o alerta principal", PcHardware.Visible(["D", "C", "F"], ["D"]).SequenceEqual(["C", "F"]));
+        check("se a única unidade marcada sair, o cartão continua útil", PcHardware.Visible(["C"], ["C"]).SequenceEqual(["C"]));
+        check("quando a unidade volta, a escolha volta junto", PcHardware.Visible(["C", "F"], ["C"]).SequenceEqual(["F"]));
+        check("sem RustDesk o cartão oferece quatro ações locais", PcActions.Visible(null, false).SequenceEqual(["Limpar", "Sistema", "Processos", "Otimizar"]));
+        check("RustDesk acrescenta Remoto sem tomar o lugar de Processos",
+            PcActions.Visible(null, true).SequenceEqual(["Limpar", "Sistema", "Processos", "Otimizar", RemotePc.Label]));
+        var custom = new[] { "Telas", RemotePc.Label, "Desktop", "Telas", "inválido", "Processos" };
+        check("atalhos escolhidos em ordem e sem repetição", PcActions.Visible(custom, true).SequenceEqual(["Telas", RemotePc.Label, "Desktop", "Processos"]));
+        check("Remoto só aparece se puder abrir", PcActions.Visible(custom, false).SequenceEqual(["Telas", "Desktop", "Processos"]));
+        check("é possível deixar o cartão sem atalhos", PcActions.Visible([], true).Length == 0);
+
+        var settings = new AppSettings { PcName = "Meu PC", PcDisks = "F,D", PcHiddenDisks = ["D"], PcShortcuts = ["Desktop", "Sistema"] };
+        var copy = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(settings))!;
+        check("nome, discos e atalhos sobrevivem ao carregamento", copy.PcName == "Meu PC" && copy.PcDisks == "F,D"
+            && copy.PcHiddenDisks?.SequenceEqual(["D"]) == true && copy.PcShortcuts?.SequenceEqual(["Desktop", "Sistema"]) == true);
+
+        var limits = new PcLimits(85, 97, 90, 50);
+        var watch = new PcAlerts();
+        var at = DateTimeOffset.UnixEpoch;
+        DiskReading Low(string id) => new(id, 500, 10, null, null, null);
+        watch.Update(limits, null, null, 20, null, [Low("D")], at, out _);
+        check("desconectar a unidade com aviso não deixa alerta órfão", watch.Update(limits, null, null, 20, null, [], at.AddSeconds(1), out _).Count == 0);
+        watch.Update(limits, null, null, 20, null, [Low("F")], at.AddSeconds(2), out var notices);
+        check("um alerta em D não bloqueia o da nova unidade principal F", notices.Count == 1 && notices[0].Text.StartsWith("F:"));
+        watch.Update(limits, null, null, 20, null, [Low("D")], at.AddSeconds(3), out notices);
+        check("reconectar não repete o aviso da mesma unidade", notices.Count == 0);
+    }
+
     public static string Run(string folder)
     {
         var log = new List<string>();
@@ -20,6 +58,8 @@ internal static class PcChecks
             if (ok) passed++;
             log.Add($"{(ok ? "ok  " : "FAIL")} {name}{(detail.Length > 0 ? " — " + detail : "")}");
         }
+
+        CheckPreferences((name, ok) => Check(name, ok));
 
         var t0 = new DateTimeOffset(2026, 11, 13, 10, 0, 0, TimeSpan.FromHours(-3));
         var limits = new PcLimits(85, 97, 90, 50);
@@ -227,6 +267,34 @@ internal static class PcChecks
                 Check($"quatro atalhos do Pc dentro do cartão {width}", cells.Length == 4 && PcPaint.PcLabels.Contains("Otimizar") && !PcPaint.PcLabels.Contains("Energia") && cells.All(c => rect.Contains(c) && c.Bottom < Theme.FooterBox(Theme.Lifted(rect)).Top));
                 Check($"rótulos e margens do Pc {width}", cells.Select((c,i) => c.Width >= Theme.TextWidth(mg, PcPaint.PcLabels[i], font) + PcPaint.MacButtonPadding - 0.1f &&
                     (i == 0 || c.Left - cells[i-1].Right >= 7.9f)).All(ok => ok));
+            }
+            var modern = Theme.Modern;
+            var bundled = Theme.UseBundledFont;
+            var original = PcPaint.PcLabels;
+            try
+            {
+                foreach (var style in new[] { (true, false), (false, true), (false, false) })
+                foreach (var width in new[] { 222, 276 })
+                {
+                    (Theme.Modern, Theme.UseBundledFont) = style;
+                    var rect = new RectangleF(8, 8, width, 296);
+                    var fits = true;
+                    for (var count = 0; count <= PcActions.Choices.Length; count++)
+                    {
+                        PcPaint.ConfigureShortcuts(PcActions.Choices.Reverse().Take(count), true);
+                        var (cells, font) = PcPaint.PcLayout(rect);
+                        fits &= cells.Length == count && cells.Select((c, i) => rect.Contains(c) &&
+                            c.Width >= Theme.TextWidth(mg, PcPaint.PcLabels[i], font) + PcPaint.MacButtonPadding - .1f &&
+                            c.Bottom < Theme.FooterBox(Theme.Lifted(rect)).Top &&
+                            cells.Take(i).All(prev => !RectangleF.Inflate(prev, 7.9f, 7.9f).IntersectsWith(c))).All(ok => ok);
+                    }
+                    Check($"de zero a sete atalhos sem sobreposição em {width}, estilo {style}", fits);
+                }
+            }
+            finally
+            {
+                (Theme.Modern, Theme.UseBundledFont) = (modern, bundled);
+                PcPaint.ConfigureShortcuts(original, true);
             }
             using var flyout = new PcFlyout();
             using var card = flyout.Snapshot(pc, monitor.History(), limits);

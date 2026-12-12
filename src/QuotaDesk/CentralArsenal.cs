@@ -35,8 +35,9 @@ internal sealed record ArsenalItem(
 internal static class CentralArsenal
 {
     internal static string? LocalPathOverrideForTests { get; set; }
-    private static string LocalPath => LocalPathOverrideForTests ?? Path.Combine(ClaudeIntegration.DataDirectory, "arsenal-local.json");
-    private static string CustomDir => Path.Combine(ClaudeIntegration.DataDirectory, "arsenal");
+    private static string DataRoot => HomeForTests is { } home ? Path.Combine(home, "dados") : ClaudeIntegration.DataDirectory;
+    private static string LocalPath => LocalPathOverrideForTests ?? Path.Combine(DataRoot, "arsenal-local.json");
+    private static string CustomDir => Path.Combine(DataRoot, "arsenal");
 
     private static readonly JsonSerializerOptions JsonOpts = new()
     {
@@ -47,7 +48,7 @@ internal static class CentralArsenal
     /// <summary>Nothing comes with the app: each person's Arsenal is built from their own computer.</summary>
     internal static readonly ArsenalItem[] BuiltIn = [];
 
-    private static string SyncedMark => Path.Combine(ClaudeIntegration.DataDirectory, "arsenal-sincronizado.txt");
+    private static string SyncedMark => Path.Combine(DataRoot, "arsenal-sincronizado.txt");
     internal static bool? SyncedForTests { get; set; }
     internal static string? HomeForTests { get; set; }
     /// <summary>The computer is only searched after the person clicks Sincronizar for the first time.</summary>
@@ -142,7 +143,7 @@ internal static class CentralArsenal
         // 4. Workspace instructions & prompts from configured project directories in CentralSettings
         try
         {
-            var settings = CentralSettings.Load();
+            var settings = HomeForTests == null ? CentralSettings.Load() : new CentralSettings { Volatile = true };
             var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             roots.UnionWith(KnownProjects(home));
             foreach (var cwd in new[] { settings.ClaudeCwd, settings.CodexCwd, settings.MesaCwd })
@@ -398,7 +399,7 @@ internal static class CentralArsenal
             catch (DirectoryNotFoundException) { missing = true; }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                throw new IOException($"o seu Arsenal local ({localFile}) não pôde ser lido agora ({ex.Message}). Nada foi gravado e o arquivo foi mantido; feche outro programa que esteja com ele aberto e tente de novo.", ex);
+                throw new IOException($"a sua Biblioteca local ({localFile}) não pôde ser lido agora ({ex.Message}). Nada foi gravado e o arquivo foi mantido; feche outro programa que esteja com ele aberto e tente de novo.", ex);
             }
 
             if (missing)
@@ -427,7 +428,7 @@ internal static class CentralArsenal
                     try { File.Copy(localFile, backup, overwrite: false); kept = " Cópia de segurança: " + backup + "."; }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { kept = ""; }
                     var why = string.IsNullOrWhiteSpace(raw) ? "está vazio" : "não é um catálogo válido";
-                    throw new IOException($"o seu Arsenal local ({localFile}) {why}. Nada foi gravado e o arquivo foi mantido como está.{kept} Corrija ou tire o arquivo da pasta e tente de novo.");
+                    throw new IOException($"a sua Biblioteca local ({localFile}) {why}. Nada foi gravado e o arquivo foi mantido como está.{kept} Corrija ou tire o arquivo da pasta e tente de novo.");
                 }
                 root = parsed;
                 list = found;
@@ -454,7 +455,7 @@ internal static class CentralArsenal
     public static async Task<(IReadOnlyList<ArsenalItem> Items, string Status, bool Ok)> SyncAsync()
     {
         await Task.CompletedTask;
-        try { Directory.CreateDirectory(ClaudeIntegration.DataDirectory); if (SyncedForTests is null) File.WriteAllText(SyncedMark, "1"); else SyncedForTests = true; }
+        try { Directory.CreateDirectory(DataRoot); if (SyncedForTests is null) File.WriteAllText(SyncedMark, "1"); else SyncedForTests = true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (LoadAll(), "Não deu para sincronizar: " + ex.Message, false); }
         var all = LoadAll();
         return (all, $"Catálogo atualizado: {all.Count} prompts, skills e instruções prontos.", true);
@@ -585,7 +586,7 @@ internal sealed partial class CentralForm
         });
     }
     private static readonly string[] ArsenalTargets = ["claude", "codex", "mesa"];
-    private const string ArsenalRefused = "Ação recusada: o item não é o que está aberto no Arsenal.";
+    private const string ArsenalRefused = "Ação recusada: o item não é o que está aberto na Biblioteca.";
     private const string ArsenalChanged = "O item mudou; abra de novo.";
 
     private sealed record ArsenalBatch(IReadOnlyList<ArsenalItem> Items, IReadOnlyDictionary<string, string> Revs, string WireJson);
@@ -665,6 +666,7 @@ internal sealed partial class CentralForm
             op = Str("t");
             req = Str("req");
             if (req is { Length: > 40 }) req = null;
+            if (_settings.PreviewLibrary && op is not ("ready" or "show")) return;
             switch (op)
             {
                 case "ready":
@@ -680,8 +682,8 @@ internal sealed partial class CentralForm
                         {
                             if (seq == Volatile.Read(ref _arsenalLoadSeq))
                             {
-                                var loaded = CentralArsenal.LoadAll();
-                                batch = PrepareArsenal(loaded, $"{loaded.Count} itens carregados (skills instaladas, instruções e catálogo QuotaDesk).", logos);
+                                var loaded = _settings.PreviewLibrary ? CentralChecks.SampleLibrary : CentralArsenal.LoadAll();
+                                batch = PrepareArsenal(loaded, $"{loaded.Count} itens na Biblioteca.", logos);
                             }
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
@@ -694,7 +696,7 @@ internal sealed partial class CentralForm
                             BeginInvoke(() =>
                             {
                                 if (IsDisposed || seq != Volatile.Read(ref _arsenalLoadSeq)) return;
-                                if (batch is null) Post(tab, new { t = "status", text = "Não deu para ler o Arsenal agora. Use Sincronizar para tentar de novo." });
+                                if (batch is null) Post(tab, new { t = "status", text = "Não deu para ler a Biblioteca agora. Use Sincronizar para tentar de novo." });
                                 else PublishPreparedArsenal(tab, batch);
                             });
                         }
@@ -775,7 +777,7 @@ internal sealed partial class CentralForm
                             if (seq == Volatile.Read(ref _arsenalLoadSeq))
                             {
                                 var loaded = CentralArsenal.LoadAll();
-                                batch = PrepareArsenal(loaded, $"Item \"{titulo}\" salvo no seu Arsenal local ({loaded.Count} itens).", logos);
+                                batch = PrepareArsenal(loaded, $"Item \"{titulo}\" salvo na sua Biblioteca local ({loaded.Count} itens).", logos);
                             }
                         }
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
@@ -791,7 +793,7 @@ internal sealed partial class CentralForm
                                 if (IsDisposed) return;
                                 if (batch is not null && seq == Volatile.Read(ref _arsenalLoadSeq)) PublishPreparedArsenal(tab, batch);
                                 if (error is not null) Reply(saved is not null, error, saved);
-                                else Reply(true, $"Salvo no seu Arsenal: {titulo}", saved);
+                                else Reply(true, $"Salvo na sua Biblioteca: {titulo}", saved);
                             });
                         }
                         catch (InvalidOperationException) { }

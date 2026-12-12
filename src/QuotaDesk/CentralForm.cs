@@ -222,7 +222,7 @@ internal sealed partial class CentralForm : DarkForm
         Controls.Add(_strip);
         Bar.Controls.Add(_arsenalButton);
         Bar.Controls.Add(_courseButton);
-        _courseButton.Visible = CourseUrl.Length > 0;
+        _courseButton.Visible = !_settings.PreviewLibrary && CourseUrl.Length > 0;
         _courseButton.Click += (_, _) => OpenCourse();
         _arsenalButton.Click += (_, _) => ToggleArsenal();
         _shelf = new CreativeShelf(this);
@@ -258,7 +258,14 @@ internal sealed partial class CentralForm : DarkForm
         _host.BringToFront();
         Arrange(DeviceDpi / 96f);
         Place();
-        Shown += (_, _) => { Select(_current); ArrangeTitleButtons(); AfterMove(); _ = WarmAsync(); if (_settings.AiBrowser && !_settings.Volatile) SetAiBrowser(true, addTab: false); };
+        Shown += (_, _) =>
+        {
+            if (_settings.PreviewLibrary) OpenArsenal(); else Select(_current);
+            ArrangeTitleButtons();
+            AfterMove();
+            _ = WarmAsync();
+            if (_settings.AiBrowser && !_settings.Volatile) SetAiBrowser(true, addTab: false);
+        };
         // The panel's music and effects wait while the Central is open; the speaker in the tab row brings them back.
         // Kept in the tray it is not "open": the sound follows the window on screen.
         VisibleChanged += (_, _) => { if (scene is not null && !IsDisposed) PanelSound.Held = Visible; };
@@ -313,6 +320,7 @@ internal sealed partial class CentralForm : DarkForm
     internal IReadOnlyList<CentralTab> Parked => _parked;
     internal CentralTab Current => _current;
     internal CentralBrowserStore BrowserStoreForTests => _navStore;
+    internal bool CanManageRemotes => !_settings.Volatile && RemotePc.Enabled;
     internal bool BrowserSavePasswords => _settings.BrowserSavePasswords;
     internal BrowserLibraryForm? LibraryForTests => _library;
     internal CentralTab? FindPage(string id) => id == "arsenal" ? _arsenal : _tabs.FirstOrDefault(tab => tab.Id == id);
@@ -399,7 +407,7 @@ internal sealed partial class CentralForm : DarkForm
         var y = (Bar.Height - height) / 2;
         var right = Bar.Width - Bar.ButtonsWidth - Px(8);
         _courseButton.SetBounds(right - Px(92), y, Px(92), height);
-        _arsenalButton.SetBounds((CourseUrl.Length > 0 ? _courseButton.Left : right) - Px(118), y, Px(110), height);
+        _arsenalButton.SetBounds((!_settings.PreviewLibrary && CourseUrl.Length > 0 ? _courseButton.Left : right) - Px(118), y, Px(110), height);
         _arsenalButton.Font = Theme.Font("mono", 14f * _s, FontStyle.Bold);
         _courseButton.Font = _arsenalButton.Font;
         // T3 Code, Orca and Habblaud stay grouped at the top-left right after the title, separated by a thin divider from the creative tools.
@@ -585,18 +593,18 @@ internal sealed partial class CentralForm : DarkForm
         var saved = new List<CentralTabChoice>();
         foreach (var choice in _settings.SavedTabs())
         {
-            if (!_startupSites.Contains(choice.Id) || _settings.HiddenTabs.Contains(choice.Id))
+            if (_settings.SiteLabels.ContainsKey(choice.Id) || !_startupSites.Contains(choice.Id) || _settings.HiddenTabs.Contains(choice.Id))
             {
                 saved.Add(choice);
                 continue;
             }
             if (_tabs.FirstOrDefault(tab => tab.Id == choice.Id) is { } open)
-                saved.Add(Web(open.Address) ? choice with { Url = open.Address } : choice);
+                saved.Add(CentralBrowserStore.SanitizeForHistory(open.Address) is { } address ? choice with { Url = address } : choice);
         }
-        saved.AddRange(_tabs.Where(tab => tab.Closable && !tab.SavedSite && !tab.IsBrowser && !Sites.Any(site => site.Id == tab.Id) && Web(tab.Address))
-            .Select(tab => new CentralTabChoice(tab.Id, tab.Title, tab.Accent, tab.Address, true)));
+        saved.AddRange(_tabs.Where(tab => tab.Closable && !tab.SavedSite && !tab.IsBrowser && !Sites.Any(site => site.Id == tab.Id) && CentralBrowserStore.SanitizeForHistory(tab.Address) != null)
+            .Select(tab => new CentralTabChoice(tab.Id, tab.Title, tab.Accent, CentralBrowserStore.SanitizeForHistory(tab.Address), true)));
         _settings.SetSavedTabs(saved);
-        var known = CentralForm.FixedTabs.Concat(saved).Select(tab => tab.Id).Append(HabblaudId).ToHashSet();   // Habblaud keeps its place even closed
+        var known = CentralForm.FixedTabs.Concat(WebChatChoices).Concat(saved).Select(tab => tab.Id).Append(HabblaudId).Append(T3MacId).ToHashSet();   // Habblaud keeps its place even closed
         _settings.HiddenTabs.RemoveAll(id => !known.Contains(id));
         _settings.TabOrder.RemoveAll(id => !known.Contains(id));
     }
@@ -809,6 +817,7 @@ internal sealed partial class CentralForm : DarkForm
     {
         if (id == "arsenal") OpenArsenal();
         else if (FindPage(id) is { } tab) Select(tab);
+        else if (IsWebChatId(id)) SetAgentVisible(id, true);
         else if (Sites.Any(site => site.Id == id)) OpenCreativeSite(id);
         else if (AvailableTabs().FirstOrDefault(choice => choice.Id == id) is { } choice)
         {
@@ -1177,7 +1186,7 @@ internal sealed partial class CentralForm : DarkForm
         core.DocumentTitleChanged += (_, _) =>
         {
             if (!tab.IsBrowser) _navStore.UpdateHistoryTitle(core.Source, core.DocumentTitle);
-            if (!tab.Closable || Sites.Any(site => site.Id == tab.Id)) return;
+            if (!tab.Closable || _settings.SiteLabels.ContainsKey(tab.Id) || Sites.Any(site => site.Id == tab.Id)) return;
             tab.Title = core.DocumentTitle is { Length: > 0 } title && title != "about:blank" ? title : "Nova aba";
             _strip.Invalidate();
         };
@@ -4061,6 +4070,12 @@ internal sealed partial class CentralStrip : Control
             menu.Items.Add(app);
         }
         menu.Items.Add(_form.BarToolsMenu(menu));
+        if (_form.CanManageRemotes)
+            menu.Items.Add(AppMenu.Item(menu, "Computadores remotos…", () => BeginInvoke(() =>
+            {
+                if (RemotePc.Open(_form, changeId: true) is { } problem)
+                    MessageBox.Show(_form, problem, "QuotaDesk · Remoto", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }), "Gerencie os atalhos para computadores no RustDesk"));
         var creative = AppMenu.Submenu(menu, "Criativos");
         var top = AppMenu.Submenu(creative.DropDown, "Mostrar no topo da Central");
         CentralForm.FillServices(top.DropDown, top.DropDownItems, central: true);

@@ -1,10 +1,16 @@
 name: Validar pacotes do painel
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      fonte:
+        description: Compilar a revisão atual do Windows antes de empacotar
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   validar:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.fonte
     strategy:
       fail-fast: false
       matrix:
@@ -59,7 +65,19 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 12
     steps:
-      - name: Conferir a versão Windows e rodar testes locais
+      - uses: actions/checkout@v4
+        if: inputs.fonte
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        if: inputs.fonte
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compilar para teste
+        if: inputs.fonte
+        run: dotnet publish src/QuotaDesk/AIUsageMonitor.csproj -c Release -r win-x64 --self-contained true -o extraido/QuotaDesk/app
+      - name: Conferir o pacote publicado
+        if: ${{ !inputs.fonte }}
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -68,13 +86,44 @@ jobs:
           Invoke-WebRequest -Uri $url -OutFile $arquivo
           if ((Get-FileHash $arquivo).Hash -ne 'fb31692d9fa417e1495c339803ff0b49c14f316bf658645f5a560dd785b44066') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
+      - name: Desenhar exemplos com dados fictícios
+        id: exemplos
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           $app = (Resolve-Path 'extraido/QuotaDesk/app/QuotaDesk.exe').Path
-          foreach ($nome in 'credits','claude','creative-voxel','antigravity','plans','renewal','todo','pc','mac','extras','central','mcp','sound','credits-ui') {
+          $fotos = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'amostras')
+          $painel = Start-Process $app -ArgumentList '--preview-personalizacao', $fotos.FullName -Wait -PassThru
+          $central = Start-Process $app -ArgumentList '--central-shot', $fotos.FullName, 'demonstracao', '--moderno' -Wait -PassThru
+          Get-ChildItem $fotos.FullName -Filter 'demonstracao-*.png' | Select-Object Name, Length
+          if ($painel.ExitCode -ne 0 -or $central.ExitCode -ne 0) {
+            Get-ChildItem $fotos.FullName -Filter '*.txt' | Select-String -Pattern 'FAIL|Exception' | Select-Object -First 6
+            throw "Falha na prévia do painel ($($painel.ExitCode)) ou da Central ($($central.ExitCode))"
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: telas-demo
+          path: ${{ runner.temp }}/amostras/demonstracao-*.png
+          retention-days: 3
+          if-no-files-found: warn
+      - name: Rodar testes locais
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = (Resolve-Path 'extraido/QuotaDesk/app/QuotaDesk.exe').Path
+          $problemas = @()
+          foreach ($nome in 'personalizacao','cleanup','credits','claude','creative-voxel','antigravity','plans','renewal','todo','pc','mac','extras','central','mcp','sound','credits-ui') {
             $pasta = New-Item -Type Directory -Path (Join-Path $env:RUNNER_TEMP $nome)
             $log = Join-Path $pasta 'teste.txt'
             $teste = Start-Process $app -ArgumentList "--selftest-$nome", $log -Wait -PassThru
-            if (!(Test-Path $log)) { throw "Sem relatório para $nome" }
+            if (!(Test-Path $log)) { Write-Host "Sem relatório para $nome"; $problemas += $nome; continue }
             $falhas = Select-String -Path $log -Pattern '^FAIL'
-            if ($teste.ExitCode -ne 0 -or $falhas) { $falhas.Line; throw "Falha em $nome" }
+            if ($teste.ExitCode -ne 0 -or $falhas) { $falhas.Line; $problemas += $nome; continue }
             Write-Host "$nome OK"
           }
+          if ($problemas.Count) { throw "Falhas em $problemas" }
+      - name: Conferir geração das telas
+        if: steps.exemplos.outcome == 'failure'
+        run: exit 1

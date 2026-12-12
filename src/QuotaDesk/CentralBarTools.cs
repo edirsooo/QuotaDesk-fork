@@ -127,11 +127,16 @@ internal sealed partial class CentralForm
     internal void SetToolOn(string id, bool on)
     {
         if (BarTools.All(t => t.Id != id)) return;
-        if (on) _settings.BarHidden.RemoveAll(x => x == id);
-        else if (!_settings.BarHidden.Contains(id)) _settings.BarHidden.Add(id);
-        if (!_settings.Volatile) _settings.Save();
+        if (!_settings.ChangeNavigation(() =>
+        {
+            if (on) _settings.BarHidden.RemoveAll(x => x == id);
+            else if (!_settings.BarHidden.Contains(id)) _settings.BarHidden.Add(id);
+        })) { ReportBarProblem(); return; }
         ApplyBarTools();
     }
+
+    private void ReportBarProblem() =>
+        MessageBox.Show(this, CentralSettings.WriteProblem, "QuotaDesk · Central", MessageBoxButtons.OK, MessageBoxIcon.Warning);
 
     /// <summary>Shows or hides each icon by the saved choice and arranges the bar again.</summary>
     internal void ApplyBarTools()
@@ -230,11 +235,17 @@ internal sealed partial class CentralForm
     /// <summary>The checks of every tool of the bar (agentic AIs, then the creative ones), kept open while choosing.</summary>
     internal void FillBarTools(ToolStrip menu, ToolStripItemCollection items)
     {
-        items.Add(AppMenu.Heading(menu, "IA agêntica (antes da divisória)"));
-        foreach (var tool in BarTools.Where(t => !t.Creative && ToolPresent(t.Id))) items.Add(ToolCheck(menu, tool));
+        var tools = _settings.OrderedTools();
+        items.Add(AppMenu.Heading(menu, "Assistentes"));
+        foreach (var tool in tools.Where(t => !t.Creative && ToolPresent(t.Id))) items.Add(ToolCheck(menu, tool));
+        if (_settings.BarOrder.Count > 0)
+            items.Add(AppMenu.Item(menu, "Restaurar ordem dos ícones", () =>
+            {
+                if (_settings.ChangeNavigation(_settings.BarOrder.Clear)) ApplyBarTools(); else ReportBarProblem();
+            }));
         items.Add(AppMenu.Separator());
         items.Add(AppMenu.Heading(menu, "Criativas (depois da divisória)"));
-        foreach (var tool in BarTools.Where(t => t.Creative && ToolPresent(t.Id))) items.Add(ToolCheck(menu, tool));
+        foreach (var tool in tools.Where(t => t.Creative && ToolPresent(t.Id))) items.Add(ToolCheck(menu, tool));
         var sites = AppMenu.Submenu(menu, "Magnific, Higgsfield e demais sites");
         FillServices(sites.DropDown, sites.DropDownItems, central: true);
         items.Add(sites);

@@ -839,7 +839,7 @@ internal sealed partial class CentralForm
 
     private void SetUpHabblaud()
     {
-        _habblaudButton.Visible = HasHabblaud;
+        _habblaudButton.Visible = HasHabblaud && ToolOn(HabblaudId);
         if (!HasHabblaud) return;
         Bar.Controls.Add(_habblaudButton);
         _habblaudButton.Click += (_, _) => ToggleHabblaud();

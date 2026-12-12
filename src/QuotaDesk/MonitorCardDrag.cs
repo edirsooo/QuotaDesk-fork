@@ -11,6 +11,7 @@ internal sealed partial class MonitorForm
     private string? _dragId, _dropId;
     private Point _dragStart;
     private bool _dragging, _pressed, _suppressed;
+    private readonly System.Windows.Forms.Timer _dragScroll = new() { Interval = 40 };
     /// <summary>The mouse buttons held right now (the checks replace it).</summary>
     internal Func<MouseButtons> HeldButtons = () => MouseButtons;
 
@@ -70,13 +71,49 @@ internal sealed partial class MonitorForm
             var limit = 8 * DeviceDpi / 96;
             if (Math.Abs(e.X - _dragStart.X) <= limit && Math.Abs(e.Y - _dragStart.Y) <= limit) return false;
             _dragging = true;
+            if (_scrollMax > 0) _dragScroll.Start();
             ClearKeyNav();
             UpdateTip(null);
             (_hover, _hoverTask) = (null, null);
         }
-        var target = CardIdAt(ToLogical(e.Location), rooms: true);
+        var target = DragTarget(e.Location);
         _dropId = target == _dragId ? null : target;
         Cursor = Cursors.SizeAll;
+        Invalidate();
+        return true;
+    }
+
+    private string? DragTarget(Point at) =>
+        _scrollMax > 0 && !ClientRectangle.Contains(at) ? null : CardIdAt(ToLogical(at), rooms: true);
+
+    // Holding the pointer against an edge can carry a card across more than one screenful of rows.
+    private void ScrollDrag(Point at)
+    {
+        if (!_dragging || _scrollMax <= 0 || !ClientRectangle.Contains(at)) return;
+        var edge = 32 * DeviceDpi / 96f;
+        var step = Math.Max(0, at.Y - ClientSize.Height + edge) - Math.Max(0, edge - at.Y);
+        if (step == 0) return;
+        ScrollPanel(_scroll + step * .55f);
+        var target = DragTarget(at);
+        _dropId = target == _dragId ? null : target;
+    }
+
+    // Ctrl + Left/Right moves the focused card past its visible neighbour, even with hidden cards in between.
+    private bool MoveFocusedCard(int step)
+    {
+        var parts = KeyParts();
+        var active = KeyNavIndex(parts);
+        if (active < 0) return false;
+        var rect = parts[active].Rect;
+        var current = CardIdAt(new PointF(rect.X + rect.Width / 2, rect.Y + rect.Height / 2), rooms: false);
+        if (current is null) return false;
+        var ids = ShownCards.ToList();
+        var index = ids.IndexOf(current) + step;
+        if (index < 0 || index >= ids.Count) return true;
+        // A successful move (and a rolled-back save) raises Changed, which clears the old keyboard ring.
+        CardCatalog.Move(current, ids[index]);
+        _keyNavId = parts[active].Id;
+        RevealFocusedPart();
         Invalidate();
         return true;
     }
@@ -88,7 +125,7 @@ internal sealed partial class MonitorForm
     private bool DropDrag(Point at)
     {
         var (id, dragged, suppressed) = (_dragId, _dragging, _suppressed);
-        var target = dragged && !suppressed ? CardIdAt(ToLogical(at), rooms: true) : null;
+        var target = dragged && !suppressed ? DragTarget(at) : null;
         (_pressed, _suppressed) = (false, false);
         CancelDrag();
         if (id is not null && target is not null && target != id) CardCatalog.Move(id, target);
@@ -97,6 +134,7 @@ internal sealed partial class MonitorForm
 
     internal void CancelDrag()
     {
+        _dragScroll.Stop();
         (_dragId, _dropId) = (null, null);
         if (!_dragging) return;
         _dragging = false;
