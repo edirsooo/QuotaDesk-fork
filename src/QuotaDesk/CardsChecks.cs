@@ -361,12 +361,16 @@ internal static class CardsChecks
         scene.MissingHeight = () => missing;
         string? menuFor = null;
         scene.CardMenu = (id, _) => menuFor = id;
-        using var host = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(-9000, -9000), ShowInTaskbar = false, ClientSize = new Size(1600, 880) };
+        using var window = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(-9000, -9000), ShowInTaskbar = false, ClientSize = new Size(1600, 880) };
+        // A top-level window is clamped by the display. Use a real child surface to
+        // exercise the requested sizes (and the 38px address bar) on small CI desktops.
+        var host = new Panel { ClientSize = new Size(1600, 880) };
+        window.Controls.Add(host);
         var page = new Panel { Dock = DockStyle.Fill };
         host.Controls.Add(scene);
         host.Controls.Add(page);
         page.BringToFront();
-        host.Show();
+        window.Show();
         void Settle()
         {
             for (var i = 0; i < 4; i++) { scene.Relayout(); Application.DoEvents(); host.PerformLayout(); Application.DoEvents(); }
@@ -476,7 +480,7 @@ internal static class CardsChecks
         Mouse("OnMouseUp", Card("creative"), MouseButtons.Right);
         panel.CreditsSettingsRequested -= Asked;
         check("Central: clique direito no Criativos continua abrindo Créditos", menuFor is null && asked == 1);
-        host.Close();
+        window.Close();
     }
 #endif
 }
