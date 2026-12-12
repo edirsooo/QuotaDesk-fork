@@ -11,6 +11,11 @@
 - **T3 → Habblaud:** o QuotaDesk lê, só leitura, quem espera aprovação no T3 e grava `~/.habblaud/usage/quotadesk/t3-waits.json` (ferramenta, identificador da conversa, tipo e horário; nunca o conteúdo). Aprovar continua no T3.
 - **Contas e chaves:** cada pessoa entra com as próprias, dentro de cada programa. O pacote não traz nenhuma. A chave de API digitada no QuotaDesk é protegida pelo Windows.
 
+## Escritório do Habblaud
+A Central combina as sessões locais com os dados de atividade recebidos por SSH do Mac autorizado. O vínculo usa o provedor e o identificador nativo da sessão. A indicação de atividade perde a validade em até 30 segundos sem atualização. Uma identificação na tela não concede permissão para usar a sessão.
+
+O patch de instalação inclui a correção de aparência dos personagens automáticos e a correção de calendário de um teste do Habblaud. A instalação reconhece a adaptação anterior pelos hashes. Mudanças locais desconhecidas são preservadas.
+
 ## T3 Code
 - O botão **Atualizar T3** usa o instalador que o T3 já baixou no PC. O QuotaDesk compara a soma SHA-512 com os metadados locais. No Mac configurado, o comando oficial de atualização usa a conexão SSH e reinicia o serviço após a confirmação. Salve seu trabalho antes de atualizar.
 - O visual da barra (emojis e bolinha) vem no QuotaDesk e vale na Central. Para mudar, crie `%USERPROFILE%\.t3\personalizacao\barra-lateral.css`: a Central aplica em poucos segundos, sem recarregar. Folha que tente carregar arquivo de fora é recusada, e vale a de fábrica.

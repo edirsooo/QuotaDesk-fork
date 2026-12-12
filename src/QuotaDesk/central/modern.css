@@ -100,6 +100,26 @@ html.qd-modern .card[data-tipo].on { background: var(--accent-soft); border-colo
 .qd-modern #dFormatted :is(a,code) { color: var(--accent); }
 .qd-modern #dFormatted pre code { color: var(--text); }
 .qd-modern #status { box-shadow: none; }
+.qd-modern .sec-bar .mode-switch button { min-height: 26px; font-size: 11px; }
+.qd-modern #barSlug { min-height: 26px; font-size: 11.5px; }
+.qd-modern #barSlug:hover { color: var(--text); border-color: var(--accent); }
+html.qd-modern :is(#nSave,#send):enabled:not(.stop):focus-visible { outline-color: var(--bg); outline-offset: -4px; }
+@media (max-width: 660px) {
+  /* The title already opens the detail card. Give the copyable identifier the whole remaining line. */
+  .qd-modern #bTitle { display: none; }
+  .qd-modern #barCrumb { justify-content: flex-end; }
+  .qd-modern #barSlug { min-width: 0; max-width: 100%; }
+  .qd-modern #bar .icon-btn, .qd-modern .view-toggle button { min-height: 32px; }
+  .qd-modern .agent-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); }
+  .qd-modern .agent-btns .ag-btn { justify-content: center; padding-inline: 5px; white-space: normal; height: auto; min-height: 38px; }
+}
+@media (max-width: 480px) {
+  .qd-modern .agent-btns .ag-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (forced-colors: active) {
+  html.qd-modern :is(button, a, input, textarea, select, [tabindex]):focus-visible { outline-color: Highlight !important; }
+  html.qd-modern :is(.flt, .card, .mode-switch button).on { outline: 1px solid SelectedItem; outline-offset: -1px; }
+}
 @media (min-width: 1000px) {
   html.qd-modern body:has(.brand-row) { grid-template-columns: clamp(320px, 26vw, 384px) minmax(0,1fr); }
   .qd-modern #detailScroll { padding: 24px; gap: 16px; }

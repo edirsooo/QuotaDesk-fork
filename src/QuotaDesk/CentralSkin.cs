@@ -84,17 +84,15 @@ internal static class CentralSkin
         })();
         """;
 
-    private static string ScriptForCurrentTheme()
-    {
-        var palette = Theme.Modern ? System.Text.Json.JsonSerializer.Serialize(new
+    internal static string PaletteJson() => Theme.Modern ? System.Text.Json.JsonSerializer.Serialize(new
         {
             bg = ModernPalette.Hex(Theme.ModernBg), card = ModernPalette.Hex(Theme.ModernCard),
             raised = ModernPalette.Hex(Theme.ModernRaised), edge = ModernPalette.Hex(Theme.ModernEdge),
             text = ModernPalette.Hex(Theme.ModernText), dim = ModernPalette.Hex(Theme.ModernDim),
             accent = ModernPalette.Hex(Theme.ModernAccent)
         }) : "null";
-        return Script.Replace("__PALETTE__", palette);
-    }
+
+    private static string ScriptForCurrentTheme() => Script.Replace("__PALETTE__", PaletteJson());
 
     // Use the current model at navigation time. Re-registering asynchronous startup scripts
     // on each palette change could leave a stale script installed after two quick changes.

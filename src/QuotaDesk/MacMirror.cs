@@ -9,7 +9,8 @@ namespace AIUsageMonitor;
 /// loop there that follows the Claude Code and Codex conversations touched in the last 30 minutes and sends only the
 /// new whole lines. Here they are appended to ~/.claude-mac/projects and ~/.codex-mac/sessions, which Habblaud already
 /// takes as one more account (named "Mac", badge MAC). Nothing is written on the Mac; the copy is read-only for Habblaud
-/// (mounted read-only) and stays on this PC. A conversation first seen starts from its last megabyte.
+/// (mounted read-only) and stays on this PC. A conversation first seen starts from its last megabyte. T3 also
+/// reports active provider sessions independently of the files, over the existing connection.
 /// </summary>
 internal static class MacMirror
 {
@@ -18,6 +19,82 @@ internal static class MacMirror
     /// <summary>the Mac's open Claude Code sessions (~/.claude/sessions/&lt;pid&gt;.json, live there), so Habblaud
     /// shows them as people at work. Only these files; the .key files beside them never leave the Mac.</summary>
     internal static string RegistryRoot => Path.Combine(HostSystem.Home, ".claude-mac", "sessions");
+
+    internal sealed record ActiveThread(string Session, string? ParentSession, string Provider, string State, long Started);
+
+    // An app-owned delegate has a child thread with its own run. While running, the subagent's
+    // provider_thread_id can still be NULL. Resolve the two ends via their runs, never via T3 app IDs.
+    // The same read pins old rollouts during the directory scan. No messages, titles or paths in the result.
+    internal const string ActivityQuery = """
+        with children as (
+            select s.child_thread_id, s.provider_thread_id, s.status, s.started_at,
+                   coalesce(pr.provider_thread_id, n.provider_thread_id) as parent_id
+            from orchestration_v2_projection_subagents s
+            left join orchestration_v2_projection_runs pr on pr.run_id = s.run_id
+            left join orchestration_v2_projection_nodes n on n.node_id = s.parent_node_id
+            where s.completed_at is null and s.status in ('running','waiting','starting')
+        ), live as (
+            select r.thread_id, r.provider_thread_id, r.status,
+                   coalesce(json_extract(r.payload_json, '$.startedAt'), r.requested_at) as started
+            from orchestration_v2_projection_runs r
+            -- Match T3's partial recovery index, then discard runs which have yet to start.
+            where r.completed_at is null and r.status in ('queued','preparing','starting','running','waiting')
+              and r.status not in ('queued','preparing')
+        ), active as (
+            select l.thread_id, coalesce(l.provider_thread_id, c.provider_thread_id) as provider_id,
+                   c.parent_id, l.status, l.started
+            from live l left join children c on c.child_thread_id = l.thread_id
+            union all
+            select c.child_thread_id, c.provider_thread_id, c.parent_id, c.status, c.started_at
+            from children c where not exists (select 1 from live l where l.thread_id = c.child_thread_id)
+        )
+        select p.driver, json_extract(p.payload_json, '$.nativeThreadRef.nativeId'),
+               json_extract(parent.payload_json, '$.nativeThreadRef.nativeId'), a.status, a.started
+        from active a
+        join orchestration_v2_projection_threads t on t.thread_id = a.thread_id
+        join orchestration_v2_projection_provider_threads p on p.provider_thread_id = coalesce(a.provider_id, t.active_provider_thread_id)
+        left join orchestration_v2_projection_provider_threads parent on parent.provider_thread_id = a.parent_id
+        where t.deleted_at is null and t.archived_at is null and p.driver in ('codex','claudeAgent','antigravity')
+          and json_extract(p.payload_json, '$.nativeThreadRef.nativeId') is not null
+        order by a.started desc limit 100
+        """;
+
+    private static readonly ActivityCache Activity = new();
+    internal static IReadOnlyList<ActiveThread> T3Activity => Activity.Read(Environment.TickCount64);
+    internal static void UpdateActivity(List<string[]> rows, IReadOnlyList<T3Waits.Wait> waits) =>
+        Activity.Update(rows, waits, Environment.TickCount64);
+
+    internal sealed class ActivityCache
+    {
+        private readonly object _gate = new();
+        private long _received;
+        private IReadOnlyList<ActiveThread> _active = [];
+
+        internal IReadOnlyList<ActiveThread> Read(long ticks)
+        {
+            lock (_gate) return ticks - _received is >= 0 and < 30_000 ? _active : [];
+        }
+
+        internal void Update(IEnumerable<string[]> rows, IReadOnlyList<T3Waits.Wait> waits, long ticks)
+        {
+            static bool Valid(string id) => id.Length is > 0 and <= 100 && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+            var sessions = new Dictionary<(string, string), ActiveThread>();
+            foreach (var row in rows.Take(100))
+            {
+                if (row is not [var driver, var session, var parent, var status, var start] || !Valid(session)
+                    || status is not ("running" or "starting" or "waiting")) continue;
+                var provider = driver switch { "claudeAgent" => "claude", "codex" or "antigravity" => driver, _ => null };
+                if (provider is null || !DateTimeOffset.TryParse(start, System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var at) || at <= DateTimeOffset.UnixEpoch) continue;
+                var waiting = status == "waiting" || waits.Any(w => w.Session == session && w.Provider == provider);
+                var key = (provider, session);
+                if (sessions.TryGetValue(key, out var prior) && (!waiting || prior.State == "waiting")) continue;
+                sessions[key] = new(session, parent != session && Valid(parent) ? parent : null, provider,
+                    waiting ? "waiting" : "working", at.ToUnixTimeMilliseconds());
+            }
+            lock (_gate) (_active, _received) = (sessions.Values.ToList().AsReadOnly(), ticks);
+        }
+    }
 
     private static readonly object Sync = new();
     private static Task? _loop;
@@ -114,7 +191,8 @@ internal static class MacMirror
         return full.StartsWith(Path.GetFullPath(baseDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ? full : null;
     }
 
-    /// <summary>{"r","f","start"} opens the copy anew; {"r","f","o","d"} appends whole lines; {"hb"} only says it is alive.</summary>
+    /// <summary>start and o are offsets on the Mac. The small replacement Codex header is local to the copy
+    /// and never counts towards those offsets. d appends whole lines and hb only says it is alive.</summary>
     internal static void Take(string line)
     {
         using var doc = JsonDocument.Parse(line);
@@ -135,7 +213,15 @@ internal static class MacMirror
         if (m.TryGetProperty("start", out var s) && s.TryGetInt64(out var startAt))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using (new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) { }
+            using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+            {
+                if (r.GetString() == "codex" && m.TryGetProperty("meta", out var meta) && meta.ValueKind == JsonValueKind.Object
+                    && meta.GetRawText().Length <= 8192)
+                {
+                    JsonSerializer.Serialize(stream, new { type = "session_meta", payload = meta });
+                    stream.WriteByte((byte)'\n');
+                }
+            }
             lock (Sync) Expected[path] = startAt;
             return;
         }
@@ -174,12 +260,16 @@ internal static class MacMirror
         }
     }
 
-    private const string Script = """
-import base64, json, os, sys, time
+    private static readonly string Script = """
+import base64, json, os, re, sqlite3, sys, time
 HOME = os.path.expanduser("~")
 ROOTS = {"claude": os.path.join(HOME, ".claude", "projects"), "codex": os.path.join(HOME, ".codex", "sessions")}
 ACTIVE, FIRST, CHUNK, BIGGEST = 30 * 60, 1 << 20, 256 * 1024, 16 << 20
 REG = os.path.join(HOME, ".claude", "sessions")
+DB = os.path.join(HOME, ".t3", "userdata", "statev2.sqlite")
+ACTIVITY = @ACTIVITY@
+UUID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
+ROLLOUT = re.compile(r"rollout-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\d-(" + UUID + r")(?:_" + UUID + r")?\.jsonl", re.I)
 sent, files, scanned, said = {}, set(), 0.0, 0.0
 last_reg, reg_said = None, 0.0
 def emit(o):
@@ -207,7 +297,20 @@ def registry():
             continue
         out.append({"n": f, "j": text})
     return out
-def scan():
+def codex_sessions():
+    try:
+        con = sqlite3.connect("file:" + DB + "?mode=ro", uri=True, timeout=0.25)
+        try:
+            return {sid.lower(): parent for driver, sid, parent, _, _ in con.execute(ACTIVITY)
+                    if driver == "codex" and isinstance(sid, str) and re.fullmatch(UUID, sid, re.I)}
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+def rollout(name, p):
+    match = ROLLOUT.fullmatch(os.path.basename(p)) if name == "codex" else None
+    return match.group(1).lower() if match else None
+def scan(active):
     found, now = set(), time.time()
     for name, root in ROOTS.items():
         for d, _, fs in os.walk(root):
@@ -215,15 +318,70 @@ def scan():
                 if f.endswith(".jsonl"):
                     p = os.path.join(d, f)
                     try:
-                        if now - os.stat(p).st_mtime < ACTIVE:
+                        if not os.path.islink(p) and (now - os.stat(p).st_mtime < ACTIVE or rollout(name, p) in active):
                             found.add((name, p))
                     except OSError:
                         pass
     return found
+def metadata(sid, parent, payload, keep_path):
+    # A full session_meta may contain base instructions and tool definitions. Reconstruct only
+    # the fields Habblaud uses. Never add a real path from outside the existing tail window.
+    def fields(obj):
+        return {k.lower().replace("_", ""): v for k, v in obj.items()} if isinstance(obj, dict) else {}
+    cwd = payload.get("cwd") if keep_path else None
+    meta = {"id": sid, "cwd": cwd if isinstance(cwd, str) and 0 < len(cwd) <= 1024 else "/Mac/Codex"}
+    stamp = payload.get("timestamp")
+    if isinstance(stamp, str) and re.fullmatch(r"[0-9T:.+Z-]{10,40}", stamp):
+        meta["timestamp"] = stamp
+    if payload.get("history_mode") == "paginated":
+        meta["history_mode"] = "paginated"
+    source = payload.get("source")
+    info = fields(source)
+    spawn = fields(info.get("subagent")).get("threadspawn")
+    if ("internal" in info or ("subagent" in info and not isinstance(spawn, dict))
+            or payload.get("thread_source") in ("guardian_review", "memory_consolidation")):
+        meta["source"] = {"internal": "internal"}
+    else:
+        if source in ("cli", "exec", "vscode", "mcp"):
+            meta["source"] = source
+        for candidate in (parent, fields(spawn).get("parentthreadid"), payload.get("parent_thread_id"), payload.get("session_id")):
+            if isinstance(candidate, str) and re.fullmatch(UUID, candidate, re.I) and candidate.lower() != sid:
+                meta["parent_thread_id"] = candidate.lower()
+                break
+    return meta
+def initial(name, p, size, old, active):
+    sid = rollout(name, p)
+    # An old active file contributes only its identity. Follow new writes at EOF, without
+    # uploading old history. Recent files still contribute at most FIRST complete tail bytes.
+    off = size if old else max(0, size - FIRST)
+    meta = None
+    with open(p, "rb") as fh:
+        if off and off < size:
+            fh.seek(off - 1)
+            if fh.read(1) != b"\n":
+                off += len(fh.readline(size - off))
+        if sid:
+            fh.seek(0)
+            first = fh.readline(min(size, 4 << 20))
+            if not first.endswith(b"\n") and size <= FIRST:
+                return None
+            try:
+                head = json.loads(first)
+                payload = head.get("payload") if isinstance(head, dict) and head.get("type") == "session_meta" else None
+            except (ValueError, RecursionError):
+                payload = None
+            if isinstance(payload, dict):
+                meta = metadata(sid, active.get(sid), payload, off == 0)
+                off = max(off, len(first))
+            elif sid in active:
+                meta = metadata(sid, active[sid], {}, False)
+    return off, meta
 while True:
     now = time.time()
     if now - scanned > 10:
-        files = scan() | {k for k in sent if now - sent[k][1] < ACTIVE}
+        active = codex_sessions()
+        files = scan(active) | {k for k in sent if now - sent[k][1] < ACTIVE}
+        sent = {k: v for k, v in sent.items() if k in files}
         scanned = now
     wrote = False
     reg = registry()
@@ -232,19 +390,23 @@ while True:
         last_reg, reg_said, wrote = reg, now, True
     for name, p in sorted(files):
         try:
-            size = os.path.getsize(p)
+            if os.path.islink(p):
+                continue
+            stat = os.stat(p)
+            size = stat.st_size
         except OSError:
             continue
         rel = os.path.relpath(p, ROOTS[name]).replace(os.sep, "/")
         off = sent.get((name, p), (None, 0))[0]
         if off is None or size < off:
-            off = max(0, size - FIRST)
-            if off:
-                with open(p, "rb") as fh:
-                    fh.seek(off)
-                    i = fh.read(1 << 20).find(b"\n")
-                off = off + i + 1 if i >= 0 else size
-            emit({"r": name, "f": rel, "start": off})
+            try:
+                opened = initial(name, p, size, now - stat.st_mtime >= ACTIVE, active)
+            except OSError:
+                continue
+            if opened is None:
+                continue
+            off, meta = opened
+            emit({"r": name, "f": rel, "start": off, "meta": meta})
             sent[(name, p)] = (off, now)
             wrote = True
         budget = 4 * CHUNK
@@ -283,7 +445,7 @@ while True:
         said = now
     sys.stdout.flush()
     time.sleep(1.5)
-""";
+""".Replace("@ACTIVITY@", JsonSerializer.Serialize(ActivityQuery));
 }
 
 internal static class MacMirrorChecks
@@ -296,5 +458,6 @@ internal static class MacMirrorChecks
             && MacMirror.Target("claude", "/abs.jsonl") is null);
         yield return ("Sessões abertas do Mac: só <pid>.json", MacMirror.RegistryName("60546.json") && !MacMirror.RegistryName("60546.abc.key")
             && !MacMirror.RegistryName("../1.json") && !MacMirror.RegistryName(".json") && !MacMirror.RegistryName("a1.json"));
+        foreach (var check in MacActivityChecks.Run()) yield return check;
     }
 }

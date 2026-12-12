@@ -212,7 +212,7 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
 }
 #barCrumb b { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 #barSlug {
-  font: 600 10.5px var(--mono); color: var(--accent); background: rgba(34,211,238,.1);
+  white-space: nowrap; font: 600 10.5px var(--mono); color: var(--accent); background: rgba(34,211,238,.1);
   border: 1px solid rgba(34,211,238,.3); padding: 2px 7px; border-radius: 5px;
   cursor: pointer; flex-shrink: 1000; min-width: 60px; overflow: hidden; text-overflow: ellipsis;   /* it gives way before the title */
 }
@@ -535,7 +535,7 @@ body { display: grid; grid-template-columns: clamp(290px, 24vw, 340px) minmax(0,
     <button class="icon-btn" id="backBtn" title="Voltar à lista, com a mesma busca e o mesmo filtro">← Voltar aos resultados</button>
     <div id="barCrumb">
       <span id="bCat">Categoria</span><span class="crumb-sep">▸</span><b id="bTitle">Selecione um item</b>
-      <span id="barSlug" title="Clique para copiar o identificador /skill">—</span>
+      <button type="button" id="barSlug" title="Copiar identificador" aria-label="Copiar identificador" aria-describedby="bTitle">—</button>
     </div>
     <div class="bar-right">
       <button class="icon-btn" id="aReveal" hidden title="Mostrar este arquivo .md no Explorador do Windows">📂 Pasta</button>

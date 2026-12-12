@@ -118,11 +118,22 @@ internal static class MacApprovals
                 try { line = await process.StandardOutput.ReadLineAsync(quiet.Token); }
                 catch (OperationCanceledException) when (!Stop.IsCancellationRequested) { break; }
                 if (line is null) break;
-                if (Parse(line) is { } rows) { var waits = Parse(line, "waits", 4); lock (Sync) { _rows = rows; _waits = waits; _at = DateTimeOffset.UtcNow; } answered = true; }
+                if (Parse(line) is { } rows)
+                {
+                    var waits = Parse(line, "waits", 4);
+                    lock (Sync) { _rows = rows; _waits = waits; _at = DateTimeOffset.UtcNow; }
+                    answered = true;
+                }
+                if (Parse(line, "activity", 5) is { } activity)
+                {
+                    MacMirror.UpdateActivity(activity, Waits);
+                    answered = true;
+                }
             }
         }
         finally
         {
+            MacMirror.UpdateActivity([], []);
             lock (Sync) _watch = null;
             try { if (!process.HasExited) process.Kill(true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
         }
@@ -162,7 +173,7 @@ internal static class MacApprovals
             using var doc = JsonDocument.Parse(line);
             if (doc.RootElement.ValueKind != JsonValueKind.Object || !doc.RootElement.TryGetProperty(key, out var rows) || rows.ValueKind != JsonValueKind.Array) return null;
             var list = new List<string[]>();
-            foreach (var r in rows.EnumerateArray().Take(50))
+            foreach (var r in rows.EnumerateArray().Take(key == "activity" ? 100 : 50))
                 if (r.ValueKind == JsonValueKind.Array && r.GetArrayLength() == columns && r.EnumerateArray().All(v => v.ValueKind == JsonValueKind.String))
                     list.Add([.. r.EnumerateArray().Select(v => v.GetString()!)]);
             return list;
@@ -171,37 +182,61 @@ internal static class MacApprovals
     }
 
     private static readonly string Script = """
-import json, os, sqlite3, sys, time
+import json, os, re, sqlite3, sys, time
 DB = os.path.expanduser("~/.t3/userdata/statev2.sqlite")
 Q = @QUERY@
 W = @WAITS@
+A = @ACTIVITY@
+def active(con):
+    # Bound and allow-list native references before they cross SSH, not just at the receiver.
+    def identifier(value):
+        return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", value) else ""
+    return [[driver, sid, identifier(parent), state, started]
+            for driver, sid, parent, state, started in con.execute(A)
+            if identifier(sid) and isinstance(started, str) and re.fullmatch(r"[0-9T:.+Z-]{10,40}", started)]
 def read():
     con = sqlite3.connect("file:" + DB + "?mode=ro", uri=True, timeout=2)
     try:
-        return [[["" if v is None else str(v) for v in row] for row in con.execute(q)] for q in (Q, W)]
+        def query(q):
+            return [["" if v is None else str(v) for v in row] for row in con.execute(q)]
+        try:
+            rows, waits = query(Q), query(W)
+        except sqlite3.Error:
+            rows, waits = None, None
+        # Keep the approval recheck independent of the optional activity projection.
+        try:
+            activity = None if once else active(con)
+        except sqlite3.Error:
+            activity = None
+        return rows, waits, activity
     finally:
         con.close()
 def mark():
     return tuple(os.stat(p).st_mtime_ns if os.path.exists(p) else 0 for p in (DB, DB + "-wal"))
 once = len(sys.argv) > 1 and sys.argv[1] == "once"
-last, stamp, said = None, None, 0.0
+last, stamp, said, checked = None, None, 0.0, 0.0
 while True:
     try:
         now = mark()
-        rows = read() if once or now != stamp or (last and (last[0] or last[1])) or last is None else last
-        stamp = now
+        if once or last is None or now != stamp or last[0] or last[1] or time.monotonic() - checked >= 10:
+            rows = read()
+            stamp, checked = now, time.monotonic()
+        else:
+            rows = last
     except Exception:
         rows = None
     out = {"rows": rows[0], "waits": rows[1]} if rows else {"rows": None}
     if once:
         print(json.dumps(out))
         break
-    if rows != last or (rows and (rows[0] or rows[1])) or time.time() - said > 25:
+    out["activity"] = rows[2] if rows else None
+    if rows != last or (rows and (rows[0] or rows[1])) or time.monotonic() - said >= (10 if out["activity"] else 25):
         print(json.dumps(out), flush=True)
-        said = time.time()
+        said = time.monotonic()
     last = rows
     time.sleep(2)
-""".Replace("@QUERY@", JsonSerializer.Serialize(T3Approvals.Query)).Replace("@WAITS@", JsonSerializer.Serialize(T3Waits.Query));
+""".Replace("@QUERY@", JsonSerializer.Serialize(T3Approvals.Query)).Replace("@WAITS@", JsonSerializer.Serialize(T3Waits.Query))
+    .Replace("@ACTIVITY@", JsonSerializer.Serialize(MacMirror.ActivityQuery));
 }
 
 /// <summary>The "T3 Mac" tab's side: the only door through which an answer to the Mac leaves.</summary>

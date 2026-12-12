@@ -211,7 +211,7 @@ internal static class HabblaudClient
 /// <summary>
 /// Habblaud's page, filling its tab, with its "out of service" screen. Same protections as the T3 page: own profile,
 /// no host objects or messages, only the local address, no downloads and no permission but the notices, which QuotaDesk itself gives. Nothing is copied from Habblaud
-/// (MIT, Márcio Junior): its page is shown as its server gives it.
+/// (MIT, Márcio Junior): account labels and live Mac activity are added locally in the Central.
 /// </summary>
 internal sealed class CentralHabblaudPanel : Panel
 {
@@ -474,7 +474,7 @@ internal sealed class CentralHabblaudPanel : Panel
         {
             if (!CentralT3Discovery.SameOrigin(_origin, core.Source)) return;
             // one trip to the page for both answers (they were two scripts at every tick).
-            if (HabblaudNotices.Both(await core.ExecuteScriptAsync(HabblaudNotices.ReadBoth)) is not { } both) return;
+            if (HabblaudNotices.Both(await core.ExecuteScriptAsync(HabblaudOffice.Read(_origin))) is not { } both) return;
             if (HabblaudNotices.Switch(both.Switch) is { } value && !Gone && generation == _generation) NoticesSwitch?.Invoke(value);
             if (Gone || generation != _generation || Asleep || _view?.CoreWebView2 is not { } page || !CentralT3Discovery.SameOrigin(_origin, page.Source)) return;
             HabblaudSound.Send = SendSound;
@@ -587,6 +587,7 @@ internal sealed class CentralHabblaudPanel : Panel
                 return;
             }
             _loaded = true;
+            _ = HabblaudOffice.InstallAsync(core, _origin);
             _switchTimer.Start();
             _stateOn = false;
             _missed = 0;

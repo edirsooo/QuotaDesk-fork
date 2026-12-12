@@ -51,6 +51,13 @@ O Habblaud é baixado do autor e recebe o nosso `habblaud-quotadesk.patch` (câm
 ## Mac remoto opcional
 Crie uma entrada `Host mac` em `~/.ssh/config`, com HostName e User do seu Mac e autenticação por chave. Teste com `ssh mac`. Para abrir arquivos compartilhados, defina QUOTADESK_MAC_EXCHANGE com o caminho local da pasta. A busca de temporários de projetos no Mac usa ~/Projects.
 
+## Habblaud e T3 Code
+Na Central, os filtros diferenciam os provedores e as máquinas. A etiqueta ao lado do personagem indica a origem. As escolhas do editor de personagens têm prioridade sobre os visuais automáticos.
+
+Com o Mac e o T3 remoto configurados, o cartão do Codex considera o trabalho em andamento nas duas máquinas. A cota continua a da conta consultada. As sessões do T3 ainda sem arquivo ficam temporariamente em uma sala do Mac, sem texto de conversa. Quando a sessão espelhada chega, o Habblaud mostra os dados dela uma vez. Conversas principais e subagentes são contados separadamente.
+
+A conexão SSH do Mac também pode manter **cópias locais de trechos das conversas** nas pastas de perfil do Windows `.claude-mac` e `.codex-mac`. Proteja essas pastas como protegeria as conversas originais. O QuotaDesk usa o Habblaud local e mantém o histórico de sessões fora do pacote.
+
 ## PC remoto opcional
 Com o RustDesk instalado, o cartão do PC mostra **Remoto**. Informe o ID do outro computador. O QuotaDesk salva apenas o ID e deixa a autenticação com o RustDesk. Use **Ctrl + clique** para trocar o ID.
 

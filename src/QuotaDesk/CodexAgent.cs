@@ -5,7 +5,7 @@ using System.Text.Json;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// Codex: quota via app-server, activity inferred from the local session logs (~/.codex/sessions/*.jsonl).
+/// Codex: quota via app-server, activity from the local session logs and the Mac's live T3 sessions.
 /// Only the event type markers near the end of the changed file are inspected; message content is not kept.
 /// </summary>
 internal sealed class CodexAgent : IAgentSource
@@ -15,6 +15,7 @@ internal sealed class CodexAgent : IAgentSource
     private static readonly TimeSpan MinRefreshGap = TimeSpan.FromSeconds(45);
     private static readonly TimeSpan WorkingSilence = TimeSpan.FromMinutes(15);
     private static readonly TimeSpan WaitingTimeout = TimeSpan.FromMinutes(15);
+    private const string Approval = "aguardando sua aprovação";
 
     private readonly FileSystemWatcher? _watcher;
     private readonly System.Threading.Timer _pollTimer;
@@ -198,7 +199,7 @@ internal sealed class CodexAgent : IAgentSource
             var aborted = text.LastIndexOf("\"type\":\"turn_aborted\""u8);
             var approval = Math.Max(text.LastIndexOf("_approval_request\""u8), text.LastIndexOf("\"type\":\"request_user_input\""u8));
             var end = Math.Max(complete, aborted);
-            if (approval > started && approval > end) return (ActivityState.Waiting, lastWrite, "aguardando sua aprovação");
+            if (approval > started && approval > end) return (ActivityState.Waiting, lastWrite, Approval);
             if (started > end) return (ActivityState.Working, lastWrite, "executando tarefa");
             if (end >= 0) return (ActivityState.Waiting, lastWrite, complete > aborted ? "tarefa concluída · aguardando você" : "tarefa interrompida");
             // Tail without markers (very long turn): recent writes still mean work in progress.
@@ -226,6 +227,7 @@ internal sealed class CodexAgent : IAgentSource
     public AgentStatus GetStatus(DateTimeOffset now)
     {
         (ActivityState State, DateTimeOffset At, string Detail)? best = null;
+        var bestPriority = -1;
         lock (_gate)
         {
             foreach (var key in _files.Keys.ToList())
@@ -236,8 +238,9 @@ internal sealed class CodexAgent : IAgentSource
                 else if (entry.State == ActivityState.Waiting && now - entry.At > WaitingTimeout)
                     entry = (ActivityState.Idle, entry.At, "sessão parada");
                 if (entry.State == ActivityState.Idle && now - entry.At > TimeSpan.FromHours(2)) { _files.Remove(key); continue; }
-                if (best is null || entry.State > best.Value.State || (entry.State == best.Value.State && entry.At > best.Value.At))
-                    best = entry;
+                var priority = entry.Detail == Approval ? int.MaxValue : (int)entry.State;
+                if (best is null || priority > bestPriority || (priority == bestPriority && entry.At > best.Value.At))
+                    (best, bestPriority) = (entry, priority);
             }
         }
         var state = best?.State ?? ActivityState.Idle;
@@ -245,9 +248,41 @@ internal sealed class CodexAgent : IAgentSource
         var source = _watcher is null ? "pasta de sessões do Codex não encontrada"
             : best is null ? "inferido do log local de sessões" : $"inferido do log local · {LimitParsing.Ago(now - best.Value.At)}";
         // The same quota is spent by Codex and by the Work space (only plain chat does not count).
-        return new AgentStatus(Id, "Codex e Work", state, true, detail, source, _quota)
-            { Phase = detail == "aguardando sua aprovação" ? "needs_user" : null, ActivityAt = best?.At };
+        var local = new AgentStatus(Id, "Codex e Work", state, true, detail, source, _quota)
+            { Phase = detail == Approval ? "needs_user" : null, ActivityAt = best?.At };
+#if WITH_CENTRAL
+        return WithMac(local, MacMirror.T3Activity);
+#else
+        return local;
+#endif
     }
+
+#if WITH_CENTRAL
+    // A completed local turn can stay "waiting" for 15 minutes. Only an actual request for the
+    // user (on either machine) takes priority over ongoing work. Quotas and their alerts stay local.
+    internal static AgentStatus WithMac(AgentStatus local, IReadOnlyList<MacMirror.ActiveThread> activity)
+    {
+        if (local.Phase is "needs_user" or "error" || activity.Count == 0) return local;
+        MacMirror.ActiveThread? selected = null;
+        foreach (var item in activity)
+        {
+            if (item.Provider != "codex") continue;
+            if (item.State == "waiting") { selected = item; break; }
+            selected ??= item;
+        }
+        if (selected is null || (selected.State == "working" && local.State == ActivityState.Working)) return local;
+        var waiting = selected.State == "waiting";
+        return local with
+        {
+            State = waiting ? ActivityState.Waiting : ActivityState.Working,
+            Phase = waiting ? "needs_user" : null,
+            StateDetail = waiting ? "aguardando você no T3 do Mac" : "executando tarefa no T3 do Mac",
+            StateSource = "T3 Code · Mac",
+            StateEstimated = false,
+            ActivityAt = DateTimeOffset.FromUnixTimeMilliseconds(selected.Started)
+        };
+    }
+#endif
 
     public async Task RefreshQuotaAsync(bool force)
     {

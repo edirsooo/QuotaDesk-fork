@@ -362,7 +362,7 @@ internal sealed partial class CentralForm
         button.AccessibleName = says;
         button.Accent = RobotAgent == "codex" ? Theme.Blue : Theme.Orange;
         button.Badge = text is not null || asks ? Theme.Amber : works ? Theme.Green : null;
-        _floatTip.SetToolTip(button, says + "\nClique para abrir · arraste para mudar de lugar · botão direito volta ao canto · oculte na engrenagem → Assistente");
+        _floatTip.SetToolTip(button, says + "\nClique para abrir · arraste para mudar de lugar · botão direito restaura a posição · oculte na engrenagem → Assistente");
         PlaceFloatButton();
         button.Invalidate();
         // A message the circle cannot say by itself (the chat did not open, the window is too small) shows for a moment.
@@ -381,7 +381,9 @@ internal sealed partial class CentralForm
         if (_floatButton is not { } button) return;
         var height = FloatButtonSize;
         var width = height;
-        var margin = (int)(14 * _s);
+        // Keep the default launcher above the composer and stop control. Dragged positions still win.
+        var chat = _current.Id == T3MacId || IsWebChatId(_current.Id);
+        var margin = chat ? Math.Clamp(_host.ClientSize.Height / 3, (int)(14 * _s), (int)(158 * _s)) : (int)(14 * _s);
         var right = (int)(18 * _s);   // clear of the page's scrollbar
         var place = new Point(_host.ClientSize.Width - width - right, _host.ClientSize.Height - height - margin);
         if (_settings.FloatButtonX is { } fx && _settings.FloatButtonY is { } fy && double.IsFinite(fx) && double.IsFinite(fy))

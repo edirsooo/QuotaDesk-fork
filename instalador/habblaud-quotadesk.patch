@@ -2486,3 +2486,175 @@ index f899e73f65efeeeea76d4f7f7e9b94025bba21d8..82e738bc6ace18083277c52149912249
  };
  const PROVIDERS: readonly Provider[] = ['claude', 'codex'];
  /** Status que existem no mundo; um que esta versão não conhece vira 'idle' (passeia, sem prometer nada). */
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index ff23889bbc2341f8f3425b874c6024d791eb28cd..4b990a6ac8e2f8254bd059cb88d777353b988976 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,6 +10,8 @@ do meio (0.**3**.0).
+
+ ## [Não lançado]
+
++- O escritório do QuotaDesk usa o perfil visual dos nomes sorteados e mantém os personagens personalizados.
++
+ ## [1.0.3] - 2026-10-16
+
+ ### Corrigido
+diff --git a/client/src/net/store.test.ts b/client/src/net/store.test.ts
+index 2657c4dbbc75281a405143142d59f0e7e14b2ca2..dc670b5fc8a0e7593232c8a71a7c15df9b4d6df6 100644
+--- a/client/src/net/store.test.ts
++++ b/client/src/net/store.test.ts
+@@ -1,5 +1,8 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
++import { hash32 } from '../../../shared/hash';
++import { pickName } from '../../../shared/names';
+ import type { OfficeSnapshot } from '../../../shared/types';
++import { appearanceFromSeed } from '../art/character/appearance';
+ import { mockOptionsFrom, OfficeStore, pageBuild, reconnectDelay, type EventSourceLike } from './store';
+
+ /** EventSource falso: o teste dispara open/error e muda o readyState. */
+@@ -84,6 +87,50 @@ describe('OfficeStore: reconexão', () => {
+     vi.useRealTimers();
+   });
+
++  it.each([['demo:110', 'buzz'], ['demo:95', 'short']])('Daniela mantém nome, semente e visual após reconectar (%s)', (id, haircut) => {
++    const agent = { id, kind: 'sub', seed: hash32(id), ...pickName(id, new Set()) };
++    expect(agent).toMatchObject({ name: 'Daniela', look: 'f' });
++    const original = appearanceFromSeed(agent.seed, { look: agent.look });
++    expect(original.hairStyle).toBe(haircut);
++    store.connect();
++    last().fire('snapshot', { ...snap(1), agents: [agent] });
++    const shown = store.agent(id)!;
++    expect(store.snapshot!.agents[0]).toBe(shown);
++    expect(shown).toMatchObject(agent);
++    const avatar = appearanceFromSeed(shown.seed, { look: shown.look, parts: shown.parts });
++    expect(avatar).toEqual({ ...original, hairStyle: 'long' });
++    store.reconnectNow();
++    last().fire('snapshot', { ...snap(2), agents: [agent] });
++    expect(store.agent(id)).toEqual(shown);
++  });
++
++  it('respeita o catálogo e os sufixos do sorteio, inclusive em sessões antigas', () => {
++    const seed = hash32('demo:12');
++    const agents = [
++      { id: 'a', name: 'Vinícius 2', seed, look: 'm' },
++      { id: 'b', name: 'Daniela 10', seed: 0, look: 'm' },
++    ];
++    store.connect();
++    last().fire('snapshot', { ...snap(1), agents });
++    const [a, b] = store.snapshot!.agents;
++    expect(a).toMatchObject({ ...agents[0], parts: { hairStyle: 'curly' } });
++    expect(b).toMatchObject({ ...agents[1], look: 'f' });
++    expect(appearanceFromSeed(b.seed, b).facialHair).toBe('none');
++  });
++
++  it('mantém o personagem do editor, as peças guardadas da sessão e nomes fora do catálogo', () => {
++    const base = { seed: hash32('demo:110'), name: 'Daniela', look: 'm' };
++    const agents = [
++      { ...base, id: 'a', custom: true },
++      { ...base, id: 'b', parts: { hairStyle: 'buzz', facialHair: 'beard' } },
++      { ...base, id: 'c', name: 'Daniela QA' },
++      { ...base, id: 'd', name: 'Code Reviewer' },
++    ];
++    store.connect();
++    last().fire('snapshot', { ...snap(1), agents });
++    expect(store.snapshot!.agents).toEqual(agents);
++  });
++
+   it('connect() repetido mantém um único stream, fechado por disconnect()', () => {
+     store.connect();
+     store.connect();
+diff --git a/client/src/net/store.ts b/client/src/net/store.ts
+index eb1693494d38869f467b3d948c5ecf4458a2ea03..e01fa0d55dce64d1c48b6b577bc860026b48fed9 100644
+--- a/client/src/net/store.ts
++++ b/client/src/net/store.ts
+@@ -9,6 +9,8 @@ import type { Activity, AgentDetail, AgentInfo, FeedItem, Notice, OfficeSnapshot
+ import { DemoSimulator } from '../../../shared/demo/simulator';
+ import { tr } from '../../../shared/i18n';
+
++import { withAutomaticLook } from '../quotadesk/characters';
++
+ export type ConnectionState = 'connecting' | 'open' | 'closed' | 'mock';
+
+ export interface StoreEvents {
+@@ -84,6 +86,7 @@ export function mockOptionsFrom(search: string): { speed: number; sessions: numb
+ }
+
+ export class OfficeStore {
++  readonly quotaDeskAvatars = true;
+   snapshot: OfficeSnapshot | null = null;
+   /** Feed global, do mais antigo para o mais recente. */
+   feed: FeedItem[] = [];
+@@ -378,6 +381,7 @@ export class OfficeStore {
+   private applySnapshot(snap: OfficeSnapshot): void {
+     const cur = this.replay ? this.live?.snap : this.snapshot;
+     if (cur && snap.rev < cur.rev && snap.meta.startedAt === cur.meta.startedAt) return;
++    snap = { ...snap, agents: snap.agents.map(withAutomaticLook) };
+     if (this.replay) this.live = { snap, at: Date.now() };
+     else this.setSnapshot(snap);
+     this.checkBuild(snap.meta.build);
+diff --git a/client/src/quotadesk/characters.ts b/client/src/quotadesk/characters.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..117ff0f2bb74c4e383d64260dbc5c67d57d4323a
+--- /dev/null
++++ b/client/src/quotadesk/characters.ts
+@@ -0,0 +1,27 @@
++import { NAME_POOL, type PersonName } from '../../../shared/names';
++import type { AgentInfo } from '../../../shared/types';
++import { appearanceFromSeed } from '../../../shared/world/appearance-flat';
++import type { HairStyle } from '../art/api';
++
++const poolLooks = new Map(NAME_POOL.map(({ name, look }) => [name, look]));
++
++// A arte usa o look só como peso. Diferencie as silhuetas dos dois grupos no sorteio
++// sem mudar a semente (que também determina a personalidade) nem as opções do editor.
++const hairForLook: Record<PersonName['look'], Partial<Record<HairStyle, HairStyle>>> = {
++  f: { short: 'bob', buzz: 'long', spiky: 'ponytail', side_part: 'long', curly: 'wavy', afro: 'wavy', mohawk: 'bun' },
++  m: { bob: 'side_part', long: 'short', ponytail: 'spiky', bun: 'curly', pigtails: 'spiky', wavy: 'curly' },
++};
++
++/** Só na cópia do navegador. O editor e as peças salvas na sessão têm precedência sobre o catálogo. */
++export function withAutomaticLook(a: AgentInfo): AgentInfo {
++  if (a.custom || a.parts || !a.name) return a;
++  // pickName acrescenta " 2", " 3", … quando os nomes acabam.
++  const look = poolLooks.get(a.name.replace(/ (?:[2-9]|[1-9]\d+)$/, ''));
++  if (!look) return a;
++  const base = appearanceFromSeed(a.seed, { look });
++  let hairStyle = hairForLook[look][base.hairStyle] ?? base.hairStyle;
++  // De frente, as conchas do fone cobrem as laterais e a haste esconde o coque.
++  if (look === 'f' && base.accessory === 'headphones' && ['bob', 'ponytail', 'bun'].includes(hairStyle)) hairStyle = 'long';
++  if (hairStyle !== base.hairStyle) return { ...a, look, parts: { hairStyle } };
++  return look === a.look ? a : { ...a, look };
++}
+diff --git a/client/src/ui/feed.ts b/client/src/ui/feed.ts
+index 7ef403169aa0877298620ffee443651396599bf0..32e9105bd11509b79b5421c79d004a7a1a39090c 100644
+--- a/client/src/ui/feed.ts
++++ b/client/src/ui/feed.ts
+@@ -93,7 +93,7 @@ export class FeedPanel implements UiComponent {
+   render(): void {
+     for (const a of this.ctx.store.snapshot?.agents ?? []) {
+       const m = this.meta.get(a.id);
+-      if (!m || m.seed !== a.seed || m.account !== a.account || partsKey(m.parts) !== partsKey(a.parts)) {
++      if (!m || m.seed !== a.seed || m.look !== a.look || m.account !== a.account || partsKey(m.parts) !== partsKey(a.parts)) {
+         this.meta.set(a.id, { seed: a.seed, look: a.look, kind: a.kind, account: a.account, parts: a.parts });
+       }
+     }
+diff --git a/server/world/uplink.test.ts b/server/world/uplink.test.ts
+index db2c20b3aab56fd45c9364c52bde6e60dba8ce0d..7e2d18e2af7eafc62ea8912cab58f36479c9cc05 100644
+--- a/server/world/uplink.test.ts
++++ b/server/world/uplink.test.ts
+@@ -405,10 +405,13 @@ describe('BuildingUplink: conexão e remessas', () => {
+     const h = await start({ tokensVisible: false });
+     await waitFor(() => h.world.ws.uplinks.length === 1, 'primeira');
+     expect(h.world.ws.uplinks[0].uplink.tokens).toBeUndefined();
+-    h.store.setTheme('christmas');
++    // O "Automático" já resolve para um tema conforme a data (Natal de 1/11 a 26/12): escolhe um diferente do que
++    // acabou de sair, senão o pacote fica igual e nada é mandado de novo.
++    const theme = h.world.ws.uplinks[0].uplink.theme === 'christmas' ? 'halloween' : 'christmas';
++    h.store.setTheme(theme);
+     h.uplink.themeChanged();
+     await waitFor(() => h.world.ws.uplinks.length === 2, 'tema');
+-    expect(h.world.ws.uplinks[1].uplink.theme).toBe('christmas');
++    expect(h.world.ws.uplinks[1].uplink.theme).toBe(theme);
+   });
+
+   it('welcome.building: andares e agentes do mundo até a primeira remessa daqui', async () => {

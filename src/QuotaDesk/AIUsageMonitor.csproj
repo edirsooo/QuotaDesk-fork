@@ -46,6 +46,7 @@
     <EmbeddedResource Include="assets\male-voxel-*.png" />
     <EmbeddedResource Include="assets\sounds\*.mp3" />
     <EmbeddedResource Include="assets\t3\barra-lateral.css" LogicalName="t3.barra-lateral.css" />
+    <EmbeddedResource Include="assets\habblaud\office.js" LogicalName="habblaud.office.js" />
     <EmbeddedResource Include="assets\t3\file-links.js" LogicalName="t3.file-links.js" />
     <!-- As trilhas são copiadas para a pasta de dados quando tocam. -->
     <EmbeddedResource Include="assets\music\*.mp3" LogicalName="music.%(Filename).mp3" />
