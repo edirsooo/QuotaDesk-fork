@@ -1,0 +1,78 @@
+name: Validar pacotes do painel
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  validar:
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            nome: quotadesk-0.11.0-linux-x64
+          - os: ubuntu-24.04-arm
+            nome: quotadesk-0.11.0-linux-arm64
+          - os: macos-15
+            nome: QuotaDesk-0.11.0-macos-arm64
+          - os: macos-15-intel
+            nome: QuotaDesk-0.11.0-macos-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Verificar pacote, executar autotestes e desenhar painel
+        shell: bash
+        env:
+          NOME: ${{ matrix.nome }}
+          VERSAO: desktop-v0.11.0-beta.1
+        run: |
+          set -euo pipefail
+          arquivo="$NOME.tar.gz"
+          curl --retry 3 -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/SHA256SUMS" -o somas
+          awk -v f="$arquivo" '$2 == f {print $1 "  " f}' somas > conferir
+          test "$(wc -l < conferir)" -eq 1
+          curl --retry 3 -fsSL "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$VERSAO/$arquivo" -o "$arquivo"
+          shasum -a 256 -c conferir
+          mkdir extraido
+          tar -xzf "$arquivo" -C extraido
+          case "$RUNNER_OS" in
+            macOS)
+              app=$(find extraido -name QuotaDesk.app -type d -print -quit)
+              codesign --verify --deep --strict "$app"
+              exe="$app/Contents/MacOS/QuotaDesk"
+              ;;
+            Linux) exe="extraido/$NOME/app/QuotaDesk" ;;
+          esac
+          curl --retry 3 -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/testar.py" -o testar.py
+          base=$(mktemp -d)
+          export HOME="$base" TMPDIR="$base/"
+          python3 -c 'from pathlib import Path; from testar import samples; import sys; samples(Path(sys.argv[1]))' "$base/exemplo"
+          "$exe" --selftest "$base/teste.txt" --home "$base/exemplo" || { grep FAIL "$base/teste.txt"; exit 1; }
+          head -n 1 "$base/teste.txt"
+          head -n 1 "$base/teste.txt" | grep -E '[1-9][0-9]+ verificações .*FAIL 0$'
+          "$exe" --preview "$base/painel.png" --home "$base/exemplo" --com-modulos
+          file "$base/painel.png" | grep 'PNG image'
+  windows:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - name: Conferir a versão Windows e rodar testes locais
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $arquivo = 'QuotaDesk-20261212-0311.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261212-0311/$arquivo"
+          Invoke-WebRequest -Uri $url -OutFile $arquivo
+          if ((Get-FileHash $arquivo).Hash -ne 'a5cc5deec4d113ba299161fb155f4132b7c610a2286b4176db77d2194cfcbb30') { throw 'ZIP divergente' }
+          Expand-Archive -Path $arquivo -DestinationPath extraido
+          $app = (Resolve-Path 'extraido/QuotaDesk/app/QuotaDesk.exe').Path
+          foreach ($nome in 'credits','claude','creative-voxel','antigravity','plans','renewal','todo','pc','mac','extras','central','mcp','sound','credits-ui') {
+            $pasta = New-Item -Type Directory -Path (Join-Path $env:RUNNER_TEMP $nome)
+            $log = Join-Path $pasta 'teste.txt'
+            $teste = Start-Process $app -ArgumentList "--selftest-$nome", $log -Wait -PassThru
+            if (!(Test-Path $log)) { throw "Sem relatório para $nome" }
+            $falhas = Select-String -Path $log -Pattern '^FAIL'
+            if ($teste.ExitCode -ne 0 -or $falhas) { $falhas.Line; throw "Falha em $nome" }
+            Write-Host "$nome OK"
+          }

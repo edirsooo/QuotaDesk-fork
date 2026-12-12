@@ -1,8 +1,10 @@
 # QuotaDesk
 
-Painel para Windows que reúne cotas de IA, Central (T3 Code e sites), Arsenal, navegador controlado pela IA e monitor do PC.
+Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, o Arsenal, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz o painel Moderno, avisos e histórico.
 
-## Instalar ou atualizar
+[Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1)
+
+## Instalar ou atualizar no Windows
 1. Em **Releases**, baixe o `.zip` marcado como **Latest** e extraia tudo.
 2. Rode **INSTALAR.bat** (sem administrador) e escolha: **completo** (QuotaDesk + T3 Code + Habblaud) ou só o QuotaDesk. Sem os dois, ficam o painel de cotas e a Central com os sites; dá para adicionar depois com o **EXTRAS.bat**. Ele cria os atalhos, liga o início com o Windows e guarda a versão anterior.
 3. Entre com as suas contas dentro do app. Se já existir uma instalação, as preferências do perfil do Windows são mantidas.
@@ -22,7 +24,7 @@ Rode o **ATUALIZAR.bat** (vem no pacote; também está em `instalador`, para que
 - **A Central diz que o T3 está aberto para a rede:** no T3, em Settings → Sharing & access, desligue **Network access**. Para usar no celular junto, ligue ali o **T3 Connect** ou o **Tailscale HTTPS**: com eles o T3 continua atendendo só este PC.
 - **"A execução de scripts foi desabilitada" ao entrar no Claude:** use `claude.cmd auth login`. Não precisa mudar a política do Windows.
 
-## Compilar
+## Compilar no Windows
 1. Windows 10/11 64 bits e [.NET SDK 10](https://dotnet.microsoft.com/download).
 2. Na pasta do projeto: `dotnet publish src/QuotaDesk/AIUsageMonitor.csproj -c Release -r win-x64 --self-contained -o publicado`
 3. Abra `publicado/QuotaDesk.exe`.

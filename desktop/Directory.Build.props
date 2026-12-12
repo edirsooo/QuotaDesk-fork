@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <!-- Tudo o que a compilação gera (bin, obj, publish) vai para uma pasta só, ao lado dos projetos (respeitando ArtifactsPath). -->
+    <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)artefatos</ArtifactsPath>
+    <!-- Nada da máquina que compila dentro do que é entregue: sem .pdb (o caminho dele vai para a .dll) e com as pastas trocadas por "/_/". -->
+    <PublishRepositoryUrl>false</PublishRepositoryUrl>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <RaizDoCodigo>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', '..'))</RaizDoCodigo>
+    <PathMap>$(RaizDoCodigo.Replace(',', ',,').Replace('=', '=='))=/_/</PathMap>
+  </PropertyGroup>
+</Project>

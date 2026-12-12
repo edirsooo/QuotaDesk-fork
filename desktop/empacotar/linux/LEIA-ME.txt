@@ -1,0 +1,56 @@
+QuotaDesk para Linux · beta
+==============================
+
+Instalar (sem sudo, só para o seu usuário)
+  tar -xzf quotadesk-*-linux-*.tar.gz
+  cd quotadesk-*-linux-*
+  sh instalar.sh
+
+Depois abra "QuotaDesk" pelo menu de aplicativos. Sem instalar, também dá para rodar direto:
+  ./app/QuotaDesk
+
+Atualizar
+  Saia do QuotaDesk e rode o instalar.sh do pacote novo. A versão nova só entra no lugar da antiga
+  depois de copiada inteira. Se a pasta do app tinha algum arquivo que não é do QuotaDesk, a pasta
+  antiga não é apagada: fica ao lado (quotadesk.anterior-data-hora) e o instalador avisa.
+  Um ~/.local/bin/quotadesk que já existia e não é deste app também não é mexido.
+
+Como ele aparece
+  - Ambiente com bandeja (KDE, Xfce, Cinnamon, MATE, Budgie, GNOME com a extensão
+    AppIndicator): ícone na bandeja com menu; fechar a janela deixa o app na bandeja.
+  - GNOME puro (sem bandeja): abre como uma janela comum; fechar a janela encerra o app.
+  - No início automático o app pode subir antes da bandeja: ele começa como janela minimizada
+    e procura a bandeja por mais um minuto; quando ela aparece, o ícone é criado e a janela é
+    guardada. (Ainda não conferido num KDE ou GNOME de verdade.)
+  - Para forçar: QuotaDesk --janela  ou  QuotaDesk --bandeja
+
+Precisa de
+  - libicu (já vem na maioria das distribuições com ambiente gráfico);
+  - fontconfig, libX11, libICE e libSM (em Wayland o app roda pelo XWayland).
+
+Iniciar com o sistema
+  No menu do app, marque "Iniciar com o sistema". Isso grava ~/.config/autostart/quotadesk.desktop;
+  desmarcar apaga o arquivo.
+
+Claude Code
+  No menu, "Conectar o Claude Code…" explica o que será gravado e só grava quando você clicar em
+  "Conectar limites" ou "Instalar hooks" (uma cópia de ~/.claude/settings.json é feita antes).
+
+Os hooks são opcionais e podem incluir conteúdo das tarefas. Eles usam a porta local 32871.
+Se um programa ocupar a porta enquanto o QuotaDesk estiver fechado, ele poderá receber esses eventos.
+Use apenas a conexão de limites se não precisar do estado ao vivo.
+
+Se algo der errado
+  No menu, abra "Diagnóstico…". Revise o relatório local antes de compartilhar.
+
+Remover
+  Se conectou o Claude Code, desfaça antes em "Conectar o Claude Code…" e saia do app.
+  sh desinstalar.sh        (os dados ficam em ~/.local/share/AIUsageMonitor)
+  Se conectou o Claude Code, sobram em ~/.claude as cópias de segurança
+  settings.json.quotadesk-AAAAMMDD-HHMMSS (data e hora), que o app não apaga. Elas podem conter
+  ajustes e chaves antigas: não envie a ninguém. Depois de conferir que o Claude Code está normal,
+  mova só as cópias para a lixeira (não o settings.json). Com CLAUDE_CONFIG_DIR, elas estão nessa pasta.
+
+O que ainda não tem: Escritório com personagens, Criativos, Rotina, Limpeza e Central.
+
+Consulte as licenças no pacote. Os demais serviços e marcas pertencem aos respectivos titulares.

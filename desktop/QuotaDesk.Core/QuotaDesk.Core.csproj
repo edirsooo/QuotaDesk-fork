@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Núcleo multiplataforma do QuotaDesk (01/12/2026): a lógica de cotas, sem janela.
+    NÃO há cópia de código aqui: cada arquivo abaixo é o MESMO arquivo do app Windows (..\..\src\QuotaDesk), só ligado.
+    O que muda por sistema fica em HostSystem.cs; o que só existe aqui dentro usa a constante QUOTADESK_CORE.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>QuotaDesk.Core</AssemblyName>
+    <RootNamespace>AIUsageMonitor</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Version>0.11.0</Version>
+    <DefineConstants>$(DefineConstants);QUOTADESK_CORE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Pontos de troca por sistema: pastas, executáveis, processos, SQLite. -->
+    <Compile Include="..\..\src\QuotaDesk\HostSystem.cs" Link="App\HostSystem.cs" />
+    <!-- Modelos e contas do cartão: janela, percentuais, ritmo, contagem, textos de leitura. -->
+    <Compile Include="..\..\src\QuotaDesk\Models.cs" Link="App\Models.cs" />
+    <!-- Fontes de cota. -->
+    <Compile Include="..\..\src\QuotaDesk\ClaudeIntegration.cs" Link="App\ClaudeIntegration.cs" />
+    <Compile Include="..\..\src\QuotaDesk\ClaudeQuota.cs" Link="App\ClaudeQuota.cs" />
+    <Compile Include="..\..\src\QuotaDesk\ClaudeResets.cs" Link="App\ClaudeResets.cs" />
+    <Compile Include="..\..\src\QuotaDesk\T3Usage.cs" Link="App\T3Usage.cs" />
+    <Compile Include="..\..\src\QuotaDesk\T3Waits.cs" Link="App\T3Waits.cs" />
+    <Compile Include="..\..\src\QuotaDesk\CodexClient.cs" Link="App\CodexClient.cs" />
+    <Compile Include="..\..\src\QuotaDesk\CodexAgent.cs" Link="App\CodexAgent.cs" />
+    <Compile Include="..\..\src\QuotaDesk\AntigravityAgent.cs" Link="App\AntigravityAgent.cs" />
+    <!-- Avisos, histórico e custos (sem tela). -->
+    <Compile Include="..\..\src\QuotaDesk\PlanWatcher.cs" Link="App\PlanWatcher.cs" />
+    <Compile Include="..\..\src\QuotaDesk\RenewalWatcher.cs" Link="App\RenewalWatcher.cs" />
+    <Compile Include="..\..\src\QuotaDesk\UsageHistory.cs" Link="App\UsageHistory.cs" />
+    <Compile Include="..\..\src\QuotaDesk\Costs.cs" Link="App\Costs.cs" />
+    <!-- Etapa 2 (01/12/2026): o que os módulos do app de macOS/Linux usam. Só lógica, sem tela. -->
+    <!-- Ordem dos cartões e quais ficam fora da tela (os mesmos ids e a mesma regra "nunca a tela vazia"). -->
+    <Compile Include="..\..\src\QuotaDesk\CardCatalog.cs" Link="App\CardCatalog.cs" />
+    <!-- Computador: modelos, veredito (PcSnapshot.Judge), textos (PcText), alertas sustentados (PcAlerts). A sonda do
+         Windows (PcMonitor.cs) NÃO entra: cada sistema tem a sua, no módulo "computador". -->
+    <Compile Include="..\..\src\QuotaDesk\PcModels.cs" Link="App\PcModels.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Os tipos são internos, como no app; quem usa o núcleo é citado aqui. -->
+    <InternalsVisibleTo Include="QuotaDesk.Core.Probe" />
+  </ItemGroup>
+</Project>

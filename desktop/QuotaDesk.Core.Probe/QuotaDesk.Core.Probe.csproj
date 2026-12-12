@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Probe do núcleo (01/12/2026): programa de console que imprime, em JSON, o quadro de cotas que o QuotaDesk.Core lê
+    nesta máquina (Windows, macOS ou Linux). Não tem janela, não grava nada e serve para conferir o núcleo num sistema novo.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>QuotaDesk.Core.Probe</AssemblyName>
+    <RootNamespace>QuotaDesk.Probe</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.11.0</Version>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\QuotaDesk.Core\QuotaDesk.Core.csproj" />
+  </ItemGroup>
+</Project>

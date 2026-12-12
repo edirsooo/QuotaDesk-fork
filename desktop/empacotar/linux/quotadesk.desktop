@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=QuotaDesk
+GenericName=Monitor de cotas de IA
+Comment=Mostra o uso do Codex, do Claude Code e do Antigravity
+Exec=quotadesk
+Icon=quotadesk
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=false
+StartupWMClass=QuotaDesk

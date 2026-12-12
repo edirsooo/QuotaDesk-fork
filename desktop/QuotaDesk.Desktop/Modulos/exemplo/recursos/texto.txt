@@ -1,0 +1,1 @@
+Este texto veio de um arquivo da pasta recursos do módulo.

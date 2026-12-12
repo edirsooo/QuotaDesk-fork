@@ -1,0 +1,60 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    QuotaDesk para macOS e Linux, etapa 1 (01/12/2026): ícone na bandeja / barra de menus e o painel Moderno com os
+    cartões de Codex, Claude Code e Antigravity. A leitura das cotas é a do QuotaDesk.Core (os mesmos arquivos do app
+    Windows); aqui só há a tela (Avalonia + Skia, desenho próprio) e a cola com o sistema (bandeja, início automático,
+    instância única, statusLine do Claude Code).
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>QuotaDesk</AssemblyName>
+    <RootNamespace>QuotaDesk.Desktop</RootNamespace>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.11.0</Version>
+    <Product>QuotaDesk</Product>
+    <Description>QuotaDesk - Local AI Quota &amp; Activity Monitor</Description>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- Como no app Windows: pouca memória parada na bandeja. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <UseAppHost>true</UseAppHost>
+    <DefineConstants Condition="'$(PublishSingleFile)' == 'true'">$(DefineConstants);DESKTOP_BUNDLE</DefineConstants>
+    <ApplicationIcon Condition="Exists('..\..\src\QuotaDesk\assets\quotadesk.ico')">..\..\src\QuotaDesk\assets\quotadesk.ico</ApplicationIcon>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+    <!-- Só para o modo de prova sem janela (opção "preview"). -->
+    <PackageReference Include="Avalonia.Headless" Version="12.2.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\QuotaDesk.Core\QuotaDesk.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- As mesmas artes do app Windows, ligadas (nenhuma cópia). -->
+    <EmbeddedResource Include="..\..\src\QuotaDesk\assets\codex-logo.png" LogicalName="logo.codex.png" />
+    <EmbeddedResource Include="..\..\src\QuotaDesk\assets\claude-logo.png" LogicalName="logo.claude.png" />
+    <EmbeddedResource Include="..\..\src\QuotaDesk\assets\antigravity-logo.png" LogicalName="logo.antigravity.png" />
+    <EmbeddedResource Include="..\..\src\QuotaDesk\integrations\claude-statusline.sh" LogicalName="claude-statusline.sh" />
+  </ItemGroup>
+
+  <!-- Etapa 2: isolamento de módulos (-p:SoModulo=<id>) e recursos embutidos em Modulos\<id>\recursos\* como "modulo.<id>.<arquivo>". -->
+  <ItemGroup Condition="'$(SoModulo)' != ''">
+    <Compile Remove="Modulos\**\*.cs" />
+    <Compile Include="Modulos\$(SoModulo)\**\*.cs" />
+    <EmbeddedResource Include="Modulos\$(SoModulo)\recursos\*" LogicalName="modulo.$(SoModulo).%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SoModulo)' == ''">
+    <EmbeddedResource Include="Modulos\*\recursos\*" LogicalName="modulo.$([System.String]::Copy('%(RelativeDir)').Replace('\', '/').Split('/')[1]).%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

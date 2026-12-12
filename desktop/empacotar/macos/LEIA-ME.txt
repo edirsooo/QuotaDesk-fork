@@ -1,0 +1,43 @@
+QuotaDesk para macOS · beta
+==============================
+
+Requer o macOS 14 (Sonoma) ou mais recente. Escolha arm64 para chip Apple e x64 para Intel.
+O app está assinado localmente (ad hoc), sem certificado Developer ID ou notarização da Apple.
+Confira a origem e o SHA-256 do arquivo antes de abrir. Se o sistema bloquear a abertura, mantenha
+as proteções ativas. Orientações da Apple: https://support.apple.com/pt-br/102445
+
+Instalar
+1. Arraste QuotaDesk.app para a pasta Aplicativos.
+2. Abra o QuotaDesk e clique no ícone da barra de menus para abrir o painel.
+   O app não aparece no Dock.
+
+Iniciar junto com o Mac
+No menu do ícone, marque "Iniciar com o sistema". Isso grava o arquivo
+  ~/Library/LaunchAgents/com.quotadesk.desktop.plist
+Desmarcar apaga esse arquivo. Só funciona com o app já na pasta Aplicativos.
+
+Claude Code
+No menu, "Conectar o Claude Code…" explica o que será gravado e só grava quando você
+clicar em "Conectar limites" ou "Instalar hooks" (uma cópia de ~/.claude/settings.json é
+feita antes). A mesma janela remove tudo.
+
+Os hooks são opcionais e podem incluir conteúdo das tarefas. Eles usam a porta local 32871.
+Se um programa ocupar a porta enquanto o QuotaDesk estiver fechado, ele poderá receber esses eventos.
+Use apenas a conexão de limites se não precisar do estado ao vivo.
+
+Se algo der errado
+No menu, abra "Diagnóstico…". Revise o relatório local antes de compartilhar.
+
+Remover
+Desmarque "Iniciar com o sistema", desfaça em "Conectar o Claude Code…" o que tiver
+conectado, saia pelo menu ("Sair") e mova QuotaDesk.app para o Lixo.
+Os dados ficam em ~/Library/Application Support/AIUsageMonitor.
+Se conectou o Claude Code, sobram em ~/.claude as cópias de segurança
+  settings.json.quotadesk-AAAAMMDD-HHMMSS (data e hora)
+que o app não apaga. Elas podem conter ajustes e chaves antigas: não envie a ninguém. Depois de
+conferir que o Claude Code está normal, mova só as cópias para o Lixo (não o settings.json).
+Se usa CLAUDE_CONFIG_DIR, elas estão nessa pasta.
+
+O que ainda não tem: Escritório com personagens, Criativos, Rotina, Limpeza e Central.
+
+Consulte as licenças no pacote. Os demais serviços e marcas pertencem aos respectivos titulares.
