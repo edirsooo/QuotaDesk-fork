@@ -51,7 +51,7 @@ info.textContent = tabs[0].querySelector('span').textContent;
 const legends = {
   escritorio: screen.alt,
   moderno:'Seis cartões no painel Moderno, com cotas das ferramentas, rotina e computador',
-  central:'Janela da Central no Windows com as abas do T3 Code e do Habblaud e os cartões no rodapé',
+  central:'Biblioteca local na Central com um exemplo de prompt e as guias T3 Code e OpenBot',
   habblaud:'Agentes do Habblaud distribuídos pelas salas, com filtros de conta e máquina',
   desktop:'Painel nativo do Mac com os cartões Codex, Claude Code, Antigravity e Computador'
 };
@@ -59,7 +59,7 @@ tabs.forEach(tab => tab.onclick = () => {
   const name = tab.dataset.tela;
   tabs.forEach(x => x.setAttribute('aria-pressed', x === tab));
   info.textContent = tab.querySelector('span').textContent;
-  screen.src = 'assets/' + name + '.webp';
+  screen.src = 'assets/' + name + '.webp?r=9';
   screen.alt = legends[name];
   screen.removeAttribute('width');
   screen.removeAttribute('height');

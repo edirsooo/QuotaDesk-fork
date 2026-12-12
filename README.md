@@ -16,7 +16,7 @@ No Windows, escolha o visual que combina com o seu jeito de trabalhar. Clique em
 |:---:|:---:|
 | [![Salas das ferramentas e consumo por conta](docs/assets/escritorio.webp)](docs/assets/escritorio.webp) | [![Cartões de uso e renovação das cotas](docs/assets/moderno.webp)](docs/assets/moderno.webp) |
 | **Central** | **Habblaud** |
-| [![Ferramentas reunidas em uma janela](docs/assets/central.webp)](docs/assets/central.webp) | [![Agentes trabalhando no escritório](docs/assets/habblaud.webp)](docs/assets/habblaud.webp) |
+| [![OpenBot, T3 Code e Biblioteca local na Central](docs/assets/central.webp)](docs/assets/central.webp) | [![Agentes trabalhando no escritório](docs/assets/habblaud.webp)](docs/assets/habblaud.webp) |
 
 <details>
 <summary>Ver o painel nativo para macOS e Linux em beta</summary>
