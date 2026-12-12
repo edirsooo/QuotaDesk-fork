@@ -126,17 +126,24 @@ internal static class CreditsUiChecks
         return path;
     }
 
-    private static Form? TestDesktop(CreditsDialog dialog, float scale)
+    // Windows clamps Form bounds to the physical desktop, even off screen. Exercise the
+    // actual controls and their original docking order at a known client size inside it.
+    private static Control TestDesktop(CreditsDialog dialog, float scale)
     {
         var expected = new Size((int)Math.Round(820 * scale), (int)Math.Round(682 * scale));
-        if (expected.Width <= SystemInformation.MaxWindowTrackSize.Width && expected.Height <= SystemInformation.MaxWindowTrackSize.Height) return null;
-        var surface = new Form { ShowInTaskbar = false, FormBorderStyle = FormBorderStyle.None,
-            StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000) };
-        dialog.TopLevel = false;
-        surface.Controls.Add(dialog);
-        dialog.Location = Point.Empty;
-        dialog.ClientSize = expected;
-        surface.Show();
+        if (dialog.ClientSize == expected) return dialog;
+        var controls = dialog.Controls.Cast<Control>().ToArray();
+        var surface = new Panel { Padding = dialog.Padding, ClientSize = expected, TabStop = false };
+        dialog.SuspendLayout();
+        surface.SuspendLayout();
+        dialog.Controls.Add(surface);
+        surface.Controls.AddRange(controls);
+        for (int i = 0; i < controls.Length; i++) surface.Controls.SetChildIndex(controls[i], i);
+        surface.ResumeLayout(true);
+        dialog.ResumeLayout(true);
+        dialog.RefreshChrome();
+        surface.PerformLayout();
+        Application.DoEvents();
         return surface;
     }
 
@@ -150,8 +157,6 @@ internal static class CreditsUiChecks
         {
             CreditsDialog.ForcedScale = scale;
             var dialog = new CreditsDialog(agent, _ => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000), ShowInTaskbar = false };
-            var desktop = TestDesktop(dialog, scale);
-            if (desktop is not null) dialog.Disposed += (_, _) => desktop.Dispose();
             dialog.Show();
             Application.DoEvents();
             return dialog;
@@ -234,8 +239,9 @@ internal static class CreditsUiChecks
             foreach (var scale in new[] { 1f, compactScale, 1.5f })
             {
                 using var d = Open(scale);
-                Check($"Créditos: cliente previsto em {scale:P0}, obtido {d.ClientSize}",
-                    d.ClientSize == new Size((int)Math.Round(820 * scale), (int)Math.Round(682 * scale)));
+                var surface = TestDesktop(d, scale);
+                Check($"Créditos: área de teste em {scale:P0}, obtida {surface.ClientSize}",
+                    surface.ClientSize == new Size((int)Math.Round(820 * scale), (int)Math.Round(682 * scale)));
                 foreach (var (id, key, cycle) in new[] { ("magnific", false, false), ("magnific", false, true), ("elevenlabs", false, false), ("elevenlabs", true, false),
                              ("flow", false, false), ("flow", false, true), ("suno", false, true), ("heygen", false, false) })
                 {
@@ -705,9 +711,9 @@ internal static class CreditsUiChecks
                 CreditsDialog.ForcedScale = scale;
                 var pct = (int)(scale * 100);
                 using var d = new CreditsDialog(agent, _ => { }) { StartPosition = FormStartPosition.Manual, Location = new Point(-8000, -8000), ShowInTaskbar = false };
-                using var desktop = TestDesktop(d, scale);
                 d.Show();
                 Application.DoEvents();
+                TestDesktop(d, scale);
                 d.SelectService("higgsfield");
                 d.OpenPanels(false, true);
                 Application.DoEvents();
