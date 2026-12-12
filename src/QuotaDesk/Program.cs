@@ -97,6 +97,31 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             return CentralT3LiveChecks.Run(args[1]);
         }
+        if (args.Length == 2 && args[0] == "--float-button-preview")
+        {
+            // The round chat button, at 100% and 150%, over a dark and a light page, for the delivery panel.
+            Directory.CreateDirectory(args[1]);
+            using var sheet = new Bitmap(560, 300);
+            using (var g = Graphics.FromImage(sheet))
+            {
+                g.Clear(Color.FromArgb(18, 20, 24));
+                g.FillRectangle(Brushes.WhiteSmoke, 0, 150, 560, 150);
+                var x = 20;
+                foreach (var (accent, badge) in new (Color, Color?)[] { (Theme.Orange, null), (Theme.Blue, null), (Theme.Orange, Theme.Amber), (Theme.Blue, Theme.Green) })
+                {
+                    foreach (var (size, y) in new[] { (46, 40), (69, 30), (46, 190), (69, 180) })
+                    {
+                        using var b = CentralForm.FloatButtonImage(size, accent, badge, false, false);
+                        g.DrawImage(b, size == 46 ? x : x + 52, y);
+                    }
+                    x += 135;
+                }
+            }
+            sheet.Save(Path.Combine(args[1], "botao-epo.png"));
+            using (var big = CentralForm.FloatButtonImage(230, Theme.Orange, null, false, false)) big.Save(Path.Combine(args[1], "botao-epo-grande-claude.png"));
+            using (var big = CentralForm.FloatButtonImage(230, Theme.Blue, null, false, false)) big.Save(Path.Combine(args[1], "botao-epo-grande-gpt.png"));
+            return 0;
+        }
         if (args.Length == 2 && args[0] == "--t3-discover")
         {
             var found = CentralT3Discovery.FindAsync().GetAwaiter().GetResult();
@@ -159,7 +184,7 @@ internal static class Program
             var saved = AppSettings.Load();
             var host = new SettingsHost
             {
-                Settings = saved, GetTopMost = () => true, SetTopMost = _ => { }, SetSideDock = _ => { }, SetCloseOnClickOutside = _ => { }, SetWeather = _ => { },
+                Settings = saved, GetTopMost = () => true, SetTopMost = _ => { }, SetCloseOnClickOutside = _ => { }, SetWeather = _ => { },
                 ChooseCity = () => Task.CompletedTask, Refresh = () => { }, OpenCredits = () => { }, TestNotification = () => { },
                 AppearanceChanged = () => { }, HidePanel = () => { }, Exit = () => { }
             };
@@ -421,6 +446,12 @@ internal static class Program
             var report = ExtrasChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
             File.WriteAllText(args[1], report);
             return report.Contains("FAIL") ? 1 : 0;
+        }
+        if (args.Length == 2 && args[0] == "--dock-preview")
+        {
+            ApplicationConfiguration.Initialize();
+            DockPreview.Render(args[1]);
+            return 0;
         }
         if (args.Length == 2 && args[0] == "--preview-credits")
         {
@@ -1456,7 +1487,7 @@ internal static class Preview
                     using (var card = flyout.Snapshot(a)) card.Save($"{stem}-cartao-{a.Id}.png", ImageFormat.Png);
             var settingsHost = new SettingsHost
             {
-                Settings = AppSettings.Load(), GetTopMost = () => true, SetTopMost = _ => { }, SetSideDock = _ => { }, SetCloseOnClickOutside = _ => { }, SetWeather = _ => { },
+                Settings = AppSettings.Load(), GetTopMost = () => true, SetTopMost = _ => { }, SetCloseOnClickOutside = _ => { }, SetWeather = _ => { },
                 ChooseCity = () => Task.CompletedTask, Refresh = () => { }, OpenCredits = () => { }, TestNotification = () => { },
                 AppearanceChanged = () => { }, HidePanel = () => { }, Exit = () => { }
             };

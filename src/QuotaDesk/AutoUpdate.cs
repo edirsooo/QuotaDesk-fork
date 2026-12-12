@@ -335,22 +335,30 @@ internal sealed class AutoUpdater : IDisposable
             Status = Waiting;
             await Task.Delay(TimeSpan.FromMinutes(1), token).ConfigureAwait(false);
         }
-        var old = here + ".anterior";
-        var exe = Path.Combine(here, "QuotaDesk.exe");
-        var script = Path.Combine(Path.GetTempPath(), "QuotaDesk-atualizar.ps1");
-        File.WriteAllText(script, SwapScript, new UTF8Encoding(true));
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
-        {
-            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
-        };
-        foreach (var a in new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", script,
-                     "-Wait", Environment.ProcessId.ToString(), "-Dest", here, "-New", stage, "-Old", old, "-Exe", exe })
-            psi.ArgumentList.Add(a);
+        var psi = SwapStartInfo(here, stage);
         // A conversation, a draft or something unsaved may appear meanwhile: the swap only starts with the app
         // agreeing, at that instant, to close. Quitting may still wait for a cleanup, so the swap script has no time limit.
         _notice("Atualizando o QuotaDesk", "Versão nova recebida de outro PC da rede local. O QuotaDesk fecha e abre de novo em alguns segundos.");
         await Task.Delay(1500, token).ConfigureAwait(false);
         while (!_exit(() => Process.Start(psi))) await Task.Delay(TimeSpan.FromMinutes(1), token).ConfigureAwait(false);
+    }
+
+    internal static ProcessStartInfo SwapStartInfo(string here, string stage)
+    {
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"))
+        {
+            UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden
+        };
+        // Only compiled script text is executable. Pass paths separately, including any PowerShell metacharacters.
+        const string command = "& {\n" + SwapScript + "\n} -Wait $env:QD_SWAP_PID -Dest $env:QD_SWAP_DEST -New $env:QD_SWAP_STAGE -Old $env:QD_SWAP_OLD -Exe $env:QD_SWAP_EXE";
+        foreach (var arg in new[] { "-NoProfile", "-NonInteractive", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(command)) })
+            psi.ArgumentList.Add(arg);
+        psi.Environment["QD_SWAP_PID"] = Environment.ProcessId.ToString();
+        psi.Environment["QD_SWAP_DEST"] = here;
+        psi.Environment["QD_SWAP_STAGE"] = stage;
+        psi.Environment["QD_SWAP_OLD"] = here + ".anterior";
+        psi.Environment["QD_SWAP_EXE"] = Path.Combine(here, "QuotaDesk.exe");
+        return psi;
     }
 
     // Waits for the app to close, keeps the current folder as .anterior and puts the new one in its place; on any

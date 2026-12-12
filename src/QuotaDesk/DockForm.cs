@@ -8,7 +8,7 @@ using System.Windows.Forms;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// Optional side dock: a thin strip on the right edge of the screen (one track per tool) that opens on hover into a
+/// Optional edge dock: a thin strip (one track per tool) that opens on hover into a
 /// half disc — one round gauge per tool along the arc, and in the middle the reading of the gauge under the pointer
 /// (or of whatever is closest to its limit). Hovering a gauge also shows its full card beside the dock; the wheel
 /// switches models/services; a click opens the panel. It never takes focus and redraws only when something changes.
@@ -16,21 +16,35 @@ namespace AIUsageMonitor;
 /// </summary>
 internal sealed class DockForm : Form
 {
-    private const int SlimWidth = 9, Cell = 90, Pad = 10;
-    // At rest the dock is a short pill on the screen edge: one small rounded track per item.
-    private const int SlimCell = 44, SlimPad = 9;
-    // Half disc: its centre sits on the screen edge; the gauges ride an inner arc.
-    private const float Radius = 178, ItemRadius = 140, MaxStep = 36, Bleed = 4;
+    private const int SlimWidth = DockLayout.SlimWidth, SlimCell = DockLayout.SlimCell, SlimPad = DockLayout.SlimPad;
     private readonly System.Windows.Forms.Timer _leave = new() { Interval = 60 };
     private readonly QuotaFlyout _flyout = new();
     private IReadOnlyList<AgentStatus> _agents = [];
     private bool _wide;
-    private float _scale = 1;
+    private DockPreferences _options = new();
+    private DockMonitor? _monitor;
+    private DockLayout _layout;
     private int _hoverIndex = -1;
     private DateTime _hoverSince;
+    private DateTime _keepFlyoutUntil;
     private bool _watching;
+    private Point? _press;
+    private int _pressCenter;
+    private double? _dragPosition;
+    private ContextMenuStrip? _menu;
 
     public event Action? OpenRequested;
+    public event Action? HideRequested;
+    public event Action<DockPreferences>? PreferencesRequested;
+
+    public void Configure(DockPreferences options)
+    {
+        if (_options == options && _monitor is not null) return;
+        _options = options;
+        _hoverIndex = -1;
+        HideFlyouts();
+        RefreshMonitor();
+    }
 
     // The computer: one more gauge after the tools, with its own hover card.
     private readonly PcFlyout _pcFlyout = new();
@@ -51,7 +65,7 @@ internal sealed class DockForm : Form
     {
         var resize = enabled != _todoEnabled;
         (_todoEnabled, _todo) = (enabled, view);
-        if (resize) Place();
+        if (resize) { _hoverIndex = -1; HideFlyouts(); Place(); }
         if (Visible) QueueRedraw();
     }
 
@@ -66,7 +80,7 @@ internal sealed class DockForm : Form
     {
         var resize = enabled != _pcEnabled;
         (_pcEnabled, _pc, _pcHistory, _pcLimits) = (enabled, pc, history, limits);
-        if (resize) { if (!enabled) _pcFlyout.HideNow(); Place(); QueueRedraw(); return; }
+        if (resize) { _hoverIndex = -1; HideFlyouts(); Place(); QueueRedraw(); return; }
         if (!enabled || !Visible) return;
         _pcFlyout.ShowData(pc, history, limits);
         QueueRedraw();
@@ -81,34 +95,34 @@ internal sealed class DockForm : Form
         TopMost = true;
         AutoScaleMode = AutoScaleMode.None;
         Cursor = Cursors.Hand;
-        MouseEnter += (_, _) => SetWide(true);
-        // Hover already shows the tool's card; a click goes straight to the full panel.
-        MouseClick += (_, e) =>
-        {
-            if (e.Button != MouseButtons.Left) return;
-            var cell = IndexAt(e.Location);
-            _flyout.HideNow();
-            _pcFlyout.HideNow();
-            if (IsPc(cell)) PcDetailsRequested?.Invoke(); else if (IsOrg(cell)) TodoOpenRequested?.Invoke(); else OpenRequested?.Invoke();
-        };
-        MouseMove += (_, e) => Hover(IndexAt(e.Location));
+        MouseEnter += (_, _) => { if (_press is null && _menu is null) SetWide(true); };
         _flyout.OpenPanelRequested += () => OpenRequested?.Invoke();
         // Enter/leave events are unreliable for a no-activate window that resizes under the cursor:
         // a poll of the pointer position decides (only while the dock is shown).
         _leave.Tick += (_, _) =>
         {
-            var inside = Contains(Cursor.Position);
-            SetWide(inside);
-            Hover(inside ? IndexAt(PointToClient(Cursor.Position)) : -1);
+            var pointer = Cursor.Position;
+            // A no-activate window can lose mouse messages outside its surface even after requesting capture.
+            if (_press is not null)
+            {
+                if ((Control.MouseButtons & MouseButtons.Left) != 0) MoveDrag(pointer);
+                else EndPress(pointer, false);
+                return;
+            }
+            if (_menu is not null) return;
+            var inside = _layout.Contains(pointer, Bounds, _wide);
+            var index = inside ? IndexAt(PointToClient(pointer)) : -1;
+            var onCard = _flyout.Visible && _flyout.Bounds.Contains(pointer) || _pcFlyout.Visible && _pcFlyout.Bounds.Contains(pointer);
+            if (index >= 0 || onCard) _keepFlyoutUntil = DateTime.Now.AddMilliseconds(450);
+            var keepCard = onCard || DateTime.Now < _keepFlyoutUntil;
+            SetWide(inside || keepCard && (_flyout.Visible || _pcFlyout.Visible));
+            Hover(inside ? IndexAt(PointToClient(pointer)) : -1);
             // Hover shows the card after a short rest on a gauge; leaving hides it.
             if (_hoverIndex >= 0 && DateTime.Now - _hoverSince > TimeSpan.FromMilliseconds(260) &&
                 !IsOrg(_hoverIndex) && (IsPc(_hoverIndex) ? !_pcFlyout.Visible : !_flyout.Visible || _flyout.AgentId != _agents[_hoverIndex].Id))
                 ShowFlyout(_hoverIndex);
             // The routine has no side card: its reading is the middle of the disc, and a click opens its window.
-            if (IsOrg(_hoverIndex)) { _flyout.HideNow(); _pcFlyout.HideNow(); }
-            // Off the gauges: the card goes at once, unless the pointer is on its way into it (or already on it).
-            if (_hoverIndex < 0 && _flyout.Visible && !_flyout.Bounds.Contains(Cursor.Position)) _flyout.HideNow();
-            if (_hoverIndex < 0 && _pcFlyout.Visible && !_pcFlyout.Bounds.Contains(Cursor.Position)) _pcFlyout.HideNow();
+            if (IsOrg(_hoverIndex) || _hoverIndex < 0 && !keepCard) HideFlyouts();
             var watching = Watching;
             if (watching != _watching) { _watching = watching; WatchingChanged?.Invoke(); }
             // Quick only with the pointer near the bar or a card open; elsewhere four looks a second are enough.
@@ -118,14 +132,110 @@ internal sealed class DockForm : Form
         };
         VisibleChanged += (_, _) =>
         {
-            if (Visible) { _drawnKey = null; _leave.Start(); Place(); Redraw(); }
+            if (Visible) { _drawnKey = null; _leave.Start(); RefreshMonitor(); }
             else
             {
-                _leave.Stop(); _flyout.HideNow(); _pcFlyout.HideNow();
+                _leave.Stop(); HideFlyouts();
+                _press = null;
+                _dragPosition = null;
+                Capture = false;
+                Cursor = Cursors.Hand;
+                _wide = false;
+                _hoverIndex = -1;
                 // Hidden: no longer watched, said at once so the fast reading cadence stops too.
                 if (_watching) { _watching = false; WatchingChanged?.Invoke(); }
             }
         };
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        _press = PointToScreen(e.Location);
+        _pressCenter = _layout.Center;
+        _leave.Interval = 30;
+        Capture = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_press is not null) MoveDrag(PointToScreen(e.Location));
+        else if (_menu is null) Hover(IndexAt(e.Location));
+    }
+
+    private void MoveDrag(Point point)
+    {
+        if (_press is not { } start) return;
+        var threshold = _layout.Horizontal ? SystemInformation.DragSize.Width : SystemInformation.DragSize.Height;
+        if (_dragPosition is null && Math.Abs(_layout.Axis(point) - _layout.Axis(start)) < threshold) return;
+        var move = _layout.PositionAfterDrag(_pressCenter, start, point);
+        if (_dragPosition == move) return;
+        _dragPosition = move;
+        HideFlyouts();
+        _hoverIndex = -1;
+        Cursor = _layout.Horizontal ? Cursors.SizeWE : Cursors.SizeNS;
+        _wide = false;
+        Place();
+        Redraw();
+    }
+
+    protected override void OnMouseUp(MouseEventArgs e)
+    {
+        base.OnMouseUp(e);
+        var point = PointToScreen(e.Location);
+        if (e.Button == MouseButtons.Right && _press is null) { OpenMenu(point); return; }
+        if (e.Button == MouseButtons.Left && _press is not null) EndPress(point, true);
+    }
+
+    private void EndPress(Point point, bool allowClick)
+    {
+        MoveDrag(point);
+        var position = _dragPosition;
+        _press = null;
+        _dragPosition = null;
+        Capture = false;
+        Cursor = Cursors.Hand;
+        if (position is { } moved)
+        {
+            PreferencesRequested?.Invoke(_options.WithPosition(moved));
+            Place();
+            Redraw();
+            return;
+        }
+        if (!allowClick || !_layout.Contains(point, Bounds, _wide)) return;
+        var cell = IndexAt(PointToClient(point));
+        HideFlyouts();
+        if (IsPc(cell)) PcDetailsRequested?.Invoke(); else if (IsOrg(cell)) TodoOpenRequested?.Invoke(); else OpenRequested?.Invoke();
+    }
+
+    private void OpenMenu(Point point)
+    {
+        HideFlyouts();
+        _hoverIndex = -1;
+        var menu = AppMenu.Create(_layout.DpiScale);
+        _menu = menu;
+        var edges = AppMenu.Submenu(menu, "Borda");
+        foreach (var edge in new[] { DockEdge.Left, DockEdge.Right, DockEdge.Top, DockEdge.Bottom })
+            edges.DropDownItems.Add(AppMenu.Radio(edges.DropDown, DockPreferences.Label(edge), _options.Edge == edge,
+                () => PreferencesRequested?.Invoke(_options with { Edge = edge })));
+        menu.Items.Add(edges);
+        var sizes = AppMenu.Submenu(menu, "Tamanho");
+        foreach (var (label, size) in new[] { ("Pequeno", 70), ("Normal", 100), ("Grande", 150) })
+            sizes.DropDownItems.Add(AppMenu.Radio(sizes.DropDown, label, _options.Size == size,
+                () => PreferencesRequested?.Invoke(_options with { Size = size })));
+        menu.Items.Add(sizes);
+        menu.Items.Add(AppMenu.Item(menu, "Esconder o dock", () => HideRequested?.Invoke()));
+        menu.Closed += (_, _) => { _menu = null; if (IsHandleCreated && !Disposing) BeginInvoke(menu.Dispose); };
+        menu.Show(point);
+    }
+
+    private void HideFlyouts()
+    {
+        _flyout.HideNow();
+        _pcFlyout.HideNow();
+        _keepFlyoutUntil = DateTime.MinValue;
     }
 
     /// <summary>
@@ -145,9 +255,8 @@ internal sealed class DockForm : Form
     private sealed record DockVisualState(
         DateTimeOffset Now,
         bool Wide,
-        int Width,
-        int Height,
-        float Scale,
+        bool Hidden,
+        DockLayout Layout,
         string CastId,
         int HoverIndex,
         int CenterIndex,
@@ -167,15 +276,16 @@ internal sealed class DockForm : Form
         var now = ClockOverrideForTests?.Invoke() ?? DateTimeOffset.Now;
         var shown = _agents.Select(a => Shown(a, now)).ToArray();
         var center = _wide && _hoverIndex >= 0 && _hoverIndex < Cells ? _hoverIndex : MostUsed(now, shown);
-        return new DockVisualState(now, _wide, Width, Height, _scale, Cast.Current, _hoverIndex, center,
+        return new DockVisualState(now, _wide, !_wide && _options.AutoHide && _press is null && _menu is null, _layout, Cast.Current, _hoverIndex, center,
             CreditChoice.Selected, CreditChoice.Label, _agents, shown, _pcEnabled, _pc, _pcLimits, PcName, _todoEnabled, _todo);
     }
 
     private static string DrawKey(DockVisualState s)
     {
+        var size = s.Layout.Bounds(s.Wide).Size;
         var key = new System.Text.StringBuilder()
-            .Append(s.Wide ? 'W' : 'S').Append(s.Width).Append('x').Append(s.Height).Append('@').Append(s.Scale)
-            .Append('#').Append(s.CastId).Append('|').Append(s.CenterIndex).Append(Theme.Modern ? "|M" : "|V");
+            .Append(s.Hidden ? 'H' : s.Wide ? 'W' : 'S').Append(size.Width).Append('x').Append(size.Height).Append('@').Append(s.Layout.Scale).Append('/').Append(s.Layout.Edge)
+            .Append('#').Append(s.CastId).Append('|').Append(s.CenterIndex).Append(Theme.Modern ? $"|M{Theme.Palette.GetHashCode()}" : "|V");
         void Window(LimitWindow? w, Color tone, bool stale)
         {
             if (w is null) { key.Append(":-"); return; }
@@ -234,45 +344,7 @@ internal sealed class DockForm : Form
 
     // ---------------------------------------------------------------- geometry (logical units)
 
-    private float WideW => Radius + Bleed;
-    private float WideH => Radius * 2 + Bleed * 2;
-    private PointF DiscCenter => new(WideW, WideH / 2);
-
-    /// <summary>Centre of gauge <paramref name="index"/>: the first one at the top of the arc, the last at the bottom.</summary>
-    private PointF ItemCenter(int index)
-    {
-        var count = Math.Max(1, Cells);
-        var step = count > 1 ? Math.Min(MaxStep, 150f / (count - 1)) : 0;
-        var delta = ((count - 1) / 2f - index) * step * MathF.PI / 180f;
-        var c = DiscCenter;
-        return new PointF(c.X - ItemRadius * MathF.Cos(delta), c.Y - ItemRadius * MathF.Sin(delta));
-    }
-
-    private bool Contains(Point screen)
-    {
-        if (!Bounds.Contains(screen)) return false;
-        if (!_wide) return true;
-        var p = PointToClient(screen);
-        var (x, y) = (p.X / _scale - DiscCenter.X, p.Y / _scale - DiscCenter.Y);
-        return x * x + y * y <= (Radius + 6) * (Radius + 6);
-    }
-
-    private int IndexAt(Point client)
-    {
-        var (x, y) = (client.X / _scale, client.Y / _scale);
-        if (!_wide)
-        {
-            var row = y - SlimPad;
-            var index = row < 0 ? -1 : (int)(row / SlimCell);
-            return index >= 0 && index < Cells ? index : -1;
-        }
-        for (var i = 0; i < Cells; i++)
-        {
-            var c = ItemCenter(i);
-            if ((x - c.X) * (x - c.X) + (y - c.Y) * (y - c.Y) <= 31 * 31) return i;
-        }
-        return -1;
-    }
+    private int IndexAt(Point client) => _layout.Hit(client, _wide);
 
     private void Hover(int index)
     {
@@ -284,18 +356,15 @@ internal sealed class DockForm : Form
 
     private void ShowFlyout(int index)
     {
-        // Beside the whole dock, level with the gauge.
-        var centerY = _wide ? ItemCenter(index).Y : SlimPad + index * SlimCell + SlimCell / 2f;
-        var height = (int)(Cell * _scale);
-        var anchor = new Rectangle(Left, Top + (int)(centerY * _scale) - height / 2, Width, height);
+        var anchor = _layout.Flyout(index, Bounds, _wide);
         if (IsPc(index))
         {
             _flyout.HideNow();
-            _pcFlyout.ShowFor(_pc, _pcHistory, _pcLimits, anchor, _scale);
+            _pcFlyout.ShowFor(_pc, _pcHistory, _pcLimits, anchor);
             return;
         }
         _pcFlyout.HideNow();
-        _flyout.ShowFor(_agents[index], anchor, _scale);
+        _flyout.ShowFor(_agents[index], anchor);
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -313,17 +382,16 @@ internal sealed class DockForm : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        _scale = DeviceDpi / 96f;
         Place();
         Redraw();
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
+        // Our bounds already use the target monitor's physical pixels.
+        e.Cancel = true;
         base.OnDpiChanged(e);
-        _scale = e.DeviceDpiNew / 96f;
-        Place();
-        Redraw();
+        QueueMonitorRefresh();
     }
 
     /// <summary>Resolution, main monitor or taskbar changed: the dock goes to the edge of the new work area.</summary>
@@ -332,9 +400,14 @@ internal sealed class DockForm : Form
         const int WM_SETTINGCHANGE = 0x1A, WM_DISPLAYCHANGE = 0x7E, SPI_SETWORKAREA = 0x2F;
         base.WndProc(ref m);
         if (m.Msg != WM_DISPLAYCHANGE && !(m.Msg == WM_SETTINGCHANGE && m.WParam == SPI_SETWORKAREA)) return;
+        QueueMonitorRefresh();
+    }
+
+    private void QueueMonitorRefresh()
+    {
         if (!IsHandleCreated || IsDisposed) return;
         // After the message: Windows may still be moving the windows, and the list of screens is renewed by it.
-        try { BeginInvoke(() => { if (!IsDisposed) { Place(); Redraw(); } }); }
+        try { BeginInvoke(() => { if (!IsDisposed) RefreshMonitor(); }); }
         catch (InvalidOperationException) { }
     }
 
@@ -347,7 +420,7 @@ internal sealed class DockForm : Form
     {
         var resize = agents.Count != _agents.Count;
         _agents = agents;
-        if (resize) Place();
+        if (resize) { _hoverIndex = -1; HideFlyouts(); Place(); }
         _flyout.ShowData(agents);
         QueueRedraw();
     }
@@ -363,11 +436,27 @@ internal sealed class DockForm : Form
 
     private void Place()
     {
-        var width = (int)Math.Ceiling((_wide ? WideW : SlimWidth) * _scale);
-        var height = (int)Math.Ceiling((_wide ? WideH : SlimPad * 2 + SlimCell * Math.Max(1, Cells)) * _scale);
-        if (FixedLocationForTests is { } pos) { SetBounds(pos.X, pos.Y, width, height); return; }
-        var area = (Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
-        SetBounds(area.Right - width, area.Top + (area.Height - height) / 2, width, height);
+        if (_monitor is null) ResolveMonitor();
+        var options = _dragPosition is { } moved ? _options.WithPosition(moved) : _options;
+        _layout = _layout with { Options = options, Cells = Cells };
+        var bounds = _layout.Bounds(_wide);
+        if (FixedLocationForTests is { } pos) bounds.Location = pos;
+        if (Bounds != bounds) Bounds = bounds;
+    }
+
+    private void ResolveMonitor()
+    {
+        _monitor = DockMonitor.Resolve(DockMonitor.Connected(), _options.Monitor);
+        _layout = new DockLayout(_monitor?.Area ?? SystemInformation.WorkingArea, _options, _monitor?.DpiScale ?? 1, Cells);
+    }
+
+    private void RefreshMonitor()
+    {
+        var previous = _layout;
+        ResolveMonitor();
+        if (previous.Area != _layout.Area || previous.DpiScale != _layout.DpiScale) HideFlyouts();
+        Place();
+        Redraw();
     }
 
     // ---------------------------------------------------------------- drawing
@@ -408,47 +497,57 @@ internal sealed class DockForm : Form
         if (drawn == _drawnKey) return;   // nothing on the bar or the open disc changed
         _drawnKey = drawn;
         RedrawBitmapCountForTests++;
-        using var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
-        using (var g = Graphics.FromImage(bitmap))
-        {
-            g.ScaleTransform(_scale, _scale);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; // ClearType needs an opaque surface under it
-            if (state.Wide) PaintDisc(g, state); else PaintSlim(g, state);
-        }
+        using var bitmap = Render(state);
         Push(bitmap);
+    }
+
+    private Bitmap Render(DockVisualState state)
+    {
+        var bounds = state.Layout.Bounds(state.Wide);
+        var bitmap = new Bitmap(bounds.Width, bounds.Height, PixelFormat.Format32bppPArgb);
+        if (state.Hidden) return bitmap;
+        using var g = Graphics.FromImage(bitmap);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        var scale = state.Layout.Scale;
+        g.ScaleTransform(scale, scale);
+        // Match the raster edge after rounding up to whole pixels.
+        if (state.Layout.Edge == DockEdge.Right && state.Wide) g.TranslateTransform(bounds.Width / scale - DockLayout.Depth, 0);
+        if (state.Layout.Edge == DockEdge.Bottom && state.Wide) g.TranslateTransform(0, bounds.Height / scale - DockLayout.Depth);
+        if (state.Wide) PaintDisc(g, state); else PaintSlim(g, state);
+        return bitmap;
     }
 
     /// <summary>Previews: the open disc (optionally with one gauge hovered) painted off-screen.</summary>
     internal Bitmap Snapshot(IReadOnlyList<AgentStatus> agents, bool pcEnabled, PcSnapshot? pc, int hover = -1, TodoView? todo = null)
     {
-        (_agents, _pcEnabled, _pc, _hoverIndex, _scale, _wide) = (agents, pcEnabled, pc, hover, 1, true);
-        (_todoEnabled, _todo) = (todo is not null, todo ?? TodoView.Empty);
-        var state = CaptureVisualState();
-        var bitmap = new Bitmap((int)Math.Ceiling(WideW), (int)Math.Ceiling(WideH), PixelFormat.Format32bppPArgb);
+        using var dock = SnapshotDock(agents, pcEnabled, pc, new DockLayout(new Rectangle(0, 0, 1920, 1080), new(), 1, 0), true, hover, todo);
+        var bitmap = new Bitmap(dock.Width, dock.Height, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(bitmap);
-        g.Clear(Color.FromArgb(60, 64, 72)); // any desktop behind it
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        PaintDisc(g, state);
+        g.Clear(Color.FromArgb(60, 64, 72));
+        g.DrawImageUnscaled(dock, 0, 0);
         return bitmap;
     }
 
     /// <summary>Previews: the resting pill, four times its size, over a mid-grey "desktop".</summary>
     internal Bitmap SnapshotSlim(IReadOnlyList<AgentStatus> agents, bool pcEnabled, PcSnapshot? pc, TodoView? todo = null)
     {
-        (_agents, _pcEnabled, _pc, _hoverIndex, _scale, _wide) = (agents, pcEnabled, pc, -1, 1, false);
-        (_todoEnabled, _todo) = (todo is not null, todo ?? TodoView.Empty);
-        var state = CaptureVisualState();
-        var bitmap = new Bitmap((SlimWidth + 30) * 4, (SlimPad * 2 + SlimCell * Math.Max(1, Cells) + 40) * 4, PixelFormat.Format32bppPArgb);
+        using var dock = SnapshotDock(agents, pcEnabled, pc, new DockLayout(new Rectangle(0, 0, 3000, 3000), new(), 4, 0), false, -1, todo);
+        var bitmap = new Bitmap(dock.Width + 120, dock.Height + 160, PixelFormat.Format32bppPArgb);
         using var g = Graphics.FromImage(bitmap);
         g.Clear(Color.FromArgb(96, 104, 120));
-        g.ScaleTransform(4, 4);
-        g.TranslateTransform(30, 20);
-        g.SetClip(new RectangleF(0, 0, SlimWidth, 4000));   // the screen ends here
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        PaintSlim(g, state);
+        g.DrawImageUnscaled(dock, 120, 80);
         return bitmap;
+    }
+
+    internal Bitmap SnapshotDock(IReadOnlyList<AgentStatus> agents, bool pcEnabled, PcSnapshot? pc,
+        DockLayout layout, bool wide, int hover = -1, TodoView? todo = null)
+    {
+        (_agents, _pcEnabled, _pc, _hoverIndex, _wide) = (agents, pcEnabled, pc, hover, wide);
+        (_todoEnabled, _todo) = (todo is not null, todo ?? TodoView.Empty);
+        _options = layout.Options;
+        _layout = layout with { Cells = Cells };
+        return Render(CaptureVisualState());
     }
 
     /// <summary>A track with round ends, filled from the bottom.</summary>
@@ -467,13 +566,23 @@ internal sealed class DockForm : Form
     private void PaintSlim(Graphics g, DockVisualState state)
     {
         var now = state.Now;
-        var height = SlimPad * 2 + SlimCell * Math.Max(1, Cells);
-        var trackBack = Color.FromArgb(150, 44, 52, 74);
+        var height = state.Layout.SlimSpan;
+        var bounds = state.Layout.Bounds(false);
+        var width = (state.Layout.Horizontal ? bounds.Height : bounds.Width) / state.Layout.Scale;
+        using var orientation = state.Layout.Edge switch
+        {
+            DockEdge.Left => new Matrix(-1, 0, 0, 1, SlimWidth, 0),
+            DockEdge.Top => new Matrix(0, -1, 1, 0, 0, SlimWidth),
+            DockEdge.Bottom => new Matrix(0, 1, 1, 0, 0, width - SlimWidth),
+            _ => new Matrix(1, 0, 0, 1, width - SlimWidth, 0)
+        };
+        g.MultiplyTransform(orientation);
+        var trackBack = Theme.Skin(Color.FromArgb(150, 44, 52, 74));
         // A translucent pill, round on the side that faces the screen and flush with the edge on the other.
         using (var pill = Theme.Rounded(new RectangleF(0.5f, 0.5f, SlimWidth + 8, height - 1), 6.5f))
         {
-            using (var back = new SolidBrush(Color.FromArgb(200, 7, 11, 18))) g.FillPath(back, pill);
-            using var edge = new Pen(Color.FromArgb(110, 70, 82, 112), 1f);
+            using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(200, 7, 11, 18)))) g.FillPath(back, pill);
+            using var edge = new Pen(Theme.Skin(Color.FromArgb(110, 70, 82, 112)), 1f);
             g.DrawPath(edge, pill);
         }
         RectangleF Track(int index, float x = 3f, float width = 3.6f) => new(x, SlimPad + index * SlimCell + 4, width, SlimCell - 8);
@@ -516,21 +625,22 @@ internal sealed class DockForm : Form
     private void PaintDisc(Graphics g, DockVisualState state)
     {
         var now = state.Now;
-        var c = DiscCenter;
+        const float Radius = DockLayout.Radius, ItemRadius = DockLayout.ItemRadius;
+        var c = state.Layout.DiscCenter;
         var disc = new RectangleF(c.X - Radius, c.Y - Radius, Radius * 2, Radius * 2);
-        using (var fill = new SolidBrush(Color.FromArgb(10, 13, 22))) g.FillEllipse(fill, disc);
-        using (var rim = new Pen(Color.FromArgb(58, 68, 96), 2f)) g.DrawEllipse(rim, RectangleF.Inflate(disc, -1, -1));
+        using (var fill = new SolidBrush(Theme.Skin(Color.FromArgb(10, 13, 22)))) g.FillEllipse(fill, disc);
+        using (var rim = new Pen(Theme.Skin(Color.FromArgb(58, 68, 96)), 2f)) g.DrawEllipse(rim, RectangleF.Inflate(disc, -1, -1));
         // A faint rail under the gauges ties them into one arc.
         var rail = new RectangleF(c.X - ItemRadius, c.Y - ItemRadius, ItemRadius * 2, ItemRadius * 2);
-        using (var guide = new Pen(Color.FromArgb(22, 27, 42), 2f)) g.DrawEllipse(guide, rail);
+        using (var guide = new Pen(Theme.Skin(Color.FromArgb(22, 27, 42)), 2f)) g.DrawEllipse(guide, rail);
 
         for (var i = 0; i < Cells; i++)
         {
-            var p = ItemCenter(i);
+            var p = state.Layout.ItemCenter(i);
             if (i == state.HoverIndex)
                 using (var glow = new SolidBrush(Color.FromArgb(46, IsPc(i) ? PcPaint.Accent : IsOrg(i) ? OrgPaint.Accent : Theme.Look(state.Agents[i].Id).Accent)))
                     g.FillEllipse(glow, p.X - 32, p.Y - 32, 64, 64);
-            using (var seat = new SolidBrush(Color.FromArgb(10, 13, 22))) g.FillEllipse(seat, p.X - 27, p.Y - 27, 54, 54);
+            using (var seat = new SolidBrush(Theme.Skin(Color.FromArgb(10, 13, 22)))) g.FillEllipse(seat, p.X - 27, p.Y - 27, 54, 54);
             if (IsPc(i)) PaintPcGauge(g, p);
             else if (IsOrg(i)) OrgPaint.Gauge(g, p, state.Todo);
             else PaintAgentGauge(g, state.Agents[i], state.ShownWindows[i], p, now);
@@ -549,7 +659,7 @@ internal sealed class DockForm : Form
             var inner = RectangleF.Inflate(outer, -7, -7);
             foreach (var (w, rect, stroke, lighten, from, to) in new[] { (five, outer, 5f, 0f, 20f, 28f), (week, inner, 4f, 0.35f, 13.5f, 20f) })
             {
-                using (var back = new Pen(Color.FromArgb(30, 36, 54), stroke)) g.DrawEllipse(back, rect);
+                using (var back = new Pen(Theme.Skin(Color.FromArgb(30, 36, 54)), stroke)) g.DrawEllipse(back, rect);
                 if (w.UsedRounded > 0)
                     using (var arc = new Pen(Tone(look, w, lighten, stale || w.Waiting), stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                         g.DrawArc(arc, rect, -90, 360f * w.UsedRounded / 100f);
@@ -561,7 +671,7 @@ internal sealed class DockForm : Form
         var used = window?.UsedRounded ?? 0;
         var color = window is null ? Theme.TextFaint : stale || window.Waiting ? Theme.Mix(look.Accent, Theme.TextFaint, 0.55f) : used >= 90 ? Theme.Red : look.Accent;
         var ring = RectangleF.Inflate(outer, -1, -1);
-        using (var back = new Pen(Color.FromArgb(30, 36, 54), 6f)) g.DrawEllipse(back, ring);
+        using (var back = new Pen(Theme.Skin(Color.FromArgb(30, 36, 54)), 6f)) g.DrawEllipse(back, ring);
         if (used > 0)
             using (var arc = new Pen(color, 6f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
                 g.DrawArc(arc, ring, -90, 360f * used / 100f);
@@ -576,7 +686,7 @@ internal sealed class DockForm : Form
     {
         var angle = (-90 + 360 * pacePercent / 100) * Math.PI / 180;
         var (dx, dy) = ((float)Math.Cos(angle), (float)Math.Sin(angle));
-        using var outline = new Pen(Color.FromArgb(5, 8, 14), 6f);
+        using var outline = new Pen(Theme.Skin(Color.FromArgb(5, 8, 14)), 6f);
         using var tick = new Pen(Theme.PaceColor(delta), 3f);
         g.DrawLine(outline, center.X + dx * (from - 1), center.Y + dy * (from - 1), center.X + dx * (to + 1), center.Y + dy * (to + 1));
         g.DrawLine(tick, center.X + dx * from, center.Y + dy * from, center.X + dx * to, center.Y + dy * to);
@@ -606,7 +716,7 @@ internal sealed class DockForm : Form
         // CPU outside, GPU inside.
         foreach (var (value, rect, stroke, calm) in new[] { (_pc?.CpuPercent, outer, 5f, PcPaint.Accent), (_pc?.GpuPercent, inner, 4f, Theme.Mix(PcPaint.Accent, Color.White, 0.35f)) })
         {
-            using (var back = new Pen(Color.FromArgb(30, 36, 54), stroke)) g.DrawEllipse(back, rect);
+            using (var back = new Pen(Theme.Skin(Color.FromArgb(30, 36, 54)), stroke)) g.DrawEllipse(back, rect);
             if (value is not { } v || v < 1) continue;
             using var arc = new Pen(PcPaint.LoadColor(v, calm), stroke) { StartCap = LineCap.Round, EndCap = LineCap.Round };
             g.DrawArc(arc, rect, -90, 360f * (float)Math.Clamp(v, 0, 100) / 100f);
@@ -674,16 +784,35 @@ internal sealed class DockForm : Form
             }
         }
 
-        // Right-aligned against the screen edge, inside the gauges' arc.
-        var right = DiscCenter.X - 14;
-        var y = DiscCenter.Y;
-        const float room = 96;
-        using (var bar = new SolidBrush(accent)) g.FillRectangle(bar, right + 5, y - 34, 3, 68);
-        if (Theme.Modern) Theme.OnBaselineRight(g, big, Theme.Font("display", 28f, FontStyle.Bold), bigColor, right, y - 15);
-        else PixelFont.Draw(g, big, right - PixelFont.Measure(big, 3, 3, bold: true), y - 36, 3, bigColor, 3, bold: true);
-        RightFit(g, name, Theme.Font("mono", 13f, FontStyle.Bold), Theme.Text, right, y - 8, room);
-        RightFit(g, line1, Theme.Font("mono", 10.5f), Theme.Label, right, y + 9, room);
-        RightFit(g, line2, Theme.Font("mono", 10.5f), line2Color, right, y + 24, room);
+        var center = state.Layout.DiscCenter;
+        var (x, y, align, room) = state.Layout.Edge switch
+        {
+            DockEdge.Left => (center.X + 14, center.Y, StringAlignment.Near, 96f),
+            DockEdge.Top => (center.X, center.Y + 53, StringAlignment.Center, 162f),
+            DockEdge.Bottom => (center.X, center.Y - 53, StringAlignment.Center, 162f),
+            _ => (center.X - 14, center.Y, StringAlignment.Far, 96f)
+        };
+        using (var bar = new SolidBrush(accent))
+        {
+            if (state.Layout.Horizontal)
+                g.FillRectangle(bar, x - 32, state.Layout.Edge == DockEdge.Top ? 8 : center.Y - 11, 64, 3);
+            else g.FillRectangle(bar, x + (align == StringAlignment.Far ? 5 : -8), y - 34, 3, 68);
+        }
+        if (Theme.Modern)
+        {
+            var font = Theme.Font("display", 28f, FontStyle.Bold);
+            var width = Theme.TextWidth(g, big, font);
+            var right = align == StringAlignment.Far ? x : x + (align == StringAlignment.Center ? width / 2 : width);
+            Theme.OnBaselineRight(g, big, font, bigColor, right, y - 15);
+        }
+        else
+        {
+            var width = PixelFont.Measure(big, 3, 3, bold: true);
+            PixelFont.Draw(g, big, AlignedX(x, width, align), y - 36, 3, bigColor, 3, bold: true);
+        }
+        Fit(g, name, Theme.Font("mono", 13f, FontStyle.Bold), Theme.Text, x, y - 8, room, align);
+        Fit(g, line1, Theme.Font("mono", 10.5f), Theme.Label, x, y + 9, room, align);
+        Fit(g, line2, Theme.Font("mono", 10.5f), line2Color, x, y + 24, room, align);
     }
 
     /// <summary>Index of the gauge with the highest usage (the computer counts by its tightest resource).</summary>
@@ -700,12 +829,17 @@ internal sealed class DockForm : Form
         return best >= 0 ? best : Cells > 0 ? 0 : -1;
     }
 
-    private static void RightFit(Graphics g, string text, Font font, Color color, float right, float y, float room)
+    private static float AlignedX(float x, float width, StringAlignment align) => align switch
+    {
+        StringAlignment.Far => x - width, StringAlignment.Center => x - width / 2, _ => x
+    };
+
+    private static void Fit(Graphics g, string text, Font font, Color color, float x, float y, float room, StringAlignment align)
     {
         if (text.Length == 0) return;
         while (text.Length > 3 && g.MeasureString(text, font).Width > room + 6) text = text[..^2] + "…";
         using var brush = new SolidBrush(color);
-        g.DrawString(text, font, brush, right - g.MeasureString(text, font).Width + 3, y);
+        g.DrawString(text, font, brush, AlignedX(x, g.MeasureString(text, font).Width, align) + (align == StringAlignment.Far ? 3 : 0), y);
     }
 
     protected override void OnMouseWheel(MouseEventArgs e)
@@ -759,7 +893,7 @@ internal sealed class DockForm : Form
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _leave.Dispose(); _flyout.Dispose(); _pcFlyout.Dispose(); }
+        if (disposing) { _leave.Dispose(); _menu?.Dispose(); _flyout.Dispose(); _pcFlyout.Dispose(); }
         base.Dispose(disposing);
     }
 }

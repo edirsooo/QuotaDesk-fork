@@ -65,8 +65,10 @@ internal static class ClaudeQuota
     private static ProviderSnapshot ReadCurrent(DateTimeOffset now)
     {
         // the T3 Code of the Mac (MacQuota's copy) counts as one more exact source; the newest wins.
-        var statusLine = T3Usage.Newest(T3Usage.Newest(ReadStatusLine(now), T3Usage.ReadClaude(now), now),
-            File.Exists(MacQuota.ClaudeMirror) ? T3Usage.ReadClaude(now, MacQuota.ClaudeMirror) : null, now);
+        var line = ReadStatusLine(now);
+        var pc = T3Usage.ReadClaude(now);
+        var mac = File.Exists(MacQuota.ClaudeMirror) ? T3Usage.ReadClaude(now, MacQuota.ClaudeMirror) : null;
+        var statusLine = WithoutDroppedFiveHour(T3Usage.Newest(T3Usage.Newest(line, pc, now), mac, now), [line, pc, mac]);
         var desktop = ReadDesktopHistory(now);
 
         var confirmation = ReadConfirmedWeeklyReset();
@@ -92,6 +94,25 @@ internal static class ClaudeQuota
         }
         return MergeSources(statusLine, desktop, now, confirmation.At, confirmation.RepeatWeekly);
     }
+
+    /// <summary>
+    /// After an upgrade to a plan without the 5-hour limit (Max → Ultra), one copy of T3 kept reporting the old
+    /// 5-hour window (98%, resetting hours later) while the other copy, read seconds apart, no longer had it. A stale
+    /// cache keeps windows but never invents an absence: when any fresh exact reading of the plan (weekly present, about
+    /// the same time as the newest) lacks the 5-hour window, the plan has none and it is dropped. A downgrade works the
+    /// other way by itself: once every fresh reading has the window again, it shows.
+    /// </summary>
+    internal static ProviderSnapshot? WithoutDroppedFiveHour(ProviderSnapshot? merged, IEnumerable<ProviderSnapshot?> sources)
+    {
+        if (merged is null || merged.Find(WindowKind.FiveHour) is null) return merged;
+        var newest = merged.UpdatedAt;
+        var lost = sources.Any(s => s is not null && !s.Stale && newest - s.UpdatedAt <= PlanShapeAgreement &&
+            s.Windows.Any(w => w.Kind == WindowKind.Weekly && w.Model is null) &&
+            !s.Windows.Any(w => w.Kind == WindowKind.FiveHour && w.Model is null));
+        return lost ? merged with { Windows = merged.Windows.Where(w => w.Kind != WindowKind.FiveHour || w.Model is not null).ToArray() } : merged;
+    }
+
+    private static readonly TimeSpan PlanShapeAgreement = TimeSpan.FromMinutes(30);
 
     /// <summary>Weekly cycle restart outside the confirmed renewal time, found in the app's history (plan change).</summary>
     public static DateTimeOffset? LastPlanRestart { get; private set; }

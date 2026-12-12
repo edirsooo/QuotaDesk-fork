@@ -34,7 +34,7 @@ internal sealed partial class CentralForm
     internal bool HasDrafts => AllPages.Any(t => t.View is { IsDisposed: false } && (t.EditedAt != DateTime.MinValue || t.Unwatched || t.ChatDraft));
 
     private bool CanSleep(CentralTab tab) =>
-        !HasTurn(tab) && !tab.IsT3 && tab.Id is not (T3MacId or ClaudeWebId or ChatGptId) &&!tab.IsOrca && !tab.IsHabblaud && !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
+        !HasTurn(tab) && !tab.IsT3 && tab.Id is not (T3MacId or ClaudeWebId or ChatGptId or OpenBotId) &&!tab.IsOrca && !tab.IsHabblaud && !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && !tab.IsFilePreview && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
 
     /// <summary>
     /// Web AI tabs (Claude, ChatGPT, T3 Mac) may be suspended (never released/closed) while out of sight
@@ -42,7 +42,7 @@ internal sealed partial class CentralForm
     /// </summary>
     private bool CanSuspendAi(CentralTab tab, bool away) =>
         !HasTurn(tab) && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime)
-        && (tab.Id is ClaudeWebId or ChatGptId || (tab.Id == T3MacId && away));
+        && (tab.Id is ClaudeWebId or ChatGptId or OpenBotId || (tab.Id == T3MacId && away));
 
     /// <summary>
     /// A page that opened a new tab a moment ago, and that tab: if it is a sign-in, one answers the other. With the new
@@ -252,7 +252,7 @@ internal sealed partial class CentralForm
         {
             if (!away && ReferenceEquals(tab, _current) && !_hiddenPages.ContainsKey(tab.Id)) continue;
             if (CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
-            if (!tab.Sleeping && (CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or T3MacId)) count++;
+            if (!tab.Sleeping && (CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or OpenBotId or T3MacId)) count++;
         }
         if (_t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible)) count++;
         return count;
@@ -267,7 +267,7 @@ internal sealed partial class CentralForm
         {
             if (!away && ReferenceEquals(tab, _current) && !_hiddenPages.ContainsKey(tab.Id)) continue;
             if (CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
-            if (!(CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or T3MacId) || tab.Sleeping) continue;
+            if (!(CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or OpenBotId or T3MacId) || tab.Sleeping) continue;
             try
             {
                 core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;

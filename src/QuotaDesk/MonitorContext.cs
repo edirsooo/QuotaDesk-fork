@@ -34,6 +34,7 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     public MonitorContext(EventWaitHandle? showSignal = null, bool openNow = false, EventWaitHandle? centralSignal = null, bool centralNow = false)
     {
+        PcPaint.RemotePcOn = RemotePc.Enabled;
         // The user's order and hidden cards, before the panel draws anything. The Mac's card first: a hidden "mac"
         // is only kept by Load when that card exists.
         CardCatalog.SetMac(MacConfig.Present(_settings));
@@ -43,6 +44,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         CardCatalog.Warn = text => _uiContext?.Post(_ => MessageBox.Show(Form.ActiveForm, text, "QuotaDesk"), null);
         // Changed on the panel, in the Central or here: an open settings window follows.
         CardCatalog.Changed += () => _settingsForm?.RefreshAppearanceCards();
+        Theme.Configure(_settings);
         _form = new MonitorForm();
         // Creating the first control installs the WinForms context on this thread.
         _uiContext = SynchronizationContext.Current;
@@ -63,7 +65,8 @@ internal sealed partial class MonitorContext : ApplicationContext
         _form.CloseOnClickOutside = _settings.CloseOnClickOutside;
         _form.CardsOnly = _settings.CardsOnly;
         _form.Modern = _settings.PanelStyle == "modern";
-        PanelSound.Configure(_settings.PanelSound, _settings.PanelVolume, _settings.PanelEffects, _settings.MusicSet, _settings.PanelMusic, _settings.EffectsVolume, _settings.MusicRepeat);
+        // Playback starts only after an explicit request in this session.
+        PanelSound.Configure(_settings.PanelSound, _settings.PanelVolume, _settings.PanelEffects, _settings.MusicSet, false, _settings.EffectsVolume, _settings.MusicRepeat);
         PanelSound.Rooms = !_settings.CardsOnly && _settings.PanelStyle != "modern";
         Cast.Changed += () => { _settings.CastId = Cast.Current; _settings.AltCast = Cast.Chosen; _settings.Save(); };
         // Only real preferences are saved: the Central's wait and the track changes no longer write settings.json.
@@ -118,14 +121,8 @@ internal sealed partial class MonitorContext : ApplicationContext
             _notifyItem!.Checked = _settings.NotifyRenewals;
         }) { Checked = _settings.NotifyRenewals };
         menu.Items.Add(_notifyItem);
-        ToolStripMenuItem? dockItem = null;
-        dockItem = new ToolStripMenuItem("Barra lateral na borda da tela", null, (_, _) =>
-        {
-            _settings.SideDock = !_settings.SideDock;
-            _settings.Save();
-            dockItem!.Checked = _settings.SideDock;
-            if (_settings.SideDock) { _dock.Show(); UpdateDisplay(); } else _dock.Hide();
-        }) { Checked = _settings.SideDock };
+        var dockItem = new ToolStripMenuItem("Mostrar o dock", null, (_, _) => ChangeDock(!_settings.SideDock, _settings.Dock))
+            { Checked = _settings.SideDock };
         menu.Items.Add(dockItem);
         _weatherItem = new ToolStripMenuItem("Clima real na janela (Open-Meteo)", null, (_, _) =>
         {
@@ -164,12 +161,10 @@ internal sealed partial class MonitorContext : ApplicationContext
         _icon = new NotifyIcon { Text = "QuotaDesk", ContextMenuStrip = menu, Visible = true };
         // while the Central exists (on screen, minimized, behind other windows or in the tray), the icon brings
         // the Central forward; the panel never opens on top of it. Without the Central, the icon opens the panel.
-        _icon.DoubleClick += (_, _) => ShowMain();
         _icon.MouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
-            if (CentralOpen) OpenCentral();
-            else if (_form.Visible) _form.Activate();
+            ShowMain();
         };
         _icon.BalloonTipClicked += (_, _) => OpenNotice(ToolToast.Shown);
         NoticePopup.Clicked = OpenNotice;
@@ -222,6 +217,9 @@ internal sealed partial class MonitorContext : ApplicationContext
                 if (_form.IsHandleCreated) once(_form, EventArgs.Empty);
             }
         };
+        _dock.Configure(_settings.Dock);
+        _dock.PreferencesRequested += options => ChangeDock(_settings.SideDock, options);
+        _dock.HideRequested += () => ChangeDock(false, _settings.Dock);
         if (_settings.SideDock) _dock.Show();
         _form.PcDetailsRequested += OpenPcDetails;
         _form.PcActionRequested += RunPcAction;
@@ -252,9 +250,9 @@ internal sealed partial class MonitorContext : ApplicationContext
         if (showSignal is not null)
             _showWait = ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) =>
             {
-                try { if (!_exiting) _form.BeginInvoke(ShowMain); } catch (InvalidOperationException) { }
+                try { if (!_exiting) _form.BeginInvoke(OpenFromShortcut); } catch (InvalidOperationException) { }
             }, null, Timeout.Infinite, false);
-        if (openNow) _form.BeginInvoke(ShowMain);
+        if (openNow) _form.BeginInvoke(OpenFromShortcut);
         if (_settings.IsNew) _form.BeginInvoke(OpenWelcome);
         if (centralSignal is not null)
             _centralWait = ThreadPool.RegisterWaitForSingleObject(centralSignal, (_, _) =>
@@ -450,7 +448,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         };
         _form.MacActionRequested += id =>
         {
-            MacUi.Handle(id, _form, () => _mac?.Poke());
+            MacUi.Handle(id, CardActionOwner, () => _mac?.Poke());
             if (id == "login") _form.Invalidate();
         };
         _form.VisibleChanged += (_, _) => ApplyMacForeground();
@@ -657,6 +655,7 @@ internal sealed partial class MonitorContext : ApplicationContext
             _central.Show();
             _central?.QuotasChanged();   // a reading may be running already
         }
+        if (_central is null || _central.IsDisposed) return;
         if (!_central.Visible) _central.Show();
         // Restored before the tab is chosen, so the page is sized for the real window.
         if (_central.WindowState == FormWindowState.Minimized) ShowWindow(_central.Handle, 9);
@@ -737,6 +736,11 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     /// <summary>Broom button: the cleanup window; asking Claude Code (the old sweep) is a small action inside it.</summary>
     private CleanupForm? _cleanupTool;
+    private Form CardActionOwner =>
+#if WITH_CENTRAL
+        _central is { IsDisposed: false, Visible: true } ? _central :
+#endif
+        _form;
     private void RunPcAction(string action)
     {
         try
@@ -748,8 +752,14 @@ internal sealed partial class MonitorContext : ApplicationContext
                     System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("ms-settings:about") { UseShellExecute = true })?.Dispose();
                     break;
                 case "Processos":
-                    PcProcessesForm.Open(_pc, _form);
+                    PcProcessesForm.Open(_pc, CardActionOwner);
                     break;
+                case RemotePc.Label:
+                {
+                    var problem = RemotePc.Open(CardActionOwner, (Control.ModifierKeys & Keys.Control) != 0);
+                    if (problem is not null) MessageBox.Show(CardActionOwner, problem, "QuotaDesk · PC remoto", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    break;
+                }
                 case "Otimizar":
                     OpenOptimizeWindow();
                     break;
@@ -973,6 +983,21 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     private SettingsForm? _settingsForm;
 
+    private void ChangeDock(bool visible, DockPreferences options)
+    {
+        var (oldVisible, oldOptions) = (_settings.SideDock, _settings.Dock);
+        if (visible == oldVisible && options == oldOptions) return;
+        (_settings.SideDock, _settings.Dock) = (visible, options);
+        if (_settings.Save())
+        {
+            _dock.Configure(options);
+            if (!visible) _dock.Hide();
+            else if (!_dock.Visible) { _dock.Show(); UpdateDisplay(); }
+        }
+        else (_settings.SideDock, _settings.Dock) = (oldVisible, oldOptions);
+        _settingsForm?.RefreshDockOptions();
+    }
+
     /// <summary>The cards' order and hidden ones, kept only if they can be written.</summary>
     internal static bool PersistCards(AppSettings settings)
     {
@@ -1023,7 +1048,7 @@ internal sealed partial class MonitorContext : ApplicationContext
                 _central?.SceneShapeChanged();
 #endif
             },
-            SetSideDock = on => { if (on) { _dock.Show(); UpdateDisplay(); } else _dock.Hide(); },
+            ChangeDock = ChangeDock,
             SetWeather = on =>
             {
                 if (on && _settings.Latitude is null) { _ = ChooseCityAsync(); return; }
@@ -1106,7 +1131,11 @@ internal sealed partial class MonitorContext : ApplicationContext
 
     private void ApplyModern(bool on)
     {
+        Theme.Configure(_settings);
         _form.Modern = on;
+        _form.Invalidate();
+        foreach (var window in Application.OpenForms.OfType<DarkForm>().ToArray())
+            window.RefreshChrome();
         StyleChanged();
         UpdateDisplay();
 #if WITH_CENTRAL
@@ -1501,11 +1530,20 @@ internal sealed partial class MonitorContext : ApplicationContext
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
 
     private void Open()
+        => OpenPanelAt(centered: false);
+
+    private void OpenFromShortcut()
+    {
+        if (CentralOpen) OpenCentral();
+        else OpenPanelAt(centered: true);
+    }
+
+    private void OpenPanelAt(bool centered)
     {
         UpdateDisplay();
         UpdatePc();
         UpdateTodo();
-        _form.ShowNearTray();
+        if (centered) _form.ShowCentered(); else _form.ShowNearTray();
         RefreshStaleSources(TimeSpan.FromSeconds(45));
     }
 

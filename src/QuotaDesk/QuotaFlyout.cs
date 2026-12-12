@@ -16,7 +16,7 @@ internal sealed class QuotaFlyout : Form
     private const int W = 330, Pad = 18, Header = 58, Block = 96, CreditBlock = 46, Foot = 10;
     private float _scale = 1;
     private AgentStatus? _agent;
-    private Rectangle _anchor;
+    private DockFlyoutAnchor _anchor;
     public string? AgentId => _agent?.Id;
 
     public event Action? OpenPanelRequested;
@@ -27,7 +27,7 @@ internal sealed class QuotaFlyout : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
-        BackColor = Color.FromArgb(5, 10, 16);
+        BackColor = Theme.Skin(Color.FromArgb(5, 10, 16));
         AutoScaleMode = AutoScaleMode.None;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         Cursor = Cursors.Hand;
@@ -65,12 +65,12 @@ internal sealed class QuotaFlyout : Form
 
     private RectangleF CloseRect => new(W - 40, 14, 26, 26);
 
-    /// <summary>Shows <paramref name="agent"/> to the left of <paramref name="anchor"/> (screen coordinates of its dock ring).</summary>
-    public void ShowFor(AgentStatus agent, Rectangle anchor, float scale)
+    protected override void OnDpiChanged(DpiChangedEventArgs e) { e.Cancel = true; base.OnDpiChanged(e); }
+
+    public void ShowFor(AgentStatus agent, DockFlyoutAnchor anchor)
     {
         _agent = agent;
         _anchor = anchor;
-        _scale = scale;
         Place();
         if (!Visible) Show();
         Invalidate();
@@ -87,17 +87,20 @@ internal sealed class QuotaFlyout : Form
     }
 
     /// <summary>Previews: the card for <paramref name="agent"/> painted off-screen.</summary>
-    internal Bitmap Snapshot(AgentStatus agent)
+    internal Bitmap Snapshot(AgentStatus agent, DockFlyoutAnchor? anchor = null)
     {
         _agent = agent;
-        _scale = 1;
-        var bmp = new Bitmap(W, LogicalHeight);
+        var (bounds, scale) = anchor?.Place(ContentSize) ?? (new Rectangle(Point.Empty, ContentSize), 1f);
+        _scale = scale;
+        var bmp = new Bitmap(bounds.Width, bounds.Height);
         using var g = Graphics.FromImage(bmp);
-        OnPaint(new PaintEventArgs(g, new Rectangle(0, 0, W, LogicalHeight)));
+        g.Clear(BackColor);
+        OnPaint(new PaintEventArgs(g, new Rectangle(Point.Empty, bmp.Size)));
         return bmp;
     }
 
     public void HideNow() => Hide();
+    internal Size ContentSize => new(W, LogicalHeight);
 
     private IReadOnlyList<LimitWindow> Windows(AgentStatus a) =>
         a.Quota.Windows.OrderBy(w => w.Kind switch { WindowKind.FiveHour => 0, WindowKind.Weekly => 1, WindowKind.Monthly => 2, _ => 3 }).ToList();
@@ -114,12 +117,9 @@ internal sealed class QuotaFlyout : Form
 
     private void Place()
     {
-        var area = Screen.FromRectangle(_anchor).WorkingArea;
-        var width = (int)Math.Ceiling(W * _scale);
-        var height = (int)Math.Ceiling(LogicalHeight * _scale);
-        var x = _anchor.Left - width - (int)(2 * _scale); // almost touching, so the pointer can move onto it
-        var y = Math.Clamp(_anchor.Top + _anchor.Height / 2 - height / 2, area.Top + 8, Math.Max(area.Top + 8, area.Bottom - height - 8));
-        SetBounds(Math.Max(area.Left + 8, x), y, width, height);
+        var (bounds, scale) = _anchor.Place(ContentSize);
+        _scale = scale;
+        if (Bounds != bounds) Bounds = bounds;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -129,8 +129,8 @@ internal sealed class QuotaFlyout : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         var h = LogicalHeight;
-        using (var bg = new SolidBrush(Color.FromArgb(10, 13, 22))) g.FillRectangle(bg, 0, 0, W, h);
-        using (var edge = new Pen(Color.FromArgb(48, 58, 84), 2f)) g.DrawRectangle(edge, 1, 1, W - 2, h - 2);
+        using (var bg = new SolidBrush(Theme.Skin(Color.FromArgb(10, 13, 22)))) g.FillRectangle(bg, 0, 0, W, h);
+        using (var edge = new Pen(Theme.Skin(Color.FromArgb(48, 58, 84)), 2f)) g.DrawRectangle(edge, 1, 1, W - 2, h - 2);
         if (_agent is not { } agent) return;
         var now = DateTimeOffset.Now;
         var look = Theme.Look(agent.Id);
@@ -180,7 +180,7 @@ internal sealed class QuotaFlyout : Form
 
         var bar = new RectangleF(Pad, y + 28, W - 2 * Pad, 9);
         using (var track = Theme.Rounded(bar, 4.5f))
-        using (var back = new SolidBrush(Color.FromArgb(40, 46, 64))) g.FillPath(back, track);
+        using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(40, 46, 64)))) g.FillPath(back, track);
         var fillWidth = bar.Width * w.UsedRounded / 100f;
         var spent = w.UsedUp;
         var barColor = stale ? Theme.Mix(look.Accent, Theme.TextFaint, 0.55f) : spent ? Theme.Red : look.Accent;

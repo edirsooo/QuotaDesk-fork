@@ -98,6 +98,8 @@ internal sealed class AppSettings
     public List<string>? HiddenCards { get; set; }
     /// <summary>"modern" = painel Moderno (minimalista, sem personagens); anything else = Escritório voxel 3D.</summary>
     public string? PanelStyle { get; set; }
+    public string? ModernBackground { get; set; }
+    public string? ModernAccent { get; set; }
 
     /// <summary>Balloon when a plan seems to change: 5-hour window comes or goes, new plan or allowance, cycle restart.</summary>
     public bool NotifyPlanChanges { get; set; } = true;
@@ -137,6 +139,10 @@ internal sealed class AppSettings
     public bool? MacMonitor { get; set; }
     /// <summary>The Mac's T3 page (https://<name>.ts.net/); empty = found through Tailscale (MacConfig.T3Url).</summary>
     public string? MacT3Url { get; set; }
+    /// <summary>name of the Mac's T3 tab in the Central; empty = "T3 Mac" (MacConfig.T3Name).</summary>
+    public string? MacT3Name { get; set; }
+    /// <summary>RustDesk ID of the remote PC. The first click asks for the ID.</summary>
+    public string? RemotePcId { get; set; }
 
     /// <summary>Name on the PC card; empty = the model read from the firmware ("Meu PC").</summary>
     public string? PcName { get; set; }
@@ -173,8 +179,10 @@ internal sealed class AppSettings
     public int? EffectsVolume { get; set; }
     public bool MusicRepeat { get; set; }
 
-    /// <summary>Thin dock on the right edge of the screen that expands on hover.</summary>
+    /// <summary>Dock that expands on hover. Keep the original visibility key for existing installations.</summary>
     public bool SideDock { get; set; } = true;
+    private DockPreferences _dock = new();
+    public DockPreferences Dock { get => _dock; set => _dock = value ?? new(); }
 
     /// <summary>Antigravity model shown on its card, the dock and the tray (by name).</summary>
     public string? AntigravityModel { get; set; }
@@ -230,7 +238,26 @@ internal sealed class AppSettings
     internal string? CustomPath { get; set; }
 
     private string FilePath => CustomPath ?? PathOnDisk;
-    private static string PathOnDisk => Path.Combine(ClaudeIntegration.DataDirectory, "settings.json");
+    private static string PathOnDisk => TestInstancePath.Value ?? Path.Combine(ClaudeIntegration.DataDirectory, "settings.json");
+
+    /// <summary>
+    /// A review build opened with --test-instance starts from a copy of the real settings and saves there
+    /// (%TEMP%\QuotaDesk-test-instance), so moving or resizing its panel never changes the installed app's settings.
+    /// </summary>
+    private static readonly Lazy<string?> TestInstancePath = new(() =>
+    {
+        if (!Environment.GetCommandLineArgs().Contains("--test-instance")) return null;
+        var folder = Path.Combine(Path.GetTempPath(), "QuotaDesk-test-instance");
+        var copy = Path.Combine(folder, "settings.json");
+        try
+        {
+            Directory.CreateDirectory(folder);
+            var real = Path.Combine(ClaudeIntegration.DataDirectory, "settings.json");
+            if (File.Exists(real)) File.Copy(real, copy, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        return copy;
+    });
 
     public static AppSettings Load(string? customPath = null)
     {

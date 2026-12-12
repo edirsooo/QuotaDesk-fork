@@ -15,7 +15,13 @@ namespace AIUsageMonitor;
 /// </summary>
 internal sealed class TodoForm : DarkForm
 {
-    private const int W = 600, H = 724, Margin24 = 24, RowHeight = 46, GoalRowHeight = 64, HeaderHeight = 30, EditorHeight = 158;
+    private const int W = 600, MaxH = 724, MinH = 520, Margin24 = 24, RowHeight = 46, GoalRowHeight = 64, HeaderHeight = 30, EditorHeight = 158;
+    /// <summary>
+    /// The window's height in logical px: 724 when the screen has room, shorter on a small work area
+    /// (a 1080p notebook at 150% has 672) so the editor, the hint and "Desfazer" never fall under the taskbar.
+    /// Only the list gets shorter; the editor stays the same at the bottom.
+    /// </summary>
+    private int H = MaxH;
     private const int GoalsTab = 3, FocusTab = 4;
     private static readonly string[] Tabs = ["Hoje", "Próximos", "Rotina", "Metas", "Foco"];
     private static readonly string[] RepeatKeys = ["none", "daily", "weekdays", "weekly"];
@@ -34,6 +40,17 @@ internal sealed class TodoForm : DarkForm
     private string? _hoverAction, _editing, _progressFor, _hoverFocus, _hoverStrip, _lastTip;
     private TodoItem? _removed;
     private List<Row> _rows = [];
+    /// <summary>
+    /// A click on a task's text checks it only after the double-click time: a double click there edits that
+    /// same task and checks nothing. Before, the first click checked it, the list reordered (done ones go last) and the
+    /// second click checked and opened the task that had moved under the pointer.
+    /// </summary>
+    private readonly System.Windows.Forms.Timer _clickTimer = new();
+    private (string Id, DateOnly Day)? _pendingToggle;
+    /// <summary>The task under the pointer when the button went down; the click acts only if it is still the same one.</summary>
+    private string? _downId;
+    /// <summary>The button-up that follows a double click is part of it, not a new click.</summary>
+    private bool _skipUp;
     /// <summary>The day the "Hoje" tab shows; null = today, following the turn of the day.</summary>
     private DateOnly? _viewDay;
     private DateOnly _shownToday;
@@ -55,7 +72,7 @@ internal sealed class TodoForm : DarkForm
         foreach (var box in new[] { _text, _date, _time, _target })
         {
             box.BorderStyle = BorderStyle.FixedSingle;
-            box.BackColor = Color.FromArgb(20, 24, 38);
+            box.BackColor = Theme.Skin(Color.FromArgb(20, 24, 38));
             box.ForeColor = Theme.Text;
             box.HandleCreated += (_, _) => FieldMargin(box);
         }
@@ -64,18 +81,23 @@ internal sealed class TodoForm : DarkForm
         _date.PlaceholderText = "25/11";
         _time.PlaceholderText = "14:30";
         _target.PlaceholderText = "10k";
+        // masks that step aside for words and suffixes ("amanhã", "sexta", "9h15", "10k", "-200"); the task's
+        // own text (also the amount in "Somar na meta") has none.
+        InputMask.Attach(_date, MaskKind.Date, MaskOptions.Soft | MaskOptions.YearOptional);
+        InputMask.Attach(_time, MaskKind.Time, MaskOptions.Soft);
+        InputMask.Attach(_target, MaskKind.Integer, MaskOptions.Soft | MaskOptions.Decimals);
         foreach (var combo in new[] { _when, _repeat })
         {
             combo.DropDownStyle = ComboBoxStyle.DropDownList;
             combo.FlatStyle = FlatStyle.Flat;
-            combo.BackColor = Color.FromArgb(20, 24, 38);
+            combo.BackColor = Theme.Skin(Color.FromArgb(20, 24, 38));
             combo.ForeColor = Theme.Text;
             combo.DrawMode = DrawMode.OwnerDrawFixed;
             combo.DrawItem += (sender, e) =>
             {
                 if (e.Index < 0) return;
                 var box = (ComboBox)sender!;
-                using var back = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Color.FromArgb(90, 70, 20) : Color.FromArgb(20, 24, 38));
+                using var back = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Color.FromArgb(90, 70, 20) : Theme.Skin(Color.FromArgb(20, 24, 38)));
                 e.Graphics.FillRectangle(back, e.Bounds);
                 TextRenderer.DrawText(e.Graphics, box.Items[e.Index]!.ToString(), box.Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 6, e.Bounds.Height),
                     Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
@@ -97,8 +119,8 @@ internal sealed class TodoForm : DarkForm
         _add.ForeColor = Color.White;
         _add.FlatAppearance.BorderColor = OrgPaint.Accent;
         _cancel.Text = "Cancelar";
-        _cancel.BackColor = Color.FromArgb(22, 25, 40);
-        _cancel.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 108);
+        _cancel.BackColor = Theme.Skin(Color.FromArgb(22, 25, 40));
+        _cancel.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(70, 80, 108));
         _cancel.Visible = false;
         _add.Click += (_, _) => Commit();
         _cancel.Click += (_, _) => StopEditing();
@@ -111,6 +133,11 @@ internal sealed class TodoForm : DarkForm
             else if (e.KeyCode == Keys.Escape) { if (_editing is not null || _progressFor is not null) StopEditing(); else Close(); e.SuppressKeyPress = true; }
         };
         _undoTimer.Tick += (_, _) => { _undoTimer.Stop(); _removed = null; Invalidate(); };
+        _clickTimer.Tick += (_, _) =>
+        {
+            _clickTimer.Stop();
+            if (_pendingToggle is { } pending) { _pendingToggle = null; ApplyToggle(pending.Id, pending.Day); }
+        };
         _confettiTimer.Tick += (_, _) => StepConfetti();
         // The window may stay open across the turn of the day: today's list then becomes the new day's.
         _shownToday = Today;
@@ -128,9 +155,15 @@ internal sealed class TodoForm : DarkForm
         FocusTimer.Changed += OnFocusChanged;
         FormClosed += (_, _) =>
         {
+            // A click still waiting for a possible double click is not lost when the window closes right after it.
+            if (_pendingToggle is { } pending && _store.All.FirstOrDefault(i => i.Id == pending.Id) is { } waiting)
+                _store.Toggle(pending.Id, pending.Day, !waiting.IsDone(pending.Day));
+            _pendingToggle = null;
+            _clickTimer.Stop();
             _store.Changed -= OnStoreChanged;
             FocusTimer.Changed -= OnFocusChanged;
             _undoTimer.Dispose();
+            _clickTimer.Dispose();
             _confettiTimer.Dispose();
             _dayTimer.Dispose();
             _tips.Dispose();
@@ -185,17 +218,32 @@ internal sealed class TodoForm : DarkForm
     }
     private RectangleF EditorRect => new(0, H - EditorHeight, W, EditorHeight);
 
+    internal override void RefreshChrome()
+    {
+        base.RefreshChrome();
+        foreach (Control control in new Control[] { _text, _date, _time, _target, _when, _repeat })
+        {
+            control.ForeColor = Theme.Text;
+            control.BackColor = Theme.Skin(Color.FromArgb(20, 24, 38));
+        }
+        _cancel.BackColor = Theme.Skin(Color.FromArgb(22, 25, 40));
+        _cancel.ForeColor = Theme.Text;
+        _cancel.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(70, 80, 108));
+        Arrange(_s);
+    }
+
     private void Arrange(float scale)
     {
         _s = scale;
         Bar.Height = Px(TitleBar.LogicalHeight);
-        var family = Theme.Mono ?? FontFamily.GenericSansSerif;
+        var family = Theme.InterfaceFace;
         Font = new Font(family, 10f);
         _text.Font = new Font(family, 11f);
         _date.Font = _time.Font = _target.Font = _when.Font = _repeat.Font = new Font(family, 10f);
         _add.Font = _cancel.Font = new Font(family, 10f, FontStyle.Bold);
         _when.ItemHeight = _repeat.ItemHeight = Px(24);
 
+        H = FitHeight(scale);
         ClientSize = new Size(Px(W), Px(H));
         ArrangeEditor();
         foreach (var box in new[] { _text, _date, _time, _target }) FieldMargin(box);   // a new font puts it back to zero
@@ -241,8 +289,10 @@ internal sealed class TodoForm : DarkForm
         // With the day field showing, the others narrow so "Repetir" does not run into the button.
         var withDay = _when.SelectedIndex == 2;
         Field(_when, "QUANDO", withDay ? 128 : 164);   // "Sem data (meta)" whole, beside the arrow
-        Field(_date, "DIA", 76, withDay);
-        Field(_time, "LEMBRETE", withDay ? 70 : 76, !goal);
+        // Revisão the mask completes "29/12/26" to "" on leaving; the day box fits the whole date
+        // (it showed "/12/2026", cut), and the reminder gives up the 6 px it does not need for "08:30".
+        Field(_date, "DIA", 96, withDay);
+        Field(_time, "LEMBRETE", withDay ? 64 : 76, !goal);
         Field(_repeat, "REPETIR", withDay ? 120 : 128, !goal);
         Field(_target, "ALVO (OPCIONAL)", 150, goal);
         _add.SetBounds(Px(W - Margin24 - ButtonWidth), Px(top + FieldsTop - 2), Px(ButtonWidth), Px(FieldHeight + 4));
@@ -250,22 +300,44 @@ internal sealed class TodoForm : DarkForm
     }
 
     protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); FollowMonitor(); }
-    protected override void OnShown(EventArgs e) { base.OnShown(e); FollowMonitor(); ArrangeEditor(); _text.Focus(); }
+    protected override void OnShown(EventArgs e) { base.OnShown(e); FollowMonitor(); ArrangeEditor(); KeepOnScreen(); _text.Focus(); }
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         // This window sizes itself: Windows' suggested rectangle (which assumes a caption) would add a strip at the bottom.
         e.Cancel = true;
         base.OnDpiChanged(e);
         Arrange(e.DeviceDpiNew / 96f);
+        KeepOnScreen();
     }
     protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); FollowMonitor(); }
 
-    /// <summary>The window may be born on, or dragged to, a monitor with another scale than the primary one.</summary>
+    /// <summary>The window may be born on, or dragged to, a monitor with another scale (or another height) than the primary one.</summary>
     private void FollowMonitor()
     {
         if (!IsHandleCreated) return;
         var dpi = GetDpiForWindow(Handle);
-        if (dpi != 0 && Math.Abs(dpi / 96f - _s) > 0.01f) Arrange(dpi / 96f);
+        if (dpi == 0) return;
+        if (Math.Abs(dpi / 96f - _s) > 0.01f || FitHeight(dpi / 96f) != H) Arrange(dpi / 96f);
+    }
+
+    /// <summary>The monitor's work area (without the taskbar) the window is on, or the one under the pointer before it exists.</summary>
+    private Rectangle WorkArea => (IsHandleCreated ? Screen.FromHandle(Handle) : Screen.FromPoint(Cursor.Position)).WorkingArea;
+
+    /// <summary>724 logical px when it fits; otherwise the work area minus a little air, never below 520.</summary>
+    private int FitHeight(float scale)
+    {
+        var room = (int)Math.Floor(WorkArea.Height / Math.Max(0.5f, scale)) - 8;
+        return Math.Clamp(room, MinH, MaxH);
+    }
+
+    /// <summary>Inside the work area of its monitor (like HistoryForm.KeepOnScreen): nothing under the taskbar.</summary>
+    private void KeepOnScreen()
+    {
+        var area = WorkArea;
+        if (!area.IntersectsWith(Bounds)) return;   // previews draw it off screen
+        var x = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width));
+        var y = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
+        if (x != Left || y != Top) Location = new Point(x, y);
     }
 
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr window);
@@ -374,6 +446,8 @@ internal sealed class TodoForm : DarkForm
 
     private void Commit()
     {
+        // Enter comes before the field is left: "29/12/26" becomes first.
+        foreach (var box in new[] { _date, _time, _target }) InputMask.Complete(box);
         var today = Today;
         if (_progressFor is { } goalId)
         {
@@ -556,7 +630,7 @@ internal sealed class TodoForm : DarkForm
         var counts = Counts();
         var tabWidth = tabs.Width / Tabs.Length;
         using (var track = Theme.Rounded(tabs, 9))
-        using (var trackFill = new SolidBrush(Color.FromArgb(18, 21, 34))) g.FillPath(trackFill, track);
+        using (var trackFill = new SolidBrush(Theme.Skin(Color.FromArgb(18, 21, 34)))) g.FillPath(trackFill, track);
         for (var i = 0; i < Tabs.Length; i++)
         {
             var r = new RectangleF(tabs.X + i * tabWidth + 3, tabs.Y + 3, tabWidth - 6, tabs.Height - 6);
@@ -607,14 +681,14 @@ internal sealed class TodoForm : DarkForm
             // A thin thumb shows there is more.
             var track = new RectangleF(list.Right + 6, list.Y, 3, list.Height);
             var thumbHeight = Math.Max(24, track.Height * list.Height / ContentHeight);
-            using var thumb = new SolidBrush(Color.FromArgb(70, 80, 108));
+            using var thumb = new SolidBrush(Theme.Skin(Color.FromArgb(70, 80, 108)));
             g.FillRectangle(thumb, track.X, track.Y + (track.Height - thumbHeight) * _scroll / MaxScroll, track.Width, thumbHeight);
         }
 
         // Editor.
         var editor = EditorRect;
-        using (var back = new SolidBrush(Color.FromArgb(9, 11, 19))) g.FillRectangle(back, editor);
-        using (var line = new Pen(Color.FromArgb(30, 36, 54))) g.DrawLine(line, 0, editor.Y, W, editor.Y);
+        using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(9, 11, 19)))) g.FillRectangle(back, editor);
+        using (var line = new Pen(Theme.Skin(Color.FromArgb(30, 36, 54)))) g.DrawLine(line, 0, editor.Y, W, editor.Y);
         foreach (var (caption, x) in _captions)
             PcPaint.Text(g, caption, Theme.Font("mono", 10.5f, FontStyle.Bold), Theme.Label, x - 1, editor.Y + FieldsTop - 18);
         if (_progressFor is { } goalId && _store.All.FirstOrDefault(i => i.Id == goalId) is { } goal)
@@ -656,7 +730,7 @@ internal sealed class TodoForm : DarkForm
             var a = ArrowRect(side);
             var hot = _hoverStrip == (side < 0 ? "prev" : "next");
             using (var path = Theme.Rounded(a, 7))
-            using (var fill = new SolidBrush(hot ? Color.FromArgb(40, 46, 68) : Color.FromArgb(22, 25, 40))) g.FillPath(fill, path);
+            using (var fill = new SolidBrush(hot ? Theme.Skin(Color.FromArgb(40, 46, 68)) : Theme.Skin(Color.FromArgb(22, 25, 40)))) g.FillPath(fill, path);
             using var pen = new Pen(hot ? OrgPaint.Accent : Color.FromArgb(150, 160, 188), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             var cx = a.X + a.Width / 2;
             var cy = a.Y + a.Height / 2;
@@ -673,9 +747,9 @@ internal sealed class TodoForm : DarkForm
             var hot = _hoverStrip == "day:" + i;
             using (var path = Theme.Rounded(r, 8))
             {
-                using var fill = new SolidBrush(selected ? Color.FromArgb(64, 50, 16) : hot ? Color.FromArgb(30, 35, 54) : Color.FromArgb(18, 21, 34));
+                using var fill = new SolidBrush(selected ? Color.FromArgb(64, 50, 16) : hot ? Theme.Skin(Color.FromArgb(30, 35, 54)) : Theme.Skin(Color.FromArgb(18, 21, 34)));
                 g.FillPath(fill, path);
-                using var edge = new Pen(selected ? OrgPaint.Accent : isToday ? Color.FromArgb(130, 104, 40) : Color.FromArgb(34, 40, 60), selected || isToday ? 1.6f : 1f);
+                using var edge = new Pen(selected ? OrgPaint.Accent : isToday ? Color.FromArgb(130, 104, 40) : Theme.Skin(Color.FromArgb(34, 40, 60)), selected || isToday ? 1.6f : 1f);
                 g.DrawPath(edge, path);
             }
             var name = isToday ? "HOJE" : day.ToString("ddd", Pt).Replace(".", "").ToUpperInvariant();
@@ -754,7 +828,7 @@ internal sealed class TodoForm : DarkForm
         var actions = ActionsFor(item, today);
         if (hovered)
             using (var path = Theme.Rounded(RectangleF.Inflate(r, 0, -2), 8))
-            using (var fill = new SolidBrush(Color.FromArgb(20, 24, 38))) g.FillPath(fill, path);
+            using (var fill = new SolidBrush(Theme.Skin(Color.FromArgb(20, 24, 38)))) g.FillPath(fill, path);
         if (item.Id == _editing || item.Id == _progressFor)
             using (var mark = new SolidBrush(OrgPaint.Accent)) g.FillRectangle(mark, r.X, r.Y + 8, 3, r.Height - 16);
 
@@ -810,7 +884,7 @@ internal sealed class TodoForm : DarkForm
             var hot = _hoverAction == actions[i];
             var color = hot ? actions[i] == "delete" ? Theme.Red : OrgPaint.Accent : Color.FromArgb(168, 176, 200);
             using (var path = Theme.Rounded(a, 6))
-            using (var fill = new SolidBrush(hot ? Color.FromArgb(40, 46, 68) : Color.FromArgb(27, 31, 48))) g.FillPath(fill, path);
+            using (var fill = new SolidBrush(hot ? Theme.Skin(Color.FromArgb(40, 46, 68)) : Theme.Skin(Color.FromArgb(27, 31, 48)))) g.FillPath(fill, path);
             ActionIcon(g, actions[i], a.X + a.Width / 2, a.Y + a.Height / 2, color);
         }
     }
@@ -900,11 +974,20 @@ internal sealed class TodoForm : DarkForm
 
         // The clock, in the panel's own lettering.
         var clock = FocusTimer.Clock;
-        const float scale = 8;
-        var width = PixelFont.Measure(clock, scale, 6, bold: true);
-        var cx = list.X + (list.Width - width) / 2;
-        PixelFont.Draw(g, clock, cx + 3, list.Y + 35, scale, Color.Black, 6, bold: true);
-        PixelFont.Draw(g, clock, cx, list.Y + 32, scale, phase == FocusTimer.Phase.Idle ? Color.FromArgb(246, 248, 252) : FocusTimer.Paused ? Theme.TextDim : tone, 6, bold: true);
+        if (Theme.Modern)
+        {
+            var face = Theme.Font("display", 62, FontStyle.Bold);
+            Theme.OnBaseline(g, clock, face, FocusTimer.Paused ? Theme.TextDim : phase == FocusTimer.Phase.Idle ? Theme.Text : tone,
+                list.X + (list.Width - Theme.TextWidth(g, clock, face)) / 2, list.Y + 82);
+        }
+        else
+        {
+            const float scale = 8;
+            var width = PixelFont.Measure(clock, scale, 6, bold: true);
+            var cx = list.X + (list.Width - width) / 2;
+            PixelFont.Draw(g, clock, cx + 3, list.Y + 35, scale, Color.Black, 6, bold: true);
+            PixelFont.Draw(g, clock, cx, list.Y + 32, scale, phase == FocusTimer.Phase.Idle ? Color.FromArgb(246, 248, 252) : FocusTimer.Paused ? Theme.TextDim : tone, 6, bold: true);
+        }
         PcPaint.Bar(g, new RectangleF(list.X + 96, list.Y + 108, list.Width - 192, 8), FocusTimer.Fraction * 100, tone);
 
         // Lengths: chosen while nothing runs.
@@ -923,9 +1006,9 @@ internal sealed class TodoForm : DarkForm
                 var hot = idle && _hoverFocus == (row == 0 ? "focus:" : "break:") + choices[i];
                 using (var path = Theme.Rounded(chip, 8))
                 {
-                    using var fill = new SolidBrush(selected ? Color.FromArgb(idle ? 64 : 40, idle ? 50 : 36, idle ? 16 : 20) : hot ? Color.FromArgb(30, 35, 54) : Color.FromArgb(20, 24, 38));
+                    using var fill = new SolidBrush(selected ? Color.FromArgb(idle ? 64 : 40, idle ? 50 : 36, idle ? 16 : 20) : hot ? Theme.Skin(Color.FromArgb(30, 35, 54)) : Theme.Skin(Color.FromArgb(20, 24, 38)));
                     g.FillPath(fill, path);
-                    using var edge = new Pen(selected ? idle ? OrgPaint.Accent : Color.FromArgb(120, 96, 40) : Color.FromArgb(44, 52, 76), 1.5f);
+                    using var edge = new Pen(selected ? idle ? OrgPaint.Accent : Color.FromArgb(120, 96, 40) : Theme.Skin(Color.FromArgb(44, 52, 76)), 1.5f);
                     g.DrawPath(edge, path);
                 }
                 var text = row == 1 && choices[i] == 0 ? "sem" : choices[i].ToString(CultureInfo.InvariantCulture);
@@ -943,9 +1026,9 @@ internal sealed class TodoForm : DarkForm
         {
             using (var path = Theme.Rounded(r, 9))
             {
-                using var fill = new SolidBrush(primary ? hot ? Color.FromArgb(150, 108, 16) : Color.FromArgb(120, 86, 12) : hot ? Color.FromArgb(34, 40, 60) : Color.FromArgb(22, 25, 40));
+                using var fill = new SolidBrush(primary ? hot ? Color.FromArgb(150, 108, 16) : Color.FromArgb(120, 86, 12) : hot ? Theme.Skin(Color.FromArgb(34, 40, 60)) : Theme.Skin(Color.FromArgb(22, 25, 40)));
                 g.FillPath(fill, path);
-                using var edge = new Pen(primary ? OrgPaint.Accent : Color.FromArgb(70, 80, 108), 1.5f);
+                using var edge = new Pen(primary ? OrgPaint.Accent : Theme.Skin(Color.FromArgb(70, 80, 108)), 1.5f);
                 g.DrawPath(edge, path);
             }
             var font = Theme.Font("mono", 13f, FontStyle.Bold);
@@ -1058,10 +1141,20 @@ internal sealed class TodoForm : DarkForm
         Invalidate();
     }
 
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button != MouseButtons.Left) return;
+        if (e.Clicks == 1) _skipUp = false;
+        var (row, _) = RowAt(new PointF(e.X / _s, e.Y / _s));
+        _downId = row >= 0 ? _rows[row].Item?.Id : null;
+    }
+
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
         if (e.Button != MouseButtons.Left) return;
+        if (_skipUp) { _skipUp = false; return; }   // the second half of a double click
         var p = new PointF(e.X / _s, e.Y / _s);
         var today = Today;
         if (TabsRect.Contains(p))
@@ -1105,6 +1198,8 @@ internal sealed class TodoForm : DarkForm
         var (row, rect) = RowAt(p);
         if (row < 0) return;
         var item = _rows[row].Item!;
+        // The list changed under the pointer between pressing and releasing (another window or the phone): do nothing.
+        if (item.Id != _downId) return;
         switch (ActionAt(item, rect, p))
         {
             case "edit": StartEditing(item); return;
@@ -1136,6 +1231,22 @@ internal sealed class TodoForm : DarkForm
         // check yet, and a one-off task checked early counts as done today.
         var markDay = _tab == 0 ? ViewDay : today;
         if (markDay > today) { if (item.Repeats) return; markDay = today; }
+        if (p.X > rect.X + 44)
+        {
+            // On the text: wait to see whether this is the first half of a double click (which edits instead).
+            _pendingToggle = (item.Id, markDay);
+            _clickTimer.Stop();
+            _clickTimer.Interval = Math.Max(100, SystemInformation.DoubleClickTime);
+            _clickTimer.Start();
+            return;
+        }
+        ApplyToggle(item.Id, markDay);
+    }
+
+    /// <summary>Checks or unchecks the task with this id on this day (found again by id: the list may have moved).</summary>
+    private void ApplyToggle(string id, DateOnly markDay)
+    {
+        if (IsDisposed || _store.All.FirstOrDefault(i => i.Id == id) is not { } item) return;
         var wasDone = item.IsDone(markDay);
         _store.Toggle(item.Id, markDay, !wasDone);
         if (!wasDone) { if (_tab == GoalsTab) Celebrate(); else Checked?.Invoke(); }
@@ -1145,9 +1256,40 @@ internal sealed class TodoForm : DarkForm
     protected override void OnMouseDoubleClick(MouseEventArgs e)
     {
         base.OnMouseDoubleClick(e);
-        var p = new PointF(e.X / _s, e.Y / _s);
-        var (row, rect) = RowAt(p);
-        // Double click on the text edits; the box and the action buttons keep their single-click meaning.
-        if (row >= 0 && p.X > rect.X + 44 && ActionAt(_rows[row].Item!, rect, p) is null && !(_tab == GoalsTab && _rows[row].Item!.Measured)) StartEditing(_rows[row].Item!);
+        if (e.Button != MouseButtons.Left) return;
+        // The week strip (arrows, days) keeps every click: two quick clicks on "›" still go two weeks ahead.
+        _skipUp = StripAt(new PointF(e.X / _s, e.Y / _s)) is null;
+        // Double click on the text edits the task the first click was on (by id) and checks nothing; on the box or a
+        // button the first click already did its job and the second one is ignored.
+        if (_pendingToggle is { } pending)
+        {
+            _clickTimer.Stop();
+            _pendingToggle = null;
+            if (_store.All.FirstOrDefault(i => i.Id == pending.Id) is { } item) StartEditing(item);
+        }
+    }
+
+    /// <summary>For --selftest-todo: the mouse on a task's text (one click, or a double click) as Windows sends it.</summary>
+    internal (bool ToggledSomething, string? Editing) TestClicks(string id, bool doubleClick)
+    {
+        var row = _rows.FindIndex(r => r.Item?.Id == id);
+        if (row < 0) return (false, null);
+        var top = RowsRect.Y - _scroll + _rows.Take(row).Sum(HeightOf);
+        var point = new Point(Px(RowsRect.X + 120), Px(top + HeightOf(_rows[row]) / 2));
+        var before = string.Join(",", _store.All.Select(i => i.Id + ":" + i.IsDone(Today)));
+        var e1 = new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0);
+        OnMouseDown(e1);
+        OnMouseUp(e1);
+        if (doubleClick)
+        {
+            var e2 = new MouseEventArgs(MouseButtons.Left, 2, point.X, point.Y, 0);
+            OnMouseDown(e2);
+            OnMouseDoubleClick(e2);
+            OnMouseUp(new MouseEventArgs(MouseButtons.Left, 1, point.X, point.Y, 0));
+        }
+        // A single click waits for the double-click time; the test does not wait and fires it here.
+        if (!doubleClick && _pendingToggle is { } pending) { _clickTimer.Stop(); _pendingToggle = null; ApplyToggle(pending.Id, pending.Day); }
+        var after = string.Join(",", _store.All.Select(i => i.Id + ":" + i.IsDone(Today)));
+        return (before != after, _editing);
     }
 }

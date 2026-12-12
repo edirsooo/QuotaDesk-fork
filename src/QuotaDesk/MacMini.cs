@@ -42,6 +42,17 @@ internal static class MacConfig
         }
     }
 
+    /// <summary>the name of the Mac's T3 tab (AppSettings.MacT3Name); empty = "T3 Mac".</summary>
+    public static string T3Name
+    {
+        get
+        {
+            try { if (AppSettings.Load().MacT3Name?.Trim() is { Length: > 0 and <= 40 } name) return name; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+            return "T3 Mac";
+        }
+    }
+
     private static readonly Lazy<string?> Detected = new(DetectT3Url);
 
     /// <summary>"mac.exemplo.ts.net" or "https://mac.exemplo.ts.net/x" → "https://mac.exemplo.ts.net/"; anything else → null.</summary>
@@ -146,6 +157,7 @@ internal sealed class MacMonitor : IDisposable
         echo @@CPU; top -l 2 -n 0 -s 1 | grep '^CPU usage' | tail -1
         echo @@VM; vm_stat
         echo @@DF; df -k "$HOME" | tail -1
+        echo @@VOLS; df -k 2>/dev/null | grep '^/dev/' | grep ' /Volumes/'
         echo @@GPU; ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' | head -1
         echo @@TEMP; /usr/bin/python3 -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); io=ctypes.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit'); cf.CFNumberCreate.restype=ctypes.c_void_p; cf.CFNumberCreate.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; cf.CFDictionaryCreate.restype=ctypes.c_void_p; cf.CFDictionaryCreate.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_void_p),ctypes.POINTER(ctypes.c_void_p),ctypes.c_long,ctypes.c_void_p,ctypes.c_void_p]; cf.CFArrayGetCount.restype=ctypes.c_long; cf.CFArrayGetCount.argtypes=[ctypes.c_void_p]; cf.CFArrayGetValueAtIndex.restype=ctypes.c_void_p; cf.CFArrayGetValueAtIndex.argtypes=[ctypes.c_void_p,ctypes.c_long]; cf.CFStringGetCString.restype=ctypes.c_bool; cf.CFStringGetCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_long,ctypes.c_uint32]; io.IOHIDEventSystemClientCreate.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCreate.argtypes=[ctypes.c_void_p]; io.IOHIDEventSystemClientSetMatching.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDEventSystemClientCopyServices.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCopyServices.argtypes=[ctypes.c_void_p]; io.IOHIDServiceClientCopyProperty.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyProperty.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDServiceClientCopyEvent.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyEvent.argtypes=[ctypes.c_void_p,ctypes.c_int64,ctypes.c_int32,ctypes.c_int64]; io.IOHIDEventGetFloatValue.restype=ctypes.c_double; io.IOHIDEventGetFloatValue.argtypes=[ctypes.c_void_p,ctypes.c_int32]; cs=lambda s:cf.CFStringCreateWithCString(None,s.encode(),0x08000100); k=(ctypes.c_void_p*2)(cs('PrimaryUsagePage'),cs('PrimaryUsage')); v1,v2=ctypes.c_int(0xff00),ctypes.c_int(5); v=(ctypes.c_void_p*2)(cf.CFNumberCreate(None,3,ctypes.byref(v1)),cf.CFNumberCreate(None,3,ctypes.byref(v2))); kd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryKeyCallBacks'); vd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryValueCallBacks'); c=io.IOHIDEventSystemClientCreate(None); io.IOHIDEventSystemClientSetMatching(c,cf.CFDictionaryCreate(None,k,v,2,ctypes.byref(kd),ctypes.byref(vd))); sv=io.IOHIDEventSystemClientCopyServices(c); pk=cs('Product'); b=ctypes.create_string_buffer(128); [print(f'{b.value.decode()}\t{t:.1f}') for i in range(cf.CFArrayGetCount(sv) if sv else 0) if (s:=cf.CFArrayGetValueAtIndex(sv,i)) and (p:=io.IOHIDServiceClientCopyProperty(s,pk)) and cf.CFStringGetCString(p,b,128,0x08000100) and (e:=io.IOHIDServiceClientCopyEvent(s,15,0,0)) and 5<(t:=io.IOHIDEventGetFloatValue(e,15<<16))<130]" 2>/dev/null || true
         echo @@TOP; ps -Ao pid=,pcpu=,rss=,etime=,args= -r | head -8 | cut -c1-300
@@ -185,14 +197,18 @@ internal sealed class MacMonitor : IDisposable
         if (s.Online == false) return $"Mac: OFFLINE ({s.Problem}); última leitura: {s.LastSeen?.ToString("dd/MM HH:mm:ss") ?? "nenhuma"}";
         if (s.Pc is not { } pc) return $"Mac: online, sem leitura ({s.Problem})";
         var disk = pc.Disks.FirstOrDefault();
-        return string.Join(Environment.NewLine,
+        var lines = new List<string>
+        {
             $"Mac: online, {pc.Verdict}",
             $"CPU {pc.CpuPercent:0.0}%" + (pc.CpuTempC is { } ct ? $" · {ct:0}°C" : ""),
             $"GPU {(pc.GpuPercent is { } g ? $"{g:0}%" : "--")}",
             $"RAM {pc.RamUsedGb:0.0}/{pc.RamTotalGb:0} GB",
-            $"SSD {(disk is null ? "--" : $"{disk.FreeGb:0.0} GB livres de {disk.TotalGb:0.0}")}",
-            $"Tarefa: {(pc.Task is { } t ? $"{t.Label} · {t.Process} {t.Title}" : "nenhuma no momento")}",
-            "Top: " + string.Join(", ", pc.TopCpu.Select(p => $"{p.Name} {p.CpuPercent:0.0}%")));
+            $"SSD {(disk is null ? "--" : $"{disk.FreeGb:0.0} GB livres de {disk.TotalGb:0.0}")}"
+        };
+        lines.AddRange(pc.Disks.Skip(1).Select(d => $"{d.Letter} {d.FreeGb:0.0} GB livres de {d.TotalGb:0.0}"));
+        lines.Add($"Tarefa: {(pc.Task is { } t ? $"{t.Label} · {t.Process} {t.Title}" : "nenhuma no momento")}");
+        lines.Add("Top: " + string.Join(", ", pc.TopCpu.Select(p => $"{p.Name} {p.CpuPercent:0.0}%")));
+        return string.Join(Environment.NewLine, lines);
     }
 
     /// <summary>Read now (a button was used, the panel opened).</summary>
@@ -259,6 +275,8 @@ internal sealed class MacMonitor : IDisposable
         {
             UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            // the script goes in as UTF-8 (the Mac's shell reads UTF-8); the default would be the PC's code page, which turned "ESTÁ" into other bytes.
+            StandardInputEncoding = new UTF8Encoding(false),
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8
         };
         foreach (var a in new[] { "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", alias, "sh -s" })
@@ -442,6 +460,15 @@ internal sealed class MacMonitor : IDisposable
             if (parts.Length >= 4 && long.TryParse(parts[1], out var blocks) && long.TryParse(parts[3], out var avail))
                 disks.Add(new DiskReading("SSD", blocks * 1024d / 1e9, avail * 1024d / 1e9, null, null, null));
         }
+        // the external drive plugged into the Mac shows under the SSD. Only local /dev volumes
+        // (the exchange folder is a network share), one line per drive; Macintosh HD itself is not under /Volumes in df.
+        if (s.TryGetValue("VOLS", out var vols))
+            foreach (var line in vols)
+            {
+                var f = line.Split((char[]?)null, 9, StringSplitOptions.RemoveEmptyEntries);
+                if (f.Length < 9 || !long.TryParse(f[1], out var vb) || !long.TryParse(f[3], out var va) || vb <= 0) continue;
+                disks.Add(new DiskReading("HD", vb * 1024d / 1e9, va * 1024d / 1e9, null, null, null));
+            }
 
         double? gpu = null;
         if (s.TryGetValue("GPU", out var gpuLines) && gpuLines.FirstOrDefault(l => l.Contains('=')) is { } gpuLine &&

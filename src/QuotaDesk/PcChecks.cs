@@ -183,6 +183,12 @@ internal static class PcChecks
             Check("esvaziar apaga tudo, inclusive somente-leitura", freed == 4096 + 1024 + 1 && deleted == 3 && failed.Count == 0, $"{freed} bytes, {failed.Count} falhas");
             Check("a pasta de lixeira continua existindo, vazia", Directory.Exists(bin) && !Directory.EnumerateFileSystemEntries(bin).Any());
             Check("nada fora da pasta é tocado", File.Exists(kept));
+            // Review of "Otimizar" erases only what its analysis measured, never what arrived after it.
+            Directory.CreateDirectory(Path.Combine(bin, "2026-12-01"));
+            File.WriteAllBytes(Path.Combine(bin, "2026-12-01", "medido.mp4"), new byte[2048]);
+            var (newKept, shown, freedNow, deletedNow) = PcOptimizeForm.ReviewSelfTest(bin, Path.Combine(bin, "chegou-depois.mp4"));
+            Check("Otimizar: esvaziar a revisão apaga só o que foi medido; o que chegou depois fica", newKept && freedNow == 2048 && deletedNow == 1 && shown == freedNow,
+                $"novo ficou={newKept}, mostrado {shown} bytes, apagado {freedNow} bytes em {deletedNow} arquivos");
         }
         finally
         {

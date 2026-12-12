@@ -153,7 +153,8 @@ internal static class CentralLibrary
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
+                if (path == JournalPath) BoundedLog.Append(path, line);
+                else File.AppendAllText(path, line + Environment.NewLine, Encoding.UTF8);
                 return true;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

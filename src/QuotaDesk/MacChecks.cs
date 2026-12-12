@@ -30,6 +30,8 @@ internal static class MacChecks
         Pages occupied by compressor:             65536.
         @@DF
         /dev/disk3s5   500000000 250000000 250000000    50%  1000000 2000000    0%   /System/Volumes/Data
+        @@VOLS
+        /dev/disk5s1                          488281250    390625 487890625     1%       226 4878906250    0%   /Volumes/DISCO EXEMPLO
         @@GPU
         "Device Utilization %"=14
         @@TEMP
@@ -63,6 +65,10 @@ internal static class MacChecks
             Check(Math.Abs(pc.RamTotalGb - 16) < 0.01, $"memória total 16 GB ({pc.RamTotalGb:0.00})");
             Check(Math.Abs(pc.RamUsedGb - 5) < 0.02, $"memória usada como no Monitor de Atividade ({pc.RamUsedGb:0.00} GB)");
             Check(pc.MainDisk is { } d && Math.Abs(d.FreeGb - 256) < 0.1 && Math.Abs(d.TotalGb - 512) < 0.1, $"SSD livre/total em GB do Finder ({pc.MainDisk?.FreeGb:0.0}/{pc.MainDisk?.TotalGb:0.0})");
+            Check(pc.Disks.Count == 2 && pc.Disks[1] is { Letter: "HD" } hd && Math.Abs(hd.TotalGb - 500) < 0.1 && Math.Abs(hd.FreeGb - 499.6) < 0.1,
+                $"HD externo de 500 GB lido do /Volumes ({(pc.Disks.Count > 1 ? $"{pc.Disks[1].FreeGb:0.0}/{pc.Disks[1].TotalGb:0.0}" : "sem HD")})");
+            Check(RemotePc.Clean("123 456 789") == "123456789" && RemotePc.Clean("abc def") is null && RemotePc.Clean("") is null && RemotePc.Clean("12") is null,
+                "ID do RustDesk remoto aceita números com espaços e recusa IDs vazios ou inválidos");
             Check(pc.GpuPercent == 14, $"GPU {pc.GpuPercent}%");
             Check(pc.CpuTempC is { } ct && Math.Abs(ct - 65.0) < 0.01, $"temperatura do Mac pelos sensores tdie ({pc.CpuTempC:0.0}°C, sem tcal/NAND)");
             Check(pc.Task is { Kind: TaskKind.Render, Process: "ffmpeg", Title: "Exemplo A_final" }, $"render do ffmpeg reconhecido ({pc.Task?.Line})");
@@ -175,7 +181,53 @@ internal static class MacChecks
         Check(found.Single(f => f.Path.EndsWith("cycles")).Checked == false && found.Single(f => f.Path.EndsWith("Homebrew")).Checked, "Limpar: cache do Blender vem desmarcado, Homebrew marcado");
         var move = MacCleanupForm.MoveScript(["/Users/demo/Projects/it's.tmp"], new DateTime(2026, 12, 3, 18, 0, 0));
         Check(move.Contains("one '/Users/demo/Projects/it'\\''s.tmp' 1") && move.Contains(".Trash/QuotaDesk-limpeza-2026-12-03_180000")
-            && !move.Contains("rm ") && move.Contains("*Mac-Exchange*"), "Limpar: move para a Lixeira do Mac, sem rm, com aspas seguras e a Mac-Exchange barrada");
+            && !move.Contains("rm ") && move.Contains("*[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*"), "Limpar: move para a Lixeira do Mac, sem rm, com aspas seguras e a pasta Mac-Exchange barrada");
+
+        var exchangeBefore = Environment.GetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE");
+        try
+        {
+            Environment.SetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE", @"\\mac\Pasta-Troca\");
+            var guarded = MacCleanupForm.MoveScript(["/Users/demo/Projects/Pasta-Troca-velha/*Mac-Exchange* __INSIDE__.tmp"], new DateTime(2026, 12, 3, 18, 0, 0));
+            var emptying = MacCleanupForm.EmptyTrashScript([new MacCleanupForm.TrashEntry("velho", 9)]);
+            const string pattern = "*[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*|*/[pP][aA][sS][tT][aA]-[tT][rR][oO][cC][aA]/*|*/[pP][aA][sS][tT][aA]-[tT][rR][oO][cC][aA]|[pP][aA][sS][tT][aA]-[tT][rR][oO][cC][aA]";
+            Check(MacCleanupForm.ConfiguredExchange == "Pasta-Troca"
+                && new[] { guarded, emptying, MacCleanupForm.ListScript }.All(s => s.Contains(pattern, StringComparison.Ordinal)
+                    && s.Contains("-iname '*Mac-Exchange*' -o -iname 'Pasta-Troca'", StringComparison.Ordinal) && s.Contains("[ -z \"$m\" ] ||", StringComparison.Ordinal))
+                && guarded.Contains("one '/Users/demo/Projects/Pasta-Troca-velha/*Mac-Exchange* __INSIDE__.tmp' 1", StringComparison.Ordinal)
+                && !MacCleanupForm.Safe("/Users/demo/Projects/pasta-troca/x.tmp", "/Users/demo", "/tmp/t") && !MacCleanupForm.Safe("/Users/demo/Projects/Mac-Exchange/x.tmp", "/Users/demo", "/tmp/t")
+                && MacCleanupForm.Safe("/Users/demo/Projects/Pasta-Troca-velha/x.tmp", "/Users/demo", "/tmp/t") && MacCleanupForm.Safe("/Users/demo/Projects/Shared/x.tmp", "/Users/demo", "/tmp/t")
+                && !MacCleanupForm.SafeTrashName("pasta-troca") && !MacCleanupForm.SafeTrashName("Mac-Exchange") && MacCleanupForm.SafeTrashName("Pasta-Troca 2"),
+                "Limpar: a Mac-Exchange e a pasta configurada em QUOTADESK_MAC_EXCHANGE (pelo nome inteiro, em qualquer caixa e dentro de pastas) ficam de fora; os caminhos dados ao script não mudam");
+            Check(MacCleanupForm.TrashScript.Contains("do case \"$f\" in *[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*|*/[pP][aA][sS][tT][aA]-[tT][rR][oO][cC][aA]/*", StringComparison.Ordinal) && !MacCleanupForm.TrashScript.Contains("__INSIDE__", StringComparison.Ordinal)
+                && emptying.Contains("case \"$P\" in *[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*|", StringComparison.Ordinal),
+                "Lixeira: a lista e o esvaziamento conferem o caminho inteiro e o que há dentro de cada pasta");
+            Environment.SetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE", @"C:\.Trash");
+            Check(MacCleanupForm.ConfiguredExchange == ".Trash" && MacCleanupForm.EmptyTrashScript([new MacCleanupForm.TrashEntry("velho", 9)]).Contains("case \"$P\" in *[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*|*/.[tT][rR][aA][sS][hH]/*", StringComparison.Ordinal),
+                "Lixeira: com a pasta configurada chamada .Trash, nada da Lixeira é apagado");
+            var moveTrash = MacCleanupForm.MoveScript(["/Users/a/x"], DateTime.Now);
+            Check(moveTrash.Contains("case \"$D/|$R/\" in *[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*|*/.[tT][rR][aA][sS][hH]/*", StringComparison.Ordinal)
+                && moveTrash.IndexOf("mkdir -p \"$D\"", StringComparison.Ordinal) > moveTrash.IndexOf("case \"$D/|$R/\"", StringComparison.Ordinal)
+                && moveTrash.Contains("case \"$R/${1##*/}/\" in", StringComparison.Ordinal)
+                && MacCleanupForm.TrashScript.Contains("case \"$TR/|$R/\" in", StringComparison.Ordinal),
+                "Lixeira: com a pasta configurada chamada .Trash, nada é movido para ela; o lugar real (cd -P) é conferido antes de mover, listar e esvaziar");
+            Check(MacCleanupForm.TrashScript.Contains("-o -iname '[0-9]*-.Trash'", StringComparison.Ordinal)
+                && MacCleanupForm.TrashScript.Contains("case \"$d\" in", StringComparison.Ordinal)
+                && moveTrash.Contains("|| cd -P -- \"$HOME\"; }", StringComparison.Ordinal),
+                "Lixeira: a pasta configurada movida antes como <n>-<nome> segue protegida; sem ~/.Trash o primeiro envio funciona; lotes protegidos não são lidos por dentro");
+            var emptying2 = MacCleanupForm.EmptyTrashScript([new MacCleanupForm.TrashEntry("velho", 9)]);
+            Check(emptying2.Contains("mv -- \"$P\" \"$Q\"", StringComparison.Ordinal) && emptying2.Contains("rm -rf -- \"$Q\"", StringComparison.Ordinal)
+                && !emptying2.Contains("rm -rf -- \"$P\"", StringComparison.Ordinal)
+                && emptying2.IndexOf("find \"$Q\"", StringComparison.Ordinal) > emptying2.IndexOf("mv -- \"$P\" \"$Q\"", StringComparison.Ordinal)
+                && MacCleanupForm.TrashScript.Contains("echo @@TRASHPROTECTED", StringComparison.Ordinal),
+                "Lixeira: cada entrada vai antes para um nome oculto, é conferida de novo lá e só isso é apagado; Lixeira protegida não aparece como vazia");
+            foreach (var odd in new[] { @"C:\pasta com espaço", @"C:\x", @"C:\ab", @"C:\..", @"C:\Pastâ", @"\\mac\Mac-Exchange", "" })
+            {
+                Environment.SetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE", odd);
+                Check(MacCleanupForm.ConfiguredExchange is null && MacCleanupForm.ListScript.Contains("*[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*|/Volumes/*) return", StringComparison.Ordinal),
+                    $"Limpar: nome configurado fora do padrão ({odd}) protege só a Mac-Exchange");
+            }
+        }
+        finally { Environment.SetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE", exchangeBefore); }
 
         Check(MacCleanupForm.Parse(listing.Replace("@@HOME\n/Users/demo/\n", "")).Count == 0, "Limpar: sem a pasta do usuário lida no Mac, nada entra na lista");
         CleanupWindowChecks(Check);
@@ -240,6 +292,13 @@ internal static class MacChecks
         Check(items.Single(i => i.Path.EndsWith("/.cache/cycles")).Checked && items.Single(i => i.Path.EndsWith("pip/http-v2")).Checked
             && items.Single(i => i.Path.Contains("remotion-webpack")).Checked && found.Single(f => f.Path.EndsWith("/.cache/cycles")).Checked == false,
             "Limpar (nova): caches que se refazem (pip, Blender) e temporários vêm marcados na janela; Parse (Otimizar) continua como era");
+        var renderTemps = MacCleanupForm.ListScript.Split('\n').Single(l => l.Contains("remotion-*", StringComparison.Ordinal));
+        Check(renderTemps.Contains(MacCleanupForm.RenderGuard, StringComparison.Ordinal) && renderTemps.Contains("[ -z \"$R\" ]", StringComparison.Ordinal)
+            && MacCleanupForm.ListScript.Contains("pgrep -if 'ffmpeg|blender|remotion", StringComparison.Ordinal),
+            "Otimizar/Limpar: temporários de render só entram parados há 2 h e sem ffmpeg/Blender/Remotion rodando (render em andamento fica)");
+        Check(MacOptimizeForm.MacSystemProcess("mds_stores", "/System/Library/Frameworks/CoreServices.framework/mds_stores") && MacOptimizeForm.MacSystemProcess("mdworker_shared", "mdworker_shared -s mdworker")
+            && MacOptimizeForm.MacSystemProcess("siriactionsd", "/usr/libexec/siriactionsd") && !MacOptimizeForm.MacSystemProcess("Google Chrome", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+            "Otimizar (Mac): serviços do macOS (Spotlight, Siri) ficam fora da redução de prioridade; apps do usuário continuam");
         Check(groups.All(g => g.Hint is null || !g.Hint.Contains("desmarcad", StringComparison.Ordinal)),
             "Limpar (nova): o aviso do grupo vale marcado ou não (nada de \"vêm desmarcados\" depois de Selecionar tudo)");
         var longProject = home + "/Projects/Clientes/Apresentacao exemplo v12/Renders/_checagem/quadros";
@@ -288,7 +347,7 @@ internal static class MacChecks
         var reveal = MacCleanupForm.RevealScript(home + "/Projects/it's/quadros", home, temp);
         Check(reveal is not null && reveal.StartsWith("open -R '", StringComparison.Ordinal) && reveal.Contains("'\\''", StringComparison.Ordinal)
             && MacCleanupForm.RevealScript("/Volumes/Mac-Exchange/x", home, temp) is null && MacCleanupForm.RevealScript("/etc/hosts", home, temp) is null,
-            "Mostrar no Mac: só open -R, aspas seguras, nada fora da pasta do usuário nem na Mac-Exchange");
+            "Mostrar no Mac: só open -R, aspas seguras, nada fora da pasta do usuário nem na pasta Mac-Exchange");
 
         using (var bmp = new Bitmap(10, 10))
         using (var g = Graphics.FromImage(bmp))
@@ -324,13 +383,13 @@ internal static class MacChecks
             $"Lixeira: lista lida, maior primeiro; '.', '..', nomes com '/' e Mac-Exchange ficam fora ({trash.Count} de 9)");
         var script = MacCleanupForm.EmptyTrashScript(trash.Append(new MacCleanupForm.TrashEntry("../../etc", 1)).Append(new MacCleanupForm.TrashEntry("it's", 3)));
         var rmLines = script.Split('\n').Where(l => l.Contains("rm ", StringComparison.Ordinal)).ToList();
-        Check(rmLines.Count == 1 && rmLines[0].Contains("rm -rf -- \"$P\"", StringComparison.Ordinal) && script.Contains("P=\"$TR/$1\"", StringComparison.Ordinal)
+        Check(rmLines.Count == 1 && rmLines[0].Contains("rm -rf -- \"$Q\"", StringComparison.Ordinal) && script.Contains("Q=\"$TR/.quotadesk-apagando-", StringComparison.Ordinal) && script.Contains("P=\"$TR/$1\"", StringComparison.Ordinal)
             && script.Contains("TR=\"$HOME/.Trash\"", StringComparison.Ordinal) && script.Contains("case \"$P\" in \"$HOME\"/.Trash/*)", StringComparison.Ordinal),
             "Esvaziar: um só rm, só em \"$HOME/.Trash/<nome>\", conferido de novo no Mac");
-        Check(!script.Contains("/Volumes", StringComparison.Ordinal) && !script.Contains("../../etc", StringComparison.Ordinal) && script.Contains("*/*|*Mac-Exchange*) echo \"PULADO", StringComparison.Ordinal)
+        Check(!script.Contains("/Volumes", StringComparison.Ordinal) && !script.Contains("../../etc", StringComparison.Ordinal) && script.Contains("*/*|*[mM][aA][cC]-[eE][xX][cC][hH][aA][nN][gG][eE]*", StringComparison.Ordinal)
             && script.Contains("gone 'it'\\''s' 67", StringComparison.Ordinal) && script.Contains("[ -L \"$TR\" ]", StringComparison.Ordinal),
             "Esvaziar: nada fora da Lixeira, nomes com '/' barrados aqui e no Mac, aspas seguras, Lixeira que é atalho recusada");
-        Check(script.Contains("[ \"$K\" -le \"$2\" ] || { echo \"MUDOU", StringComparison.Ordinal) && script.Contains("gone 'QuotaDesk-limpeza-2026-12-07_185557' 5557064", StringComparison.Ordinal),
+        Check(script.Contains("[ \"$K\" -le \"$2\" ] || { back; echo \"MUDOU", StringComparison.Ordinal) && script.Contains("gone 'QuotaDesk-limpeza-2026-12-07_185557' 5557064", StringComparison.Ordinal),
             "Esvaziar: só o que foi medido; o que cresceu depois fica (MUDOU)");
         Check(MacCleanupForm.TrashScript.Contains("-mindepth 1 -maxdepth 1", StringComparison.Ordinal) && !MacCleanupForm.TrashScript.Contains("rm ", StringComparison.Ordinal),
             "Esvaziar: a conferência só lista o primeiro nível de ~/.Trash, sem apagar");

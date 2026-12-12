@@ -163,6 +163,24 @@ internal enum CreditRefreshResult { Updated, Failed, AlreadyRunning, NotAvailabl
 
 internal static class CreditProjection
 {
+    /// <summary>
+    /// The cycle dates the service gave. A reading saved before that day may have the history's cycle start
+    /// without a renewal: one calendar month after it. A monthly cycle that already ended moves on one month at a time
+    /// (Rolled: waiting for the refill to show up), instead of vanishing from the card.
+    /// </summary>
+    public static (DateTimeOffset? Start, DateTimeOffset? End, bool Rolled) ServiceDates(CreditBalanceFacts f, DateTimeOffset now)
+    {
+        DateTimeOffset? start = f.StartsAt, end = f.ResetsAt;
+        if (end is null && start is { } known && f.CycleSource is not null) end = known.AddMonths(1);
+        if (start is { } s && end is { } e && e > s && e - s <= TimeSpan.FromDays(40) && now >= e)
+        {
+            // From the refill itself when known: a start already rolled would slip the day.
+            var (from, until) = CreditHistory.Roll(f.CycleAnchor ?? s, now);
+            return (from, until, true);
+        }
+        return (start, end, f.AwaitingRefill);
+    }
+
     public static ProviderSnapshot Snapshot(string id, CreditReading reading, CreditCycleSettings settings, DateTimeOffset now)
     {
         var f = reading.Facts;
@@ -173,9 +191,16 @@ internal static class CreditProjection
         if (spent is null && total is > 0 && settings.BalanceIsCycleOnly && !f.HasExtraCredits)
             spent = Math.Max(0, total.Value - f.Available);
         var configured = settings.Period(now);
-        var start = f.StartsAt ?? configured.Start;
-        var end = f.ResetsAt ?? configured.End;
-        var manualDates = f.StartsAt is null || f.ResetsAt is null;
+        var (serviceStart, serviceEnd, rolled) = ServiceDates(f, now);
+        var serviceEstimated = f.ResetEstimated || rolled || (f.ResetsAt is null && serviceEnd is not null);
+        // A renewal typed in the dialog beats an estimate while it is still ahead; the service's start stays.
+        var manualEnd = configured.End is { } typed && typed > now ? typed : (DateTimeOffset?)null;
+        var useManualEnd = manualEnd is not null && (serviceEnd is null || serviceEstimated);
+        var end = useManualEnd ? manualEnd : serviceEnd ?? configured.End;
+        // A start typed with that renewal is the cycle typed: the service's start only fills a start left empty.
+        var start = useManualEnd && configured.Start is { } typedStart && typedStart < end ? typedStart
+            : serviceStart is { } ss && (end is null || ss < end) ? ss : configured.Start;
+        var manualDates = serviceStart is null || serviceEnd is null || useManualEnd;
         var validCycle = start is { } s && end is { } e && e > s && s <= now;
         var expired = validCycle && end <= now;
         var beforeCycle = validCycle && reading.At < start;
@@ -186,15 +211,23 @@ internal static class CreditProjection
         // The card shows only the figures; this note goes to the hover details, one fact per line with its origin.
         var service = f.CycleSource is { } cs ? $"serviço, {cs}" : "serviço";
         // Inherited from an earlier reading: shown, never as if it had been read now.
-        var old = f.Unconfirmed && f.Spent is not null;
+        // so is the usage of a cycle that moved on a month while the refill has not shown up yet.
+        var old = (f.Unconfirmed || rolled) && f.Spent is not null;
         if (f.Unconfirmed) service = "última leitura conhecida; não confirmado agora";
+        var fromService = serviceStart is not null && start == serviceStart;
+        var renewSource = useManualEnd || serviceEnd is null
+            ? settings.RepeatMonthly ? "configuração sua, repetição mensal" : "configuração sua"
+            : rolled ? "estimativa: um mês depois do ciclo anterior; aguardando a recarga"
+            : serviceEstimated ? (f.CycleSource is not null ? "estimativa: um mês depois da última recarga do plano" : "estimativa") : service;
         var lines = new List<string> { $"Disponíveis: {N(f.Available)} (serviço)" };
         if (total is > 0) lines.Add($"Franquia do ciclo: {N(total.Value)} ({(f.TotalPlan is > 0 ? service : "configuração sua")})");
         else lines.Add("Franquia do ciclo: não informada pelo serviço; configure pelo botão direito.");
         if (spent is { } used) lines.Add($"Usados no ciclo: {(estimated || old ? "~" : "")}{N(used)} ({(estimated ? "estimativa: franquia − saldo" : service)})");
         if (f.Plan is { Length: > 0 }) lines.Add($"Plano: {f.Plan} (serviço; não define a franquia)");
-        if (start is { } s0) lines.Add($"Início do ciclo: {D(s0)} ({(f.StartsAt is not null ? service : "configuração sua")})");
-        if (end is { } e0) lines.Add($"Renovação: {D(e0)} ({(f.ResetsAt is not null ? f.ResetEstimated ? "estimativa pelo intervalo entre as últimas renovações" : service : settings.RepeatMonthly ? "configuração sua, repetição mensal" : "configuração sua")})");
+        if (start is { } s0) lines.Add($"Início do ciclo: {D(s0)} ({(fromService ? rolled ? "estimativa: ciclo anterior + 1 mês" : service : "configuração sua")})");
+        if (end is { } e0) lines.Add($"Renovação: {D(e0)} ({renewSource})");
+        if (rolled) lines.Add("Ciclo renovado pela estimativa: aguardando a nova recarga aparecer no serviço.");
+        if (f.PlanRenewsAt is { } plan) lines.Add($"Plano renova em {plan.LocalDateTime.ToString("dd/MM/yyyy", pt)} (serviço; não é a renovação dos créditos)");
         if (f.HasExtraCredits) lines.Add("Há créditos extras ou avulsos: o saldo total não equivale à franquia.");
         if (!validCycle) lines.Add("Sem início e renovação do ciclo: a folga não é calculada.");
         if (expired) lines.Add("Ciclo encerrado: confirme as novas datas; o uso é preservado até lá.");
@@ -205,7 +238,7 @@ internal static class CreditProjection
         if (spent is { } consumed && total is > 0)
         {
             windows.Add(new LimitWindow(validCycle && end - start > TimeSpan.FromDays(35) ? "Ciclo" : "Mensal", Math.Clamp(consumed / total.Value * 100, 0, 100),
-                validCycle ? end : null, WindowKind.Monthly, manualDates || f.ResetEstimated,
+                validCycle ? end : null, WindowKind.Monthly, manualDates || serviceEstimated,
                 validCycle ? null : "configure o ciclo da assinatura") { StartsAt = validCycle && !old ? start : null, Waiting = old });
         }
         var source = CreditChoice.Kind(id) == CreditKind.ApiKey ? "API oficial · consulta da assinatura" : "MCP oficial · consulta de saldo";
@@ -591,17 +624,15 @@ internal sealed class CreativeCreditsAgent : IAgentSource
 
     /// <summary>
     /// Fills allowance, usage and cycle from the service's own credit history when it publishes one (Higgsfield).
-    /// Pages back only to the last plan refill; the refill interval is reused while that refill stays the latest.
+    /// Pages back only to the last plan refill:  the renewal is one calendar month after it, so the
+    /// refill before it is no longer needed.
     /// </summary>
     private async Task<CreditBalanceFacts> WithHistoryAsync(string id, CreditBalanceFacts facts, CancellationToken token)
     {
         if (id != "higgsfield") return facts;
-        TimeSpan? known = null;
-        DateTimeOffset? knownStart = null;
         CreditBalanceFacts? last = null;
-        var failed = false;
         lock (_sync)
-            if (_readings.TryGetValue(id, out var old) && (last = old.Facts) is { StartsAt: { } s, ResetsAt: { } r }) { known = r - s; knownStart = s; }
+            if (_readings.TryGetValue(id, out var old)) last = old.Facts;
         var items = new List<CreditHistoryItem>();
         long? cursor = null;
         try
@@ -611,15 +642,28 @@ internal sealed class CreativeCreditsAgent : IAgentSource
                 if (await _clients[id].ReadHistoryPageAsync(cursor, token) is not { } result) break;
                 var (list, next) = CreditHistory.ParsePage(result);
                 items.AddRange(list);
-                var refills = items.Count(CreditHistory.IsPlanRefill);
-                var latest = items.Where(CreditHistory.IsPlanRefill).Select(i => (DateTimeOffset?)i.At).Max();
-                var cached = latest is { } l && knownStart == l;
-                if (refills >= 2 || (refills == 1 && cached) || next is null) break;
+                if (items.Any(CreditHistory.IsPlanRefill) || next is null) break;
                 cursor = next;
             }
         }
-        catch (InvalidDataException) { failed = true; } // An unreadable history keeps what is known of the running cycle.
-        return CreditHistory.Apply(facts, items, known) ?? (failed ? CreditHistory.Keep(facts, last, DateTimeOffset.UtcNow) : facts);
+        catch (InvalidDataException) { } // An unreadable history keeps what is known of the running cycle.
+        // a history that failed, or that did not reach the refill this time, never erases the dates already
+        // known; past the renewal they move on a month (CreditHistory.Keep).
+        var now = DateTimeOffset.UtcNow;
+        return CreditHistory.Apply(facts, items, now) ?? CreditHistory.Keep(facts, last, now);
+    }
+
+    /// <summary>
+    /// The cycle as the service gave it in its last reading (moved on a month when it passed), for the credits dialog:
+    /// shown as the example in empty date fields and used as the start when only the renewal is typed.
+    /// </summary>
+    public (DateTimeOffset? Start, DateTimeOffset? End, double? Allowance, DateTimeOffset? PlanRenews) ServiceCycle(string id, DateTimeOffset now)
+    {
+        CreditBalanceFacts? f;
+        lock (_sync) f = _readings.TryGetValue(id, out var r) ? r.Facts : null;
+        if (f is null) return default;
+        var (start, end, _) = CreditProjection.ServiceDates(f, now);
+        return (start, end, f.TotalPlan is > 0 ? f.TotalPlan : null, f.PlanRenewsAt);
     }
 
     private T? Load<T>(string file)

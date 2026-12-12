@@ -207,6 +207,20 @@ internal static class ClaudeQuotaChecks
                       [new LimitWindow("Semanal · Fable", 100, DateTimeOffset.Now.AddDays(2)) { Model = "Fable" }, new LimitWindow("Semanal", 86, DateTimeOffset.Now.AddDays(2), WindowKind.Weekly)], DateTimeOffset.Now))) == 14 &&
                   QuotaBoard.Tightest(ultraAgent) is { Used: 86 },
                 "Fable a 100% não deixa o Claude inteiro esgotado: dock, bandeja e celular seguem o semanal geral");
+            // back on Ultra, the PC's T3 still had the old 5-hour window (98%) while the Mac's, 25 s older, did not.
+            {
+                var weekly = new LimitWindow("Semanal", 1, now.AddDays(6), WindowKind.Weekly);
+                var withFive = new ProviderSnapshot("Claude Code", [new LimitWindow("5 horas", 98, now.AddHours(2), WindowKind.FiveHour), weekly], now);
+                var without = new ProviderSnapshot("Claude Code", [weekly], now.AddSeconds(-25));
+                var upgraded = ClaudeQuota.WithoutDroppedFiveHour(T3Usage.Newest(withFive, without, now), [withFive, without])!;
+                Check(upgraded.Find(WindowKind.FiveHour) is null && upgraded.Find(WindowKind.Weekly) is { UsedPercent: 1 },
+                    "Plano: subiu para Ultra e uma cópia do T3 ainda tem a janela de 5 h; a leitura recente sem ela vence");
+                var oldMac = without with { UpdatedAt = now.AddHours(-2), Stale = true };
+                Check(ClaudeQuota.WithoutDroppedFiveHour(withFive, [withFive, oldMac])!.Find(WindowKind.FiveHour) is { UsedPercent: 98 },
+                    "Plano: desceu para Max; leitura velha sem 5 h não esconde a janela que voltou");
+                Check(ClaudeQuota.WithoutDroppedFiveHour(withFive, [withFive, null])!.Find(WindowKind.FiveHour) is not null,
+                    "Plano: com uma fonte só, a janela de 5 h informada aparece");
+            }
             var desktopNewer = new ProviderSnapshot("Claude Code", [new LimitWindow("Semanal", 88, null, WindowKind.Weekly, true)], now.AddMinutes(10));
             var mixed = ClaudeQuota.MergeSources(T3Usage.ReadClaude(now, t3Path), desktopNewer, now.AddMinutes(40), null);
             Check(mixed.Find(WindowKind.Weekly) is { UsedPercent: 88 } && mixed.Windows.SingleOrDefault(x => x.Model == "Fable") is { UsedPercent: 100 } f2 &&

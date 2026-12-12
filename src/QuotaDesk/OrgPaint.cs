@@ -102,8 +102,8 @@ internal static class OrgPaint
 
         // "0/4" on the title's line, right-aligned, with a thin progress bar right under both.
         var count = $"{view.Done}/{view.Total}";
-        var countWidth = PixelFont.Measure(count, 3, 3, bold: true);
-        PixelFont.Draw(g, count, right - countWidth, r.Y + 104, 3, view.Left == 0 ? Theme.Green : Color.FromArgb(246, 248, 252), 3, bold: true);
+        var countWidth = Digits(g, count, 3, 26f, null);
+        Digits(g, count, 3, 26f, (right - countWidth, r.Y + 104 + PixelFont.Height(3), view.Left == 0 ? Theme.Green : Color.FromArgb(246, 248, 252)));
         PcPaint.Bar(g, new RectangleF(x, r.Y + 129, right - x, 5), view.Percent, view.Left == 0 ? Theme.Green : Accent);
 
         // Up to four tasks, open ones first; a click on a row checks (or unchecks) it.
@@ -146,6 +146,22 @@ internal static class OrgPaint
         ReminderBox(g, Theme.FooterBox(r), view);
     }
 
+    /// <summary>
+    /// Counter, reminder time and focus clock. Pixel glyphs only in the Escritório; the Moderno draws them in
+    /// its display font on the same baseline (it mixed pixel digits with Segoe UI). With no place given, only measures.
+    /// </summary>
+    private static float Digits(Graphics g, string text, int pixel, float size, (float X, float Baseline, Color Ink)? at)
+    {
+        if (Theme.Modern)
+        {
+            var font = Theme.Font("display", size, FontStyle.Bold);
+            if (at is { } p) Theme.OnBaseline(g, text, font, p.Ink, p.X, p.Baseline);
+            return Theme.TextWidth(g, text, font);
+        }
+        if (at is { } q) PixelFont.Draw(g, text, q.X, q.Baseline - PixelFont.Height(pixel), pixel, q.Ink, pixel, bold: true);
+        return PixelFont.Measure(text, pixel, pixel, bold: true);
+    }
+
     private static void ReminderBox(Graphics g, RectangleF box, TodoView view)
     {
         if (!Theme.PaintModernFooterBox(g, box))
@@ -179,16 +195,14 @@ internal static class OrgPaint
             var rest = FocusTimer.Current == FocusTimer.Phase.Break;
             var clock = FocusTimer.Clock;
             Theme.OnBaseline(g, rest ? "DESCANSO" : FocusTimer.Paused ? "FOCO EM PAUSA" : "FOCO", Theme.FooterLabelFont, rest ? Theme.Green : Accent, x, top);
-            PixelFont.Draw(g, clock, x, bottom - PixelFont.Height(2), 2, Color.FromArgb(246, 248, 252), 2, bold: true);
-            var clockWidth = PixelFont.Measure(clock, 2, 2, bold: true);
+            var clockWidth = Digits(g, clock, 2, 20f, (x, bottom, Color.FromArgb(246, 248, 252)));
             PcPaint.Bar(g, new RectangleF(x + clockWidth + 10, bottom - 10, right - x - clockWidth - 10, 6), FocusTimer.Fraction * 100, rest ? Theme.Green : Accent);
             return;
         }
         Theme.OnBaseline(g, "PRÓXIMO LEMBRETE", Theme.FooterLabelFont, Theme.FooterLabelInk, x, top, right - x);
         if (view.NextTime is { } time)
         {
-            PixelFont.Draw(g, time, x, bottom - PixelFont.Height(2), 2, Color.FromArgb(246, 248, 252), 2, bold: true);
-            var timeWidth = PixelFont.Measure(time, 2, 2, bold: true);
+            var timeWidth = Digits(g, time, 2, 20f, (x, bottom, Color.FromArgb(246, 248, 252)));
             Theme.OnBaseline(g, view.NextText ?? "", Theme.Font("mono", 12f), Theme.Label, x + timeWidth + 8, bottom, right - x - timeWidth - 8);
         }
         else Theme.OnBaseline(g, "nenhum para hoje", Theme.Font("mono", 12.5f), Theme.TextDim, x, bottom, right - x);

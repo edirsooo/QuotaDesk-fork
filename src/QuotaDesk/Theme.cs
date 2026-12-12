@@ -7,15 +7,15 @@ namespace AIUsageMonitor;
 
 internal static class Theme
 {
-    public static Color Bg => Skin(Color.FromArgb(9, 10, 20));
-    public static Color BgTop => Skin(Color.FromArgb(16, 14, 34));
-    public static Color Panel => Skin(Color.FromArgb(17, 19, 36));
-    public static Color PanelEdge => Skin(Color.FromArgb(40, 44, 78));
-    public static Color Track => Skin(Color.FromArgb(30, 33, 60));
-    public static Color Text => Skin(Color.FromArgb(234, 238, 255));
-    public static Color TextDim => Skin(Color.FromArgb(152, 160, 196));
-    public static Color TextFaint => Skin(Color.FromArgb(144, 153, 182));
-    public static readonly Color Cyan = Color.FromArgb(0, 229, 255);
+    public static Color Bg => Modern ? ModernBg : Color.FromArgb(9, 10, 20);
+    public static Color BgTop => Modern ? ModernCard : Color.FromArgb(16, 14, 34);
+    public static Color Panel => Modern ? ModernCard : Color.FromArgb(17, 19, 36);
+    public static Color PanelEdge => Modern ? ModernEdge : Color.FromArgb(40, 44, 78);
+    public static Color Track => Modern ? ModernRaised : Color.FromArgb(30, 33, 60);
+    public static Color Text => Modern ? ModernText : Color.FromArgb(234, 238, 255);
+    public static Color TextDim => Modern ? ModernDim : Color.FromArgb(152, 160, 196);
+    public static Color TextFaint => Modern ? ModernDim : Color.FromArgb(144, 153, 182);
+    public static Color Cyan => Modern ? ModernAccent : Color.FromArgb(0, 229, 255);
     public static readonly Color Purple = Color.FromArgb(157, 92, 255);
     public static readonly Color Magenta = Color.FromArgb(255, 46, 196);
     public static readonly Color Amber = Color.FromArgb(255, 190, 70);
@@ -40,19 +40,26 @@ internal static class Theme
         if (max - min >= 70 || b < r) return c;
         var l = 0.2126f * r + 0.7152f * g + 0.0722f * b;
         if (l < 60) l = l * 0.75f + 12;
+        // Legacy secondary surfaces use navy shades. Map them to the chosen background,
+        // keeping opacity, semantic colours, light text and intermediate separators distinct.
+        if (l < 60)
+            return Color.FromArgb(c.A, l < 23 ? ModernBg : l < 32 ? ModernCard : l < 42 ? ModernRaised : ModernEdge);
         var v = (int)Math.Round(Math.Clamp(l, 0, 255));
-        return Color.FromArgb(c.A, Math.Min(255, v + 1), v, Math.Max(0, v - 1));
+        return Color.FromArgb(c.A, v, v, v);
     }
 
-    // ---- Painel Moderno ----
-    /// <summary>Settings → Aparência → Modelo de painel: false = Escritório voxel 3D (padrão), true = Moderno (minimalista).</summary>
     public static bool Modern { get; set; }
-    public static readonly Color ModernBg = Color.FromArgb(21, 22, 24);
-    public static readonly Color ModernCard = Color.FromArgb(29, 31, 34);
-    public static readonly Color ModernRaised = Color.FromArgb(38, 41, 45);
-    public static readonly Color ModernEdge = Color.FromArgb(54, 58, 64);
+    public static ModernPalette Palette { get; private set; } = ModernPalette.Create(null, null);
+    public static void Configure(AppSettings settings) =>
+        Palette = ModernPalette.Create(settings.ModernBackground, settings.ModernAccent);
+    public static Color ModernBg => Palette.Background;
+    public static Color ModernCard => Palette.Card;
+    public static Color ModernRaised => Palette.Raised;
+    public static Color ModernEdge => Palette.Edge;
+    public static Color ModernAccent => Palette.Accent;
+    public static Color ModernSelected => Mix(ModernCard, ModernAccent, .13f);
     public static readonly Color ModernText = Color.FromArgb(241, 240, 238);
-    public static readonly Color ModernDim = Color.FromArgb(169, 173, 180);
+    public static readonly Color ModernDim = Color.FromArgb(186, 190, 197);
 
     /// <summary>
     /// Modern panel: the header keeps its place, its rule moves up to
@@ -90,7 +97,7 @@ internal static class Theme
         using (var glow = new Pen(Color.FromArgb(hovered ? 70 : 36, accent), 8f)) g.DrawPath(glow, path);
         using (var pen = new Pen(accent, 3f)) g.DrawPath(pen, path);
     }
-    public static Color Label => Skin(Color.FromArgb(172, 180, 198));
+    public static Color Label => Modern ? ModernDim : Color.FromArgb(172, 180, 198);
 
     /// <summary>Identity per tool. Add an entry here when a new IAgentSource is registered.</summary>
     public sealed record AgentLook(Color Accent, Color Hair, Color HairLight, Color Jacket, Color JacketDark, Color Skin, Color SkinShade,
@@ -146,7 +153,11 @@ internal static class Theme
     // Bundled font (assets\fonts, OFL): JetBrains Mono for all regular text; the pixel lettering stays on PixelFont.
     // Loaded from files next to the exe, so GDI maps them instead of copying them into memory.
     private static readonly PrivateFontCollection Bundled = LoadBundled();
-    public static FontFamily? Mono { get; } = Bundled.Families.FirstOrDefault(f => f.Name == "JetBrains Mono");
+    public static FontFamily? Mono => Modern ? null : BundledMono;
+    private static readonly Lazy<FontFamily> SystemFace = new(() =>
+        Families.Contains("Segoe UI") ? new FontFamily("Segoe UI") : FontFamily.GenericSansSerif);
+    internal static FontFamily InterfaceFace => Modern ? SystemFace.Value : Mono ?? FontFamily.GenericSansSerif;
+    private static FontFamily? BundledMono { get; } = Bundled.Families.FirstOrDefault(f => f.Name == "JetBrains Mono");
 
     private static PrivateFontCollection LoadBundled()
     {
@@ -203,7 +214,7 @@ internal static class Theme
     internal static float FooterLabelBaseline(RectangleF box) => box.Y + 19;
     internal static float FooterMainBaseline(RectangleF box) => box.Bottom - 11;
     internal static Font FooterLabelFont => Font("mono", 11.5f, FontStyle.Bold);
-    internal static readonly Color FooterLabelInk = Color.FromArgb(190, 200, 222);
+    internal static Color FooterLabelInk => Modern ? ModernDim : Color.FromArgb(190, 200, 222);
 
     /// <summary>Distance from the top of the line to the baseline (what DrawString puts at <c>y</c> is the line's top).</summary>
     internal static float Ascent(Font font) =>
@@ -277,7 +288,7 @@ internal static class Theme
     {
         var color = hot ? Color.FromArgb(246, 248, 252) : Color.FromArgb(120, 132, 160);
         if (hot)
-            using (var fill = new SolidBrush(Color.FromArgb(46, 54, 80))) g.FillEllipse(fill, r);
+            using (var fill = new SolidBrush(Modern ? ModernRaised : Color.FromArgb(46, 54, 80))) g.FillEllipse(fill, r);
         using (var pen = new Pen(color, 1.5f)) g.DrawEllipse(pen, r.X + 0.75f, r.Y + 0.75f, r.Width - 1.5f, r.Height - 1.5f);
         var font = Font("display", 12f, FontStyle.Bold);
         using var brush = new SolidBrush(color);
@@ -297,7 +308,7 @@ internal static class Theme
         // The status line is cleared with the card's own surface: no darker box around it, hovered or not.
         // The clear stays only for the pulse's partial repaints, which redraw the dot and the text over the last frame.
         using (var background = new SolidBrush(surface ?? Card)) g.FillRectangle(background, area);
-        if (pulse > 0)
+        if (!Modern && pulse > 0)
         {
             using var glow = new SolidBrush(Color.FromArgb((int)(85 * pulse), state));
             g.FillEllipse(glow, area.X, area.Y + 4, 14, 14);

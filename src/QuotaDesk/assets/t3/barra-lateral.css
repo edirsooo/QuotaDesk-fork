@@ -67,3 +67,17 @@
 @media (prefers-reduced-motion: reduce) {
   [data-sidebar-row] span.inline-flex.font-medium.text-info-foreground::before { animation: none !important; }
 }
+
+/* Botão de atualizar (canto de baixo da barra): amarelo e pulsando para ser notado. */
+[class*="sidebar-update"] button,
+button[aria-label^="Update"],
+button[aria-label^="Restart to update"],
+button[aria-label^="Install update"] {
+  color: #f5c518 !important;
+  background-color: color-mix(in srgb, #f5c518 20%, transparent) !important;
+  animation: barra-t3-atualizar 1.4s ease-in-out infinite !important;
+}
+@keyframes barra-t3-atualizar {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(245 197 24 / 0.75); }
+  50% { box-shadow: 0 0 0 6px rgb(245 197 24 / 0); }
+}

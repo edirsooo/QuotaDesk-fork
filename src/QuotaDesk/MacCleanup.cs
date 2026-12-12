@@ -29,9 +29,11 @@ internal sealed class MacCleanupForm : DarkForm
 
     // ------------------------------------------------------------------ the Mac side (pure, checked by MacChecks)
 
-    internal const string ListScript = """
+    internal static string ListScript => ProtectExchange(ListScriptBase);
+
+    internal const string ListScriptBase = """
         T="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)"; T="${T%/}"
-        item() { [ -e "$1" ] || return; [ -L "$1" ] && return; case "$1" in *Mac-Exchange*|/Volumes/*) return;; esac; printf '%s\t%s\n' "$(du -sk "$1" 2>/dev/null | cut -f1)" "$1"; }
+        item() { [ -e "$1" ] || return; [ -L "$1" ] && return; case "$1" in *Mac-Exchange*|/Volumes/*) return;; esac; R="$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P)" || return; case "$R/${1##*/}/" in *Mac-Exchange*|/Volumes/*) return;; esac; [ -d "$1" ] && { m="$(find "$1" __INSIDE__ -print 2>/dev/null)" && [ -z "$m" ] || return; }; printf '%s\t%s\n' "$(du -sk "$1" 2>/dev/null | cut -f1)" "$1"; }
         echo @@HOME; echo "$HOME"
         echo @@TMP; echo "$T"
         echo @@TRASH; du -sk "$HOME/.Trash" 2>/dev/null | cut -f1
@@ -43,9 +45,16 @@ internal sealed class MacCleanupForm : DarkForm
         item "$HOME/Library/Caches/pip/http"
         find "$HOME/Projects" -maxdepth 4 \( -name '*.tmp' -o -name '*.blend1' -o -name '*.blend@' -o -name '*.part' -o -name '*.crdownload' -o -name '.remotion' \) 2>/dev/null | while IFS= read -r f; do item "$f"; done
         find "$HOME/Projects" -maxdepth 8 -type d \( -name '_render_*' -o -name 'quadros' -o -name 'frames' \) -prune 2>/dev/null | while IFS= read -r f; do item "$f"; done
-        [ -n "$T" ] && find "$T" -maxdepth 1 \( -name 'remotion-*' -o -name 'react-motion-*' -o -name 'blender_*' -o -name 'puppeteer_dev_*' -o -name 'ffmpeg*' \) 2>/dev/null | while IFS= read -r f; do item "$f"; done
+        R=""; pgrep -if 'ffmpeg|blender|remotion|headless_shell|chrome-headless|puppeteer' >/dev/null 2>&1 && R=1
+        [ -n "$T" ] && [ -z "$R" ] && find "$T" -maxdepth 1 \( -name 'remotion-*' -o -name 'react-motion-*' -o -name 'blender_*' -o -name 'puppeteer_dev_*' -o -name 'ffmpeg*' \) -mmin +120 2>/dev/null | while IFS= read -r f; do [ -z "$(find "$f" -mmin -120 -print -quit 2>/dev/null)" ] && item "$f"; done
         echo @@END
         """;
+
+    /// <summary>
+    /// The render temporaries above are listed only when no ffmpeg/Blender/Remotion/headless browser runs
+    /// and nothing inside them changed in the last 2 hours; a render in progress never loses its working folder. Checked by MacChecks.
+    /// </summary>
+    internal const string RenderGuard = "-mmin +120";
 
     internal sealed record Item(string Path, double Kb, string What, bool Checked);
 
@@ -95,9 +104,43 @@ internal sealed class MacCleanupForm : DarkForm
         return (home, temp);
     }
 
+    /// <summary>The exchange folder set in QUOTADESK_MAC_EXCHANGE, by its last part, when that is a plain name of 3+ characters; null otherwise.</summary>
+    internal static string? ConfiguredExchange
+    {
+        get
+        {
+            var parts = MacConfig.ExchangeFolder.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);  // not Path.GetFileName: \\pc\share is all root
+            var name = parts.Length > 0 ? parts[^1] : "";
+            var plain = name.Length > 2 && name.Any(char.IsAsciiLetterOrDigit) && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.');
+            return plain && name.IndexOf("Mac-Exchange", StringComparison.OrdinalIgnoreCase) < 0 ? name : null;  // not .Contains: the pair below would turn it into IsExchange (loop)
+        }
+    }
+
+    /// <summary>What the cleanup never touches: anything with "Mac-Exchange" in it, and a folder named as the configured one (a whole part of the path).</summary>
+    internal static bool IsExchange(string pathOrName) =>
+        pathOrName.Contains("Mac-Exchange", StringComparison.OrdinalIgnoreCase)
+        || ConfiguredExchange is { } own && pathOrName.Split('/').Any(p => p.Equals(own, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>A shell pattern for a name in any letter case (the PC side compares ignoring case too).</summary>
+    internal static string AnyCase(string name) =>
+        string.Concat(name.Select(c => char.IsAsciiLetter(c) ? $"[{char.ToLowerInvariant(c)}{char.ToUpperInvariant(c)}]" : c.ToString()));
+
+    /// <summary>
+    /// Puts the protected names in the fixed part of a script, never in the paths given to it: in the path itself, and
+    /// anywhere inside a folder about to be listed, moved or emptied (a folder the Mac cannot read through is left too).
+    /// </summary>
+    internal static string ProtectExchange(string script)
+    {
+        var own = ConfiguredExchange;
+        var legacy = "*" + AnyCase("Mac-Exchange") + "*";
+        var inPath = own is null ? legacy : $"{legacy}|*/{AnyCase(own)}/*|*/{AnyCase(own)}|{AnyCase(own)}";
+        var inside = own is null ? "-iname '*Mac-Exchange*'" : $"-iname '*Mac-Exchange*' -o -iname '{own}' -o -iname '[0-9]*-{own}'";  // also as an earlier move named it (<n>-<name>)
+        return script.Replace("*Mac-Exchange*", inPath, StringComparison.Ordinal).Replace("__INSIDE__", "\\( " + inside + " \\)", StringComparison.Ordinal);
+    }
+
     /// <summary>Only inside the user's home or the temporary folder, never the exchange folder or another disk.</summary>
     internal static bool Safe(string path, string home, string temp) =>
-        path.Length > 1 && !path.Contains("Mac-Exchange", StringComparison.OrdinalIgnoreCase) && !path.StartsWith("/Volumes/", StringComparison.Ordinal)
+        path.Length > 1 && !IsExchange(path) && !path.StartsWith("/Volumes/", StringComparison.Ordinal)
         && !path.Contains("/../", StringComparison.Ordinal) && !path.Contains('\n')
         && (path.StartsWith(home + "/", StringComparison.Ordinal) || temp.Length > 1 && path.StartsWith(temp + "/", StringComparison.Ordinal))
         && path != home + "/Projects";
@@ -107,15 +150,21 @@ internal sealed class MacCleanupForm : DarkForm
     {
         var b = new StringBuilder();
         b.AppendLine("T=\"$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null)\"; T=\"${T%/}\"");
-        b.AppendLine($"D=\"$HOME/.Trash/QuotaDesk-limpeza-{now:yyyy-MM-dd_HHmmss}\"; mkdir -p \"$D\" || exit 1");
-        b.AppendLine("""
+        b.AppendLine($"D=\"$HOME/.Trash/QuotaDesk-limpeza-{now:yyyy-MM-dd_HHmmss}\"; ");
+        b.AppendLine(ProtectExchange("""
             one() {
               case "$1" in *Mac-Exchange*|/Volumes/*|*/../*) echo "PULADO $1"; return;; esac
+              R="$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd -P)" || { echo "PULADO $1"; return; }
+              case "$R/${1##*/}/" in *Mac-Exchange*|/Volumes/*) echo "PULADO $1"; return;; esac
+              [ -d "$1" ] && [ ! -L "$1" ] && { m="$(find "$1" __INSIDE__ -print 2>/dev/null)" && [ -z "$m" ] || { echo "PULADO $1"; return; }; }
               case "$1" in "$HOME"/*) ;; "$T"/*) [ -n "$T" ] || { echo "PULADO $1"; return; } ;; *) echo "PULADO $1"; return;; esac
               [ -e "$1" ] || { echo "SUMIU $1"; return; }
               mv "$1" "$D/$2-$(basename "$1")" && echo "OK $1" || echo "ERRO $1"
             }
-            """);
+            R="$({ cd -P -- "$(dirname -- "$D")" || cd -P -- "$HOME"; } 2>/dev/null && pwd -P)" || { echo "ERRO lixeira"; echo @@END; exit 0; }
+            case "$D/|$R/" in *Mac-Exchange*) echo "ERRO lixeira"; echo @@END; exit 0;; esac
+            mkdir -p "$D" || exit 1
+            """));
         var i = 0;
         foreach (var p in paths) b.AppendLine($"one {MacUi.Quote(p)} {++i}");
         b.AppendLine("echo @@END");
@@ -127,20 +176,25 @@ internal sealed class MacCleanupForm : DarkForm
     /// and how many entries it has (so a list the Mac would not give is not taken for an empty Trash); and what is inside
     /// each folder the app's moves made (so the question says what goes with them). Only reads.
     /// </summary>
-    internal const string TrashScript = """
+    internal static string TrashScript => ProtectExchange(TrashScriptBase);
+
+    internal const string TrashScriptBase = """
         TR="$HOME/.Trash"; OKTR=0
         if [ -n "$HOME" ] && [ "$HOME" != "/" ] && [ -d "$TR" ] && [ ! -L "$TR" ]; then OKTR=1; fi
+        PROT=0; if [ "$OKTR" = 1 ]; then R="$(cd -P -- "$TR" 2>/dev/null && pwd -P)" || { OKTR=0; PROT=1; }; case "$TR/|$R/" in *Mac-Exchange*) OKTR=0; PROT=1;; esac; fi
         echo @@TRASHLIST
-        [ "$OKTR" = 1 ] && find "$TR" -mindepth 1 -maxdepth 1 2>/dev/null | while IFS= read -r f; do printf '%s\t%s\n' "$(du -sk "$f" 2>/dev/null | cut -f1)" "${f##*/}"; done
+        [ "$OKTR" = 1 ] && find "$TR" -mindepth 1 -maxdepth 1 2>/dev/null | while IFS= read -r f; do case "$f" in *Mac-Exchange*) continue;; esac; [ -d "$f" ] && [ ! -L "$f" ] && { m="$(find "$f" __INSIDE__ -print 2>/dev/null)" && [ -z "$m" ] || continue; }; printf '%s\t%s\n' "$(du -sk "$f" 2>/dev/null | cut -f1)" "${f##*/}"; done
         echo @@TRASHTOTAL
         if [ "$OKTR" = 1 ]; then du -sk "$TR" 2>/dev/null | cut -f1; find "$TR" -mindepth 1 -maxdepth 1 2>/dev/null | wc -l | tr -d ' '; fi
         echo @@TRASHINSIDE
         if [ "$OKTR" = 1 ]; then
           for d in "$TR"/QuotaDesk-limpeza-*; do
             [ -d "$d" ] && [ ! -L "$d" ] || continue
+            case "$d" in *Mac-Exchange*) continue;; esac; m="$(find "$d" __INSIDE__ -print 2>/dev/null)" && [ -z "$m" ] || continue
             find "$d" -mindepth 1 -maxdepth 1 2>/dev/null | while IFS= read -r f; do printf '%s\t%s\t%s\n' "${d##*/}" "$(du -sk "$f" 2>/dev/null | cut -f1)" "${f##*/}"; done
           done
         fi
+        if [ "$PROT" = 1 ]; then echo @@TRASHPROTECTED; echo 1; fi
         echo @@END
         """;
 
@@ -208,7 +262,7 @@ internal sealed class MacCleanupForm : DarkForm
     /// <summary>A name the emptying may take: a plain entry of ~/.Trash, nothing that could point elsewhere.</summary>
     internal static bool SafeTrashName(string name) =>
         name.Length > 0 && name is not "." and not ".." && !name.Contains('/') && !name.Contains('\n') && !name.Contains('\r') && !name.Contains('\0')
-        && !name.Contains("Mac-Exchange", StringComparison.OrdinalIgnoreCase);
+        && !IsExchange(name);
 
     internal static List<TrashEntry> ParseTrash(string output)
     {
@@ -232,19 +286,27 @@ internal sealed class MacCleanupForm : DarkForm
     internal static string EmptyTrashScript(IEnumerable<TrashEntry> entries)
     {
         var b = new StringBuilder();
-        b.AppendLine("""
+        b.AppendLine(ProtectExchange("""
             TR="$HOME/.Trash"
             if [ -z "$HOME" ] || [ "$HOME" = "/" ] || [ ! -d "$TR" ] || [ -L "$TR" ]; then echo "ERRO lixeira"; echo @@END; exit 0; fi
+            R="$(cd -P -- "$TR" 2>/dev/null && pwd -P)" || { echo "ERRO lixeira"; echo @@END; exit 0; }
+            case "$TR/|$R/" in *Mac-Exchange*) echo "ERRO lixeira"; echo @@END; exit 0;; esac
             gone() {
               case "$1" in ""|.|..|*/*|*Mac-Exchange*) echo "PULADO $1"; return;; esac
               P="$TR/$1"
+              case "$P" in *Mac-Exchange*) echo "PULADO $1"; return;; esac
+              [ -d "$P" ] && [ ! -L "$P" ] && { m="$(find "$P" __INSIDE__ -print 2>/dev/null)" && [ -z "$m" ] || { echo "PULADO $1"; return; }; }
               case "$P" in "$HOME"/.Trash/*) ;; *) echo "PULADO $1"; return;; esac
               [ -e "$P" ] || [ -L "$P" ] || { echo "SUMIU $1"; return; }
-              K="$(du -sk "$P" 2>/dev/null | cut -f1)"; [ -n "$K" ] || K=0
-              [ "$K" -le "$2" ] || { echo "MUDOU $1"; return; }
-              rm -rf -- "$P" && echo "OK $1" || echo "ERRO $1"
+              n=$((n+1)); Q="$TR/.quotadesk-apagando-$$-$n"
+              [ ! -e "$Q" ] && [ ! -L "$Q" ] && mv -- "$P" "$Q" || { echo "ERRO $1"; return; }
+              back() { [ -e "$P" ] || [ -L "$P" ] || mv -- "$Q" "$P"; }
+              [ -d "$Q" ] && [ ! -L "$Q" ] && { m="$(find "$Q" __INSIDE__ -print 2>/dev/null)" && [ -z "$m" ] || { back; echo "PULADO $1"; return; }; }
+              K="$(du -sk "$Q" 2>/dev/null | cut -f1)"; [ -n "$K" ] || K=0
+              [ "$K" -le "$2" ] || { back; echo "MUDOU $1"; return; }
+              rm -rf -- "$Q" && echo "OK $1" || echo "ERRO $1"
             }
-            """);
+            """));
         foreach (var e in entries)
         {
             if (!SafeTrashName(e.Name)) continue;
@@ -372,7 +434,8 @@ internal sealed class MacCleanupForm : DarkForm
     private Color _statusColor = Theme.TextDim;
     private (string Text, Color Color)? _result;
 
-    private static readonly Color DangerInk = Color.FromArgb(255, 130, 150), DangerEdge = Color.FromArgb(210, 60, 84), NeutralEdge = Color.FromArgb(70, 80, 108);
+    private static readonly Color DangerInk = Color.FromArgb(255, 130, 150), DangerEdge = Color.FromArgb(210, 60, 84);
+    private static Color NeutralEdge => Theme.Skin(Color.FromArgb(70, 80, 108));
 
     private MacCleanupForm() : base($"{MacConfig.Name} · Limpar")
     {
@@ -390,17 +453,17 @@ internal sealed class MacCleanupForm : DarkForm
         _list.CanSetAll = () => !_busy && !_loading;
         // "Procurar de novo" as on the PC: the teal button at the top right.
         _scan = MakeButton("Procurar de novo", "primary");
-        _scan.Paint += (_, e) => DarkPaint.Disabled(_scan, e.Graphics, CleanupForm.DisabledFill, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        _scan.Paint += (_, e) => DarkPaint.Disabled(_scan, e.Graphics, CleanupForm.DisabledFill, Theme.Skin(Color.FromArgb(50, 58, 84)), Theme.TextDim);
         _send = MakeButton("Mover para a Lixeira…", "primary");
-        _send.Paint += (_, e) => DarkPaint.Disabled(_send, e.Graphics, CleanupForm.DisabledFill, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        _send.Paint += (_, e) => DarkPaint.Disabled(_send, e.Graphics, CleanupForm.DisabledFill, Theme.Skin(Color.FromArgb(50, 58, 84)), Theme.TextDim);
         _reveal = MakeButton("Mostrar no Mac", "normal");
-        _reveal.Paint += (_, e) => DarkPaint.Disabled(_reveal, e.Graphics, CleanupForm.DisabledFill, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        _reveal.Paint += (_, e) => DarkPaint.Disabled(_reveal, e.Graphics, CleanupForm.DisabledFill, Theme.Skin(Color.FromArgb(50, 58, 84)), Theme.TextDim);
         // Emptying cannot be undone, so its button is quiet: neutral like the others, red only under the mouse.
         _trashEmpty = MakeButton("Esvaziar Lixeira…", "normal");
         _trashEmpty.FlatAppearance.MouseOverBackColor = Color.FromArgb(58, 20, 34);
         _trashEmpty.MouseEnter += (_, _) => { if (_trashEmpty.Enabled) { _trashEmpty.ForeColor = DangerInk; _trashEmpty.FlatAppearance.BorderColor = DangerEdge; } };
         _trashEmpty.MouseLeave += (_, _) => { _trashEmpty.ForeColor = Theme.Text; _trashEmpty.FlatAppearance.BorderColor = NeutralEdge; };
-        _trashEmpty.Paint += (_, e) => DarkPaint.Disabled(_trashEmpty, e.Graphics, CleanupForm.DisabledFill, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        _trashEmpty.Paint += (_, e) => DarkPaint.Disabled(_trashEmpty, e.Graphics, CleanupForm.DisabledFill, Theme.Skin(Color.FromArgb(50, 58, 84)), Theme.TextDim);
         _trashOpen = MakeButton("Abrir Lixeira do Mac", "link");
         _all = MakeButton("Selecionar tudo", "link");
         _none = MakeButton("Limpar seleção", "link");
@@ -423,9 +486,27 @@ internal sealed class MacCleanupForm : DarkForm
         Bar.SendToBack();
         Arrange();
         UpdateState();
-        Shown += async (_, _) => { Arrange(); if (ForcedScale is null && !_loaded) await LoadAsync(); };
+        Shown += async (_, _) =>
+        {
+            // the links born hidden get their window now, on the window's monitor, so Windows does not scale
+            // their (already scaled) font again when they appear ("Selecionar · Limpar" cut at 150%).
+            _ = _all.Handle; _ = _none.Handle;
+            Arrange();
+            if (ForcedScale is null && !_loaded) await LoadAsync();
+        };
         DpiChanged += (_, _) => Arrange();
         FormClosed += (_, _) => { _closing.Cancel(); if (_open == this) _open = null; foreach (var f in _fonts) f.Dispose(); };
+    }
+
+    internal override void RefreshChrome()
+    {
+        base.RefreshChrome();
+        _canvas.BackColor = Surface;
+        _list.BackColor = Theme.Skin(Color.FromArgb(14, 17, 30));
+        foreach (var button in _canvas.Controls.OfType<Button>())
+            if (button.Tag is string style) CleanupForm.StyleButton(button, style);
+        _fontScale = 0;
+        Arrange();
     }
 
     private Font UiFont(float px, bool bold = false)
@@ -439,6 +520,7 @@ internal sealed class MacCleanupForm : DarkForm
     private static Button MakeButton(string text, string style)
     {
         var b = new Button { Text = text, FlatStyle = FlatStyle.Flat, UseVisualStyleBackColor = false, TabStop = true, Cursor = Cursors.Hand };
+        b.Tag = style;
         CleanupForm.StyleButton(b, style);
         return b;
     }
@@ -488,7 +570,7 @@ internal sealed class MacCleanupForm : DarkForm
         _send.AccessibleDescription = why;
         _tips.SetToolTip(_send, why.Length > 0 ? why : "Leva os itens marcados para a Lixeira do Mac. Dá para recuperar de lá até ela ser esvaziada.");
         _send.ForeColor = _send.Enabled ? Theme.Cyan : Theme.TextFaint;
-        _send.FlatAppearance.BorderColor = _send.Enabled ? Color.FromArgb(0, 150, 175) : Color.FromArgb(50, 58, 84);
+        _send.FlatAppearance.BorderColor = _send.Enabled ? (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 150, 175)) : Theme.Skin(Color.FromArgb(50, 58, 84));
         _scan.Enabled = idle;
         _scan.Text = _loading ? "Procurando…" : "Procurar de novo";
         _reveal.Enabled = !_busy && _list.Current?.Item is not null;
@@ -496,6 +578,7 @@ internal sealed class MacCleanupForm : DarkForm
         _trashOpen.ForeColor = _busy ? Theme.TextFaint : CleanupForm.LinkInk;
         _trashEmpty.Enabled = idle && _trashKb > 0;
         _all.Visible = _none.Visible = _items.Count > 0;
+        if (IsHandleCreated && _all.Visible && !ReferenceEquals(_all.Font, _trashOpen.Font)) _all.Font = _none.Font = _trashOpen.Font;
         _all.ForeColor = _none.ForeColor = idle ? CleanupForm.LinkInk : Theme.TextFaint;
         _all.Cursor = _none.Cursor = idle ? Cursors.Hand : Cursors.Default;
         _list.ReadOnly = _busy;
@@ -548,6 +631,12 @@ internal sealed class MacCleanupForm : DarkForm
         var total = _items.Sum(i => i.Bytes);
         var work = _items.Count(FromWork);
         if (_result is { } r) { _statusText = r.Text; _statusColor = r.Color; }
+        else if (_home.Length < 2)
+        {
+            // a reading without the user's folder is a failed reading, not "Pronto" (the list said the opposite).
+            _statusText = "Leitura incompleta do Mac: nada foi listado por segurança. Clique em Procurar de novo.";
+            _statusColor = Theme.Amber;
+        }
         else
         {
             _statusText = _items.Count == 0 ? "Pronto · nada para limpar."
@@ -659,6 +748,12 @@ internal sealed class MacCleanupForm : DarkForm
             if (!ok) { _statusText = "Não foi possível conferir a Lixeira: " + (error.Length > 0 ? error : "resposta incompleta") + "."; _statusColor = Theme.Amber; return; }
             var reading = ReadTrash(output);
             if (reading.TotalKb >= 0) _trashKb = reading.TotalKb;
+            if (MacMonitor.Sections(output).TryGetValue("TRASHPROTECTED", out var refused) && refused.Count > 0)
+            {
+                _statusText = "A Lixeira do Mac é (ou está dentro de) a pasta de troca configurada, ou não pôde ser conferida: nada foi listado nem apagado.";
+                _statusColor = Theme.Amber;
+                return;
+            }
             if (reading.Entries.Count == 0)
             {
                 if (reading.Unlisted > 0)
@@ -712,7 +807,7 @@ internal sealed class MacCleanupForm : DarkForm
         foreach (var i in picked.OrderByDescending(i => i.Bytes).Take(8)) lines.Add(($"•  {i.Shown}  ·  {DiskCleanup.Size(i.Bytes)}", Theme.Text));
         if (picked.Count > 8) lines.Add(($"… e mais {picked.Count - 8} ({DiskCleanup.Size(picked.OrderByDescending(i => i.Bytes).Skip(8).Sum(i => i.Bytes))}).", Theme.TextDim));
         lines.Add(("Vão para a Lixeira do Mac, numa pasta QuotaDesk-limpeza com a data. Dá para recuperar de lá. O espaço só volta quando a Lixeira for esvaziada: depois de mover, eu pergunto se você quer esvaziar.", Theme.TextDim));
-        lines.Add(("Antes de mover, o Mac confere de novo cada caminho: a pasta Mac-Exchange, outros discos e o que estiver fora da sua pasta ficam.", Theme.TextDim));
+        lines.Add(("Antes de mover, o Mac confere de novo cada caminho: a pasta de troca (Mac-Exchange ou a configurada), outros discos e o que estiver fora da sua pasta ficam.", Theme.TextDim));
         return new CleanupConfirm($"Mover {itens} ({DiskCleanup.Size(bytes)}) para a Lixeira do Mac?", lines, "Mover para a Lixeira", scale, safeDefault: true, back: "Não");
     }
 
@@ -753,7 +848,7 @@ internal sealed class MacCleanupForm : DarkForm
             : ("Tudo aqui veio das limpezas do QuotaDesk; o que está dentro dessas pastas vai junto.", Theme.TextDim));
         if (reading.Unlisted > 0)
             lines.Add(($"{(reading.Unlisted == 1 ? "1 item não pôde ser listado e fica" : $"{reading.Unlisted} itens não puderam ser listados e ficam")} na Lixeira.", Theme.Amber));
-        lines.Add(("Só a Lixeira do seu usuário no Mac. A pasta Mac-Exchange e outros discos não são tocados; o que entrar na Lixeira depois desta conferência fica.", Theme.TextDim));
+        lines.Add(("Só a Lixeira do seu usuário no Mac. A pasta de troca (Mac-Exchange ou a configurada) e outros discos não são tocados; o que entrar na Lixeira depois desta conferência fica.", Theme.TextDim));
         var title = afterMove ? $"Esvaziar a Lixeira do Mac agora e liberar {Size(total)}?" : $"Esvaziar a Lixeira do Mac ({Size(total)})?";
         return new CleanupConfirm(title, lines, "Esvaziar de vez", scale, danger: true, safeDefault: true, back: "Não");
     }
@@ -801,7 +896,7 @@ internal sealed class MacCleanupForm : DarkForm
         var accent = _trashKb < 0 ? Theme.TextFaint : full ? Theme.Amber : Theme.TextDim;
         using (var path = Theme.Rounded(chip, 7))
         {
-            using (var fill = new SolidBrush(Color.FromArgb(18, 22, 38))) g.FillPath(fill, path);
+            using (var fill = new SolidBrush(Theme.Skin(Color.FromArgb(18, 22, 38)))) g.FillPath(fill, path);
             using var pen = new Pen(Color.FromArgb(150, accent), 1f);
             g.DrawPath(pen, path);
         }
@@ -831,7 +926,7 @@ internal sealed class MacCleanupForm : DarkForm
         else if (_items.Count > 0)
             g.DrawString("Clique numa linha para ver o caminho completo. A caixa do grupo marca o grupo todo;\n\"Selecionar tudo\" (acima, à direita) marca a lista inteira de uma vez.", Theme.Font("mono", 11.5f), dim, 24, 466);
 
-        using (var line = new Pen(Color.FromArgb(40, 46, 72))) g.DrawLine(line, 24, 532, W - 24, 532);
+        using (var line = new Pen(Theme.Skin(Color.FromArgb(40, 46, 72)))) g.DrawLine(line, 24, 532, W - 24, 532);
         PaintFooter(g);
     }
 

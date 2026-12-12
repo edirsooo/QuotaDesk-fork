@@ -1,11 +1,12 @@
 <!doctype html>
 <html lang="pt-BR">
 <head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-R8MW0LWBOsCtReLrmkDeBJ9boyCSKibslFEVR4P6ixM=' 'sha256-5k39wtKyMZEiwX/l4Bp3nrXSKKm6kNYzwF81wQeN94o='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://media.quotadesk; font-src 'self' https://fonts.quotadesk; media-src data: blob: https://media.quotadesk; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta charset="utf-8">
 <title>Central</title>
 <style>
-@font-face { font-family: "JB"; src: url("../fonts/JetBrainsMono-Regular.ttf"); font-weight: 400; }
-@font-face { font-family: "JB"; src: url("../fonts/JetBrainsMono-Bold.ttf"); font-weight: 700; }
+@font-face { font-family: "JB"; src: url("https://fonts.quotadesk/JetBrainsMono-Regular.ttf"); font-weight: 400; }
+@font-face { font-family: "JB"; src: url("https://fonts.quotadesk/JetBrainsMono-Bold.ttf"); font-weight: 700; }
 :root {
   --bg: #070b18; --panel: #0b1122; --panel2: #0e1630; --edge: #1c2a4a; --edge2: #26375e;
   --text: #eaeeff; --dim: #a6afcc; --faint: #929db9; --accent: #1e92ff; --accent-soft: rgba(30,146,255,.14);
@@ -87,7 +88,9 @@ select option { background: #0b1122; }
 #scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 22px 0 8px; }
 #thread { max-width: 860px; margin: 0 auto; padding: 0 26px; display: flex; flex-direction: column; gap: 14px; }
 
-#hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; padding: 20px 26px; text-align: center; min-height: 0; }
+#hero { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 20px; padding: 20px 26px; text-align: center; min-height: 0; overflow-y: auto; }
+/* in a low area (150%, big footer) the hero scrolls instead of sliding under the header and the composer. */
+@media (max-height: 560px) { #hero { gap: 10px; padding-top: 12px; padding-bottom: 12px; } #hero .logos { display: none; } #chips .chip:nth-child(n+4) { display: none; } }
 #hero .logo { width: 84px; height: 84px; border-radius: 20px; background: #f8f8f8; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 2px var(--accent), 0 0 34px var(--accent-soft), 0 0 70px var(--accent-soft); }
 #hero .logo img { width: 62px; height: 62px; object-fit: contain; }
 #hero h2 { margin: 0; font-size: 27px; font-weight: 700; letter-spacing: .01em; }
@@ -156,7 +159,7 @@ select option { background: #0b1122; }
 #box { border: 1.5px solid var(--edge2); border-radius: 14px; background: rgba(9,14,30,.92); padding: 10px 10px 10px 12px; display: flex; flex-direction: column; gap: 8px; }
 #box:focus-within { border-color: var(--accent); box-shadow: 0 0 22px var(--accent-soft); }
 #box.drop { border-style: dashed; border-color: var(--accent); }
-#row { display: flex; align-items: flex-end; gap: 5px; }
+#row { display: flex; }
 #composerTools { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; padding: 3px 0; }
 #composerTools > div { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; min-width: 0; }
 #ctx { display: flex; align-items: center; flex-wrap: wrap; gap: 3px 6px; max-width: 100%; padding: 0 8px; min-height: 30px; border: 1px solid var(--edge2); border-radius: 8px; color: var(--dim); font-size: 11.5px; white-space: nowrap; }
@@ -169,53 +172,50 @@ select option { background: #0b1122; }
 #ctxCounts { color: var(--dim); font-variant-numeric: tabular-nums; }
 #under #ctx { min-height: 28px; border-color: transparent; padding: 0 4px; }
 #ctx.near-limit { border-color: var(--amber); }
-/* model as a row of chips, effort with its level named and a dotted track, and the three conversation actions. */
-#composerTools { gap: 6px 14px; }
-#modelGroup { display: flex; align-items: center; min-width: 0; }
-#modelChips { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: rgba(255,255,255,.035); border: 1px solid var(--edge); }
-#modelChips:empty { display: none; }
-#modelChips button { height: 26px; padding: 0 11px; border: 0; border-radius: 7px; background: none; color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; transition: background .15s, color .15s; }
-#modelChips button:hover { color: var(--text); background: rgba(255,255,255,.06); }
-#modelChips button.on { background: #f4f6fb; color: #0b1122; font-weight: 700; box-shadow: 0 1px 6px rgba(0,0,0,.35); }
-#modelGroup.chips #model { display: none; }
-#composerTools #effortBox { gap: 8px; padding: 0 8px; font-size: 12.5px; }
-#effortTag { color: var(--faint); }
-/* fixed width: the bar never shifts while the level changes; colour by level */
-#effortName { color: var(--lv, var(--accent)); font-weight: 700; display: inline-block; width: 6em; text-align: left; transition: color .15s; }
-#composerTools #effort { width: 104px; }
+/* One control for the model and its reasoning level. The native values stay available to the host. */
+#wrap { container-type: inline-size; }
+#row { align-items: center; gap: 6px; }
+#composerTools > #modelGroup { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+body.claude { --picker-color: #ff8d55; }
+body.codex { --picker-color: #66b5ff; }
+#modelTrigger, #effortMenu { --picker-fg: var(--picker-color, var(--accent)); }
+#modelTrigger { display: flex; align-items: center; gap: 7px; max-width: 100%; min-width: 0; min-height: 32px;
+  padding: 4px 9px; border: 1px solid var(--edge2); border-radius: 18px; background: var(--panel); color: var(--text);
+  text-align: left; cursor: pointer; font: 600 12.5px/1.25 system-ui, sans-serif; }
+#modelTrigger:hover, #modelTrigger[aria-expanded="true"] { border-color: var(--picker-fg); }
+.model-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--picker-fg); }
+.model-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 7px; min-width: 0; }
+#modelName { overflow-wrap: anywhere; color: var(--picker-fg); }
+#effortBox { white-space: nowrap; color: var(--dim); font-size: 12px; font-weight: 500; }
+#effortName { font-weight: inherit; }
+#modelTrigger svg, #effortMenu svg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#modelTrigger svg { color: var(--dim); }
+#modelTrigger[aria-expanded="true"] > svg { transform: rotate(180deg); }
+#effortMenu { z-index: 22; width: min(300px, 100%); min-width: 0; padding: 6px; gap: 4px;
+  background: var(--panel); border-color: var(--edge2); border-radius: 12px; overscroll-behavior: contain;
+  font: 13px/1.3 system-ui, sans-serif; }
+.picker-group { display: grid; gap: 2px; flex: none; }
+.picker-group + .picker-group { padding-top: 4px; border-top: 1px solid var(--edge); }
+.picker-label { grid-column: 1 / -1; margin: 3px 7px; color: var(--dim); font-size: 11.5px; font-weight: 600; }
+#floatSeg, #effortChoices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#effortMenu button { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 5px 7px;
+  min-height: 28px; min-width: 0; border: 1px solid transparent; border-radius: 6px; text-align: left;
+  background: transparent; color: var(--text); cursor: pointer; overflow-wrap: anywhere; }
+#effortMenu button[aria-pressed="true"] { color: var(--picker-fg); background: var(--accent-soft); }
+#effortMenu button:hover { border-color: var(--edge2); background: var(--hover, var(--panel2)); }
+#effortMenu .pick-claude { color: #ff8d55; }
+#effortMenu .pick-codex { color: #66b5ff; }
+#modelTrigger:focus-visible, #effortMenu button:focus-visible, #mic:focus-visible, #send:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 #convActions { display: flex; gap: 5px; margin-left: auto; }
 #convActions .act { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--edge2); background: rgba(255,255,255,.035); color: var(--dim); font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
 #convActions .act:hover:not(:disabled) { color: var(--text); border-color: var(--accent); background: var(--panel); }
 #convActions .act svg { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
 #clearChat svg { color: #ff7a8a; } #goalChat svg { color: #ffb648; } #compactContext svg { color: #f2c94c; }
 #compactContext:disabled { opacity: .5; cursor: default; }
-.auto #modelChips { opacity: .55; }
-/* One line at every width: the controls sit centred beside +, and a narrow box drops labels before it wraps. */
-#wrap { container-type: inline-size; }
-#row { align-items: center; }
-#composerTools { flex-wrap: nowrap; }
-#composerTools #model { width: auto; min-width: 0; max-width: 150px !important; height: 30px; padding: 0 24px 0 10px; border: 1px solid var(--edge); border-radius: 8px; background-color: rgba(255,255,255,.035); }
-#composerTools #effortBox { flex: none; }
-/* The row measures itself (fitRow): what does not fit is dropped in this order, so nothing ever overlaps or wraps. */
-#composerTools { flex: 1; min-width: 0; }
-#modelGroup, #convActions { flex: none; }
-#row.fit1 #effortTag { display: none; } #row.fit1 #composerTools #effort { width: 70px; } #row.fit1 #effortName { width: 6em; }
-#row.fit2 #modelChips .ver { display: none; }
-#row.fit3 #modelChips button { padding: 0 8px; } #row.fit3 #convActions .act { padding: 0 9px; } #row.fit3 #composerTools { gap: 6px 8px; }
-#row.fit4 #convActions .act { padding: 0 9px; font-size: 0; gap: 0; } #row.fit4 #convActions .act svg { width: 16px; height: 16px; }
-#row.fit5 #composerTools #effort { display: none; }
-#row.fit5 #composerTools #effortBox, #row.fit6 #composerTools #effortBox { border: 1px solid var(--edge); border-radius: 8px; background: rgba(255,255,255,.035); padding: 0 22px 0 9px; gap: 4px; cursor: pointer; position: relative; background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%); background-position: calc(100% - 12px) 55%, calc(100% - 7px) 55%; background-size: 5px 5px; background-repeat: no-repeat; }
-#row.fit5 #composerTools #effortBox:hover, #row.fit6 #composerTools #effortBox:hover { color: var(--text); border-color: var(--accent); background-color: var(--panel); }
-#row.fit5 #effortName { width: auto; }
-/* Volta ao select compacto antes de estourar a largura minima da Central e evita overflow em #row/#box. */
-#row.fit6 #modelGroup { flex: 0 1 auto; min-width: 0; }
-#row.fit6 #modelGroup.chips #modelChips { display: none; }
-#row.fit6 #modelGroup.chips #model { display: block; max-width: 112px !important; }
-#row.fit6 #composerTools #effortBox { padding: 0 20px 0 8px; gap: 4px; }
-#row.fit6 #effortName { width: auto; }
-#row.fit6 #convActions .act { padding: 0 7px; }
-#row.fit6 #composerTools { gap: 4px 6px; flex-wrap: wrap; }
-@container (max-width: 440px) { #composerTools { flex-wrap: wrap; } }
+@container (max-width: 660px) {
+  #convActions .act { padding: 0 8px; font-size: 0; gap: 0; }
+  #convActions .act svg { width: 16px; height: 16px; }
+}
 #input { width: 100%; min-width: 0; border: 0; outline: 0; background: none; resize: none; min-height: 84px; max-height: 340px; line-height: 1.55; font-size: 14.5px; padding: 4px 2px; }
 #input::placeholder { color: var(--faint); }
 #attach { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -226,7 +226,12 @@ select option { background: #0b1122; }
 .icon { width: 38px; height: 38px; border-radius: 10px; border: 1px solid transparent; background: none; color: var(--dim); cursor: pointer; display: flex; align-items: center; justify-content: center; flex: none; }
 .icon:hover { border-color: var(--edge2); color: var(--text); background: var(--panel); }
 .icon svg { width: 19px; height: 19px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-#send { background: var(--accent); border-color: var(--accent); color: #070b18; width: 44px; }
+#mic, #send { width: 36px; height: 36px; padding: 0; border-radius: 50%; }
+#mic svg, #send svg { width: 18px; height: 18px; stroke-width: 1.8; }
+#send { background: var(--accent); border-color: var(--accent); color: #070b18; }
+#send:hover:not(:disabled):not(.stop) { filter: brightness(1.12); }
+#send .stop-glyph, #send.stop .send-glyph, #mic .wait-glyph, #mic.work .mic-glyph { display: none; }
+#send.stop .stop-glyph, #mic.work .wait-glyph { display: block; }
 #send:disabled { opacity: .4; cursor: default; }
 #send.stop { background: #2a1420; border-color: var(--red); color: var(--red); }
 #mic.rec { color: #fff; background: var(--red); border-color: var(--red); animation: pulse 1.3s infinite ease-in-out; }
@@ -244,19 +249,9 @@ select option { background: #0b1122; }
 .pill svg { width: 15px; height: 15px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .pill b { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #auto.on { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-.auto #model, .auto #effortBox { opacity: .55; }
-#under select, #composerTools select { border-color: transparent; background-color: transparent; color: var(--dim); font-size: 12.5px; height: 30px; padding: 0 24px 0 9px; min-width: 0; max-width: 190px; text-overflow: ellipsis; }
-#under select:hover, #under select:focus, #composerTools select:hover, #composerTools select:focus { color: var(--text); border-color: var(--edge2); outline: 0; }
-#effortBox { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid transparent; color: var(--dim); font-size: 12.5px; }
-#effortBox:hover, #effortBox:focus-within { color: var(--text); border-color: var(--edge2); background: var(--panel); }
-#effortName { white-space: nowrap; }
-#model { max-width: 160px !important; } #mode { max-width: 176px !important; }
-#effort { -webkit-appearance: none; appearance: none; width: 104px; height: 22px; background: none; cursor: pointer; margin: 0; outline: 0;
-  background-image: radial-gradient(circle, #3a4670 2.4px, transparent 2.8px); background-size: calc((100% - 10px) / var(--steps, 5)) 100%; background-position: 5px 50%; background-repeat: repeat-x; }
-#effort::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: linear-gradient(to right, var(--lv, var(--accent)) var(--fill, 0%), #1b2848 var(--fill, 0%)); transition: background .15s; }
-/* a pin, like ChatGPT's: a small upright pill in the colour of the level */
-#effort::-webkit-slider-thumb { -webkit-appearance: none; width: 10px; height: 20px; border-radius: 5px; background: var(--lv, var(--accent)); border: 2px solid #0b0f1c; margin-top: -7px; box-shadow: 0 0 0 1px var(--lv, var(--accent)), 0 0 10px var(--lv, var(--accent)); transition: background .15s, box-shadow .15s; }
-#effort:active::-webkit-slider-thumb { transform: scaleY(1.1); }
+#under select { border-color: transparent; background-color: transparent; color: var(--dim); font-size: 12.5px; height: 30px; padding: 0 24px 0 9px; min-width: 0; max-width: 190px; text-overflow: ellipsis; }
+#under select:hover, #under select:focus { color: var(--text); border-color: var(--edge2); outline: 0; }
+#mode { max-width: 176px !important; }
 
 
 /* pop-ups over the composer */
@@ -301,7 +296,7 @@ body { font: 15px/1.6 var(--sans); }
 #bar h1 { font-size: 15px; } #bar h1 small { font-size: 13px; }
 .note { font-size: 13px; } .think { font-size: 14px; } .user { font-size: 15px; }
 .text h1 { font-size: 21px; } .text h2 { font-size: 19px; } .text h3 { font-size: 17px; } .text h4 { font-size: 15.5px; }
-#input { font-size: 15.5px; } .pill, #under select, #effortBox { font-size: 13.5px; } #ctx, #hint { font-size: 12.5px; }
+#input { font-size: 15.5px; } .pill, #under select { font-size: 13.5px; } #ctx, #hint { font-size: 12.5px; }
 .cmd span { font-size: 13px; } .connrow { font-size: 13.5px; } .connrow span { font-size: 12px; } .btn { font-size: 14px; }
 #hero h2 { font-size: 28px; } #heroFolder span { font-size: 12.5px; } .chip { font-size: 14px; }
 
@@ -519,11 +514,16 @@ body.float #hero .logo { width: 56px; height: 56px; border-radius: 14px; } body.
 body.float .user { max-width: 92%; }
 body.float #convActions, body.float #cwdChip, body.float #mode, body.float #heroFolder, body.float #floatExpand { display: none !important; }
 /* o chat sobre os sites escolhe modelo e esforço, e diz em que página a IA mexe */
-body.float #composerTools { flex-wrap: nowrap !important; } body.float #auto, body.float #project, body.float #cwdName { display: none !important; }
+body.float #auto, body.float #project, body.float #cwdName { display: none !important; }
 #siteBar { display: flex; align-items: center; gap: 8px; padding: 5px 4px 7px; font-size: 12px; color: var(--dim); min-width: 0; }
 #siteBar[hidden] { display: none; }
 #siteBar > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #siteBar b { color: var(--text); font-weight: 600; }
+body.float #siteBar > span { white-space: normal; overflow: visible; overflow-wrap: anywhere; line-height: 1.3; text-wrap: pretty; }
+@container (max-width: 290px) {
+  body.float #siteBar { flex-wrap: wrap; gap: 5px; }
+  body.float #siteBar > span { flex-basis: 100%; }
+}
 #siteBar button { flex: none; border: 1px solid var(--edge2); border-radius: 8px; background: none; color: var(--dim); font-size: 12px; padding: 4px 10px; cursor: pointer; }
 #siteBar button:hover { color: var(--text); background: var(--hover); }
 #siteBar #sitePay { padding: 4px 8px; color: var(--dim); border-color: var(--edge2); background: none; } #siteBar #sitePay.api { color: #f2c46d; border-color: #7a6233; }
@@ -533,13 +533,14 @@ body.float:not(.floatside) #hero .logo, body.float:not(.floatside) #under { disp
 body.float:not(.floatside) #hero { padding: 8px 14px; } body.float:not(.floatside) #hero h2 { font-size: 15px; font-weight: 600; color: var(--dim); }
 body.float:not(.floatside) #bar { padding: 4px 6px 4px 12px; } body.float:not(.floatside) #bar h1 { font-size: 12.5px; }
 body.float:not(.floatside) #composer { padding: 4px 8px 8px; }
-body.float:not(.floatside) #effortTag { display: none !important; } body.float:not(.floatside) #talk { display: none !important; }
-body.float:not(.floatside) #hint:empty { min-height: 0; margin: 0; } body.float:not(.floatside) #row #modelGroup.chips #model, body.float:not(.floatside) #row #model { max-width: 150px !important; }
+body.float:not(.floatside) #talk { display: none !important; }
+body.float #row { gap: 4px; }
+body.float #box { gap: 5px; padding: 8px; }
+body.float #clip, body.float #mic, body.float #send { width: 32px; height: 32px; }
+body.float #composerTools { padding: 0; }
+body.float:not(.floatside) #hint:empty { min-height: 0; margin: 0; }
 body.float:not(.floatside) #title span, body.float:not(.floatside) #title small { display: none !important; }
 body.float #input { min-height: 46px; } body.float:not(.floatside) #input { min-height: 38px; max-height: 110px; font-size: 14px; }
-#floatSeg { display: flex; border: 1px solid var(--edge2); border-radius: 7px; overflow: hidden; flex: none; }
-#floatSeg button { border: 0; background: none; padding: 3px 8px; font-size: 11.5px; color: var(--dim); cursor: pointer; }
-#floatSeg button.on { background: var(--accent-soft); color: var(--text); }
 .fbtn { align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 7px; border: 1px solid transparent; background: none; color: var(--dim); cursor: pointer; flex: none; }
 .fbtn:hover { color: var(--text); background: var(--hover); border-color: var(--edge2); }
 .fbtn.on { color: var(--accent); }
@@ -621,6 +622,7 @@ body.compact #talkPill { border: 0; box-shadow: none; padding: 0; background: no
 <link rel="stylesheet" href="path-links.css">
 <link rel="stylesheet" href="response-files.css">
 <link rel="stylesheet" href="keyboard-focus.css">
+<link rel="stylesheet" href="modern.css">
 </head>
 <body>
 <script>
@@ -648,10 +650,9 @@ if (/[?&]float=1/.test(location.search)) { document.body.classList.add("float");
 <main id="main">
   <div id="bar">
     <h1 id="title">Nova conversa</h1>
-    <div id="floatSeg" class="fonly" title="Qual chat aparece sobre o navegador"></div>
     <button class="fbtn fonly" id="floatDock" title="Lado a lado: o chat numa coluna e a página ao lado"><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M19.04 2.0H5.04Q3.68 2.0 2.52 2.6799999999999997Q1.36 3.3599999999999994 0.68 4.52Q0.0 5.68 0.0 7.039999999999999V16.96Q0.0 18.32 0.68 19.48Q1.36 20.64 2.52 21.32Q3.68 22.0 5.04 22.0H19.04Q20.32 22.0 21.48 21.32Q22.64 20.64 23.32 19.48Q24.0 18.32 24.0 17.04V6.960000000000001Q24.0 5.68 23.32 4.52Q22.64 3.3599999999999994 21.48 2.6799999999999997Q20.32 2.0 18.96 2.0ZM2.0 16.96V6.960000000000001Q2.0 5.759999999999998 2.88 4.879999999999999Q3.7600000000000002 4.0 5.04 4.0H13.040000000000001V20.0H5.04Q3.7600000000000002 20.0 2.88 19.12Q2.0 18.240000000000002 2.0 16.96ZM22.0 16.96Q22.0 18.240000000000002 21.12 19.12Q20.240000000000002 20.0 18.96 20.0H15.040000000000001V4.0H19.04Q20.240000000000002 4.0 21.12 4.879999999999999Q22.0 5.759999999999998 22.0 6.960000000000001ZM20.0 10.959999999999999Q20.0 11.44 19.72 11.719999999999999Q19.44 12.0 18.96 12.0H18.0Q17.6 12.0 17.32 11.719999999999999Q17.04 11.44 17.0 11.0Q16.96 10.56 17.28 10.280000000000001Q17.6 10.0 18.0 10.0H19.04Q19.44 10.0 19.72 10.280000000000001Q20.0 10.56 20.0 10.959999999999999ZM20.0 14.959999999999999Q20.0 15.44 19.72 15.719999999999999Q19.44 16.0 18.96 16.0H18.0Q17.6 16.0 17.32 15.719999999999999Q17.04 15.44 17.0 15.0Q16.96 14.56 17.28 14.280000000000001Q17.6 14.0 18.0 14.0H19.04Q19.44 14.0 19.72 14.280000000000001Q20.0 14.56 20.0 15.04ZM20.0 6.960000000000001Q20.0 7.440000000000001 19.72 7.720000000000001Q19.44 8.0 18.96 8.0H18.0Q17.6 8.0 17.32 7.720000000000001Q17.04 7.440000000000001 17.0 7.0Q16.96 6.559999999999999 17.28 6.279999999999999Q17.6 6.0 18.0 6.0H19.04Q19.44 6.0 19.72 6.279999999999999Q20.0 6.559999999999999 20.0 6.960000000000001Z"/></svg></button>
     <button class="fbtn fonly" id="floatExpand" title="Abrir este chat na aba dele"><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M22.96 9.04Q23.36 9.04 23.68 8.719999999999999Q24.0 8.4 24.0 8.0V4.0Q24.0 2.3200000000000003 22.8 1.1600000000000001Q21.6 0.0 20.0 0.0H16.0Q15.6 0.0 15.280000000000001 0.27999999999999936Q14.96 0.5599999999999987 14.96 0.9599999999999991Q14.96 1.3599999999999994 15.280000000000001 1.6799999999999997Q15.6 2.0 16.0 2.0H20.0Q20.240000000000002 2.0 20.56 2.0799999999999983L12.0 10.56L3.44 2.0799999999999983Q3.68 2.0 3.92 2.0H8.0Q8.4 2.0 8.68 1.7200000000000006Q8.96 1.4400000000000013 9.0 1.0Q9.040000000000001 0.5599999999999987 8.72 0.27999999999999936Q8.4 0.0 8.0 0.0H3.92Q2.32 0.0 1.1199999999999999 1.1600000000000001Q-0.08 2.3200000000000003 -0.08 4.0V8.0Q-0.08 8.4 0.24000000000000002 8.719999999999999Q0.56 9.04 0.9600000000000001 9.04Q1.36 9.04 1.6400000000000001 8.719999999999999Q1.92 8.4 1.92 8.0V4.0Q1.92 3.759999999999998 2.0 3.4400000000000013L10.56 12.0L2.0 20.56Q1.92 20.32 1.92 20.0V16.0Q1.92 15.6 1.6400000000000001 15.28Q1.36 14.959999999999999 0.9600000000000001 14.959999999999999Q0.56 14.959999999999999 0.24000000000000002 15.28Q-0.08 15.6 -0.08 16.0V20.0Q-0.08 21.68 1.1199999999999999 22.84Q2.32 24.0 3.92 24.0H7.92Q8.4 24.0 8.68 23.72Q8.96 23.44 8.96 23.04Q8.96 22.64 8.68 22.32Q8.4 22.0 7.92 22.0H3.92Q3.68 22.0 3.44 21.92L12.0 13.44L20.48 21.92Q20.240000000000002 22.0 20.0 22.0H15.92Q15.52 22.0 15.24 22.28Q14.96 22.56 14.96 23.0Q14.96 23.44 15.24 23.72Q15.52 24.0 15.92 24.0H20.0Q21.6 24.0 22.8 22.84Q24.0 21.68 24.0 20.0V16.0Q24.0 15.6 23.68 15.32Q23.36 15.04 22.96 15.0Q22.56 14.959999999999999 22.28 15.28Q22.0 15.6 22.0 16.0V20.0Q22.0 20.24 21.92 20.48L13.44 12.0L21.92 3.5199999999999996Q22.0 3.759999999999998 22.0 4.0V8.0Q22.0 8.4 22.28 8.719999999999999Q22.56 9.04 22.96 9.04ZM23.04 8.959999999999999Q23.44 8.959999999999999 23.72 8.68Q24.0 8.4 24.0 8.0V2.960000000000001Q24.0 1.759999999999998 23.12 0.879999999999999Q22.240000000000002 0.0 20.96 0.0H16.0Q15.6 0.0 15.280000000000001 0.27999999999999936Q14.96 0.5599999999999987 15.0 1.0Q15.040000000000001 1.4400000000000013 15.32 1.7200000000000006Q15.6 2.0 16.0 2.0H20.56L12.0 10.56L3.44 2.0H8.0Q8.4 2.0 8.68 1.7200000000000006Q8.96 1.4400000000000013 9.0 1.0Q9.040000000000001 0.5599999999999987 8.72 0.27999999999999936Q8.4 0.0 8.0 0.0H3.04Q1.76 0.0 0.88 0.879999999999999Q0.0 1.759999999999998 0.0 3.039999999999999V8.0Q0.0 8.4 0.28 8.719999999999999Q0.56 9.04 1.0 9.04Q1.44 9.04 1.72 8.719999999999999Q2.0 8.4 2.0 8.0V3.4400000000000013L10.56 12.0L2.0 20.56V16.0Q2.0 15.6 1.72 15.32Q1.44 15.04 1.0 15.0Q0.56 14.959999999999999 0.28 15.28Q0.0 15.6 0.0 16.0V20.96Q0.0 22.24 0.88 23.119999999999997Q1.76 24.0 2.96 24.0H8.0Q8.4 24.0 8.68 23.72Q8.96 23.44 8.96 23.0Q8.96 22.56 8.68 22.28Q8.4 22.0 8.0 22.0H3.44L12.0 13.44L20.56 22.0H16.0Q15.6 22.0 15.280000000000001 22.28Q14.96 22.56 15.0 23.0Q15.040000000000001 23.44 15.32 23.72Q15.6 24.0 16.0 24.0H21.04Q22.240000000000002 24.0 23.12 23.119999999999997Q24.0 22.24 24.0 20.96V16.0Q24.0 15.6 23.72 15.32Q23.44 15.04 23.0 15.0Q22.56 14.959999999999999 22.28 15.28Q22.0 15.6 22.0 16.0V20.56L13.44 12.0L22.0 3.4400000000000013V8.0Q22.0 8.4 22.28 8.719999999999999Q22.56 9.04 22.96 9.04Z"/></svg></button>
-    <button class="fbtn fonly" id="floatMin" title="Minimizar: o chat fica num botão no canto do navegador"><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M1.04 10.959999999999999H23.04Q23.44 10.959999999999999 23.72 11.28Q24.0 11.6 24.0 12.0Q24.0 12.4 23.72 12.719999999999999Q23.44 13.04 23.04 13.04H1.04Q0.56 12.959999999999999 0.28 12.68Q0.0 12.4 0.0 12.0Q0.0 11.6 0.28 11.28Q0.56 10.959999999999999 0.96 10.959999999999999Z"/></svg></button>
+    <button class="fbtn fonly" id="floatMin" title="Minimizar. Para reabrir, use a engrenagem e escolha Assistente."><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M1.04 10.959999999999999H23.04Q23.44 10.959999999999999 23.72 11.28Q24.0 11.6 24.0 12.0Q24.0 12.4 23.72 12.719999999999999Q23.44 13.04 23.04 13.04H1.04Q0.56 12.959999999999999 0.28 12.68Q0.0 12.4 0.0 12.0Q0.0 11.6 0.28 11.28Q0.56 10.959999999999999 0.96 10.959999999999999Z"/></svg></button>
     <span id="streak" hidden title="Passagens de um agente para o outro desde a sua última mensagem. No limite, a Mesa para e pergunta."></span>
     <button id="autoPassBtn" class="barbtn" hidden title="Passagem automática: quando o Claude ou o Codex terminar e pedir para passar a vez, a Central entrega o trabalho ao outro sozinha, sem você clicar. Depois de 6 passagens seguidas ela para e pergunta se continua (para os dois não ficarem num vai e vem sem fim)."><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M11.28 24.0Q10.72 24.0 10.32 23.76Q9.52 23.44 9.2 22.68Q8.88 21.92 9.120000000000001 21.2L10.64 16.0H6.96Q6.24 16.0 5.6 15.68Q4.96 15.36 4.5600000000000005 14.8Q4.16 14.24 4.04 13.52Q3.92 12.799999999999999 4.08 12.16L7.12 2.16Q7.44 1.1999999999999993 8.24 0.5999999999999996Q9.040000000000001 0.0 10.0 0.0H13.68Q14.32 0.0 14.879999999999999 0.27999999999999936Q15.44 0.5599999999999987 15.8 1.1199999999999992Q16.16 1.6799999999999997 16.240000000000002 2.2799999999999994Q16.32 2.879999999999999 16.16 3.5199999999999996L14.48 8.0H17.04Q17.84 8.0 18.560000000000002 8.44Q19.28 8.879999999999999 19.68 9.6Q20.080000000000002 10.32 20.0 11.16Q19.92 12.0 19.52 12.72L13.120000000000001 22.96Q12.8 23.44 12.32 23.72Q11.84 24.0 11.28 24.0ZM10.0 2.0Q9.68 2.0 9.4 2.1999999999999993Q9.120000000000001 2.3999999999999986 9.040000000000001 2.719999999999999L6.0 12.72Q5.84 13.2 6.16 13.6Q6.48 14.0 6.96 14.0H12.0Q12.48 14.0 12.8 14.399999999999999Q13.120000000000001 14.799999999999999 12.96 15.28L11.040000000000001 21.759999999999998Q10.96 21.84 11.0 21.880000000000003Q11.040000000000001 21.92 11.120000000000001 21.96Q11.200000000000001 22.0 11.280000000000001 22.0Q11.36 22.0 11.36 21.92L17.84 11.6Q18.16 11.12 17.880000000000003 10.559999999999999Q17.6 10.0 17.04 10.0H13.040000000000001Q12.48 10.0 12.16 9.559999999999999Q11.84 9.12 12.08 8.64L14.24 2.8000000000000007Q14.4 2.4800000000000004 14.2 2.24Q14.0 2.0 13.68 2.0Z"/></svg>Passagem automática</button>
     <button id="summaryBtn" class="barbtn" hidden title="Gera e copia o resumo estruturado desta Mesa para o ## Resumo da sessão em Markdown"><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M16.0 18.0H12.0Q11.6 18.0 11.32 17.72Q11.040000000000001 17.439999999999998 11.040000000000001 17.0Q11.040000000000001 16.56 11.32 16.28Q11.6 16.0 12.0 16.0H16.0Q16.4 16.0 16.68 16.28Q16.96 16.56 16.96 17.0Q16.96 17.439999999999998 16.68 17.72Q16.4 18.0 16.0 18.0ZM21.04 18.96V6.960000000000001Q20.96 5.68 20.32 4.52Q19.68 3.3599999999999994 18.52 2.6799999999999997Q17.36 2.0 16.0 2.0H15.84Q15.52 1.120000000000001 14.76 0.5600000000000005Q14.0 0.0 13.040000000000001 0.0H11.040000000000001Q10.0 0.0 9.24 0.5600000000000005Q8.48 1.120000000000001 8.16 2.0H8.0Q6.640000000000001 2.0 5.48 2.6799999999999997Q4.32 3.3599999999999994 3.68 4.52Q3.04 5.68 3.04 7.039999999999999V18.96Q3.04 20.32 3.68 21.48Q4.32 22.64 5.48 23.32Q6.640000000000001 24.0 8.0 24.0H16.0Q17.36 24.0 18.52 23.32Q19.68 22.64 20.36 21.48Q21.04 20.32 21.04 18.96ZM9.040000000000001 4.0Q9.44 4.0 9.719999999999999 3.7200000000000006Q10.0 3.4400000000000013 10.0 3.0Q10.0 2.5599999999999987 10.280000000000001 2.2799999999999994Q10.56 2.0 11.040000000000001 2.0H13.040000000000001Q13.44 2.0 13.719999999999999 2.2799999999999994Q14.0 2.5599999999999987 14.0 3.0Q14.0 3.4400000000000013 14.280000000000001 3.7200000000000006Q14.56 4.0 15.040000000000001 4.0H16.0Q17.28 4.0 18.12 4.879999999999999Q18.96 5.759999999999998 18.96 6.960000000000001V18.96Q19.04 20.24 18.16 21.119999999999997Q17.28 22.0 16.0 22.0H8.0Q6.72 22.0 5.84 21.119999999999997Q4.96 20.24 4.96 18.96V6.960000000000001Q4.96 5.759999999999998 5.84 4.879999999999999Q6.72 4.0 8.0 4.0ZM8.0 16.0Q7.6000000000000005 16.0 7.32 16.28Q7.04 16.56 7.04 17.0Q7.04 17.439999999999998 7.32 17.72Q7.6000000000000005 18.0 8.0 18.0Q8.4 18.0 8.68 17.72Q8.96 17.439999999999998 8.96 17.0Q8.96 16.56 8.68 16.28Q8.4 16.0 8.0 16.0ZM17.04 12.959999999999999Q16.96 12.56 16.68 12.280000000000001Q16.4 12.0 16.0 12.0H12.0Q11.6 12.0 11.32 12.280000000000001Q11.040000000000001 12.56 11.040000000000001 13.0Q11.040000000000001 13.44 11.32 13.719999999999999Q11.6 14.0 12.0 14.0H16.0Q16.4 14.0 16.68 13.719999999999999Q16.96 13.44 16.96 12.959999999999999ZM8.0 12.0Q7.6000000000000005 12.0 7.32 12.280000000000001Q7.04 12.56 7.04 13.0Q7.04 13.44 7.32 13.719999999999999Q7.6000000000000005 14.0 8.0 14.0Q8.4 14.0 8.68 13.719999999999999Q8.96 13.44 9.0 13.0Q9.040000000000001 12.56 8.72 12.280000000000001Q8.4 12.0 8.0 12.0ZM17.04 8.959999999999999Q16.96 8.56 16.68 8.280000000000001Q16.4 8.0 16.0 8.0H12.0Q11.6 8.0 11.32 8.280000000000001Q11.040000000000001 8.56 11.040000000000001 9.0Q11.040000000000001 9.44 11.32 9.719999999999999Q11.6 10.0 12.0 10.0H16.0Q16.4 10.0 16.68 9.719999999999999Q16.96 9.44 16.96 9.04ZM8.0 8.0Q7.6000000000000005 8.0 7.32 8.280000000000001Q7.04 8.56 7.04 9.0Q7.04 9.44 7.32 9.719999999999999Q7.6000000000000005 10.0 8.0 10.0Q8.4 10.0 8.68 9.719999999999999Q8.96 9.44 9.0 9.0Q9.040000000000001 8.56 8.72 8.280000000000001Q8.4 8.0 8.0 8.0Z"/></svg>Resumo da sessão</button>
@@ -671,7 +672,6 @@ if (/[?&]float=1/.test(location.search)) { document.body.classList.add("float");
     <div id="wrap">
       <div id="slash" class="pop" hidden></div>
       <div id="fmenu" class="pop" hidden></div>
-      <div id="effortMenu" class="pop" hidden></div>
       <div id="held" hidden></div>
       <div id="queue" hidden></div>
       <div id="talkbar" hidden data-state="off">
@@ -694,10 +694,19 @@ if (/[?&]float=1/.test(location.search)) { document.body.classList.add("float");
             <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M23.04 10.959999999999999H13.040000000000001V0.9600000000000009Q13.040000000000001 0.5599999999999987 12.72 0.27999999999999936Q12.4 0.0 12.0 0.0Q11.6 0.0 11.280000000000001 0.27999999999999936Q10.96 0.5599999999999987 10.96 0.9600000000000009V10.959999999999999H1.04Q0.56 11.04 0.28 11.32Q0.0 11.6 0.0 12.0Q0.0 12.4 0.28 12.719999999999999Q0.56 13.04 0.96 13.04H11.040000000000001V22.96Q11.040000000000001 23.44 11.32 23.72Q11.6 24.0 12.0 24.0Q12.4 24.0 12.68 23.72Q12.96 23.44 12.96 22.96V12.959999999999999H23.04Q23.44 13.04 23.72 12.719999999999999Q24.0 12.4 24.0 12.0Q24.0 11.6 23.72 11.28Q23.44 10.959999999999999 23.04 10.959999999999999Z"/></svg></button>
           <div id="composerTools" role="group" aria-label="Controles da conversa">
             <div id="modelGroup">
-              <div id="modelChips" role="radiogroup" aria-label="Modelo"></div>
-              <select id="model" title="Modelo"></select>
+              <button type="button" id="modelTrigger" aria-controls="effortMenu" aria-expanded="false">
+                <span class="model-dot" aria-hidden="true"></span>
+                <span class="model-summary"><span id="modelName">Modelo</span><span id="effortBox" hidden><span id="effortTag" hidden>Esforço</span><b id="effortName"></b></span></span>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></svg>
+              </button>
+              <select id="model" title="Modelo" hidden></select>
+              <input type="range" id="effort" min="0" max="5" step="1" value="0" hidden>
+              <div id="effortMenu" class="pop" hidden>
+                <div id="floatSeg" class="picker-group" role="group" aria-label="Provedor" hidden></div>
+                <div id="modelChips" class="picker-group" role="group" aria-label="Modelo" hidden></div>
+                <div id="effortChoices" class="picker-group" role="group" aria-label="Esforço" hidden></div>
+              </div>
             </div>
-            <label id="effortBox" title="Esforço de raciocínio, com os mesmos níveis do Claude Code e do Codex: arraste, ou use a roda do mouse e as setas"><span id="effortTag">Esforço</span><b id="effortName"></b><input type="range" id="effort" min="0" max="5" step="1" value="0"></label>
             <div id="convActions">
               <button class="act" id="goalChat" title="Meta: diga ao agente o objetivo desta conversa, e ele trabalha até cumprir"><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M12.0 24.0Q8.72 24.0 5.960000000000001 22.4Q3.2 20.8 1.6 18.04Q0.0 15.28 0.0 12.0Q0.0 8.719999999999999 1.6 5.959999999999999Q3.2 3.1999999999999993 5.960000000000001 1.5999999999999996Q8.72 0.0 12.0 0.0Q15.280000000000001 0.0 18.04 1.5999999999999996Q20.8 3.1999999999999993 22.4 5.959999999999999Q24.0 8.719999999999999 24.0 12.0Q24.0 15.28 22.4 18.04Q20.8 20.8 18.04 22.4Q15.280000000000001 24.0 12.0 24.0ZM12.0 2.0Q9.28 2.0 7.0 3.3599999999999994Q4.72 4.719999999999999 3.36 6.999999999999999Q2.0 9.28 2.0 12.0Q2.0 14.72 3.36 17.0Q4.72 19.28 7.0 20.64Q9.28 22.0 12.0 22.0Q14.72 22.0 17.0 20.64Q19.28 19.28 20.64 17.0Q22.0 14.72 22.0 12.0Q22.0 9.28 20.64 6.999999999999999Q19.28 4.719999999999999 17.0 3.3599999999999994Q14.72 2.0 12.0 2.0ZM12.0 20.0Q9.84 20.0 8.0 18.92Q6.16 17.84 5.08 16.0Q4.0 14.16 4.0 12.0Q4.0 9.84 5.08 8.0Q6.16 6.16 8.0 5.08Q9.84 4.0 12.0 4.0Q14.16 4.0 16.0 5.08Q17.84 6.16 18.92 8.0Q20.0 9.84 20.0 12.0Q20.0 14.16 18.92 16.0Q17.84 17.84 16.0 18.92Q14.16 20.0 12.0 20.0ZM12.0 6.0Q10.4 6.0 9.0 6.800000000000001Q7.6000000000000005 7.600000000000001 6.800000000000001 9.0Q6.0 10.4 6.0 12.0Q6.0 13.6 6.800000000000001 15.0Q7.6000000000000005 16.4 9.0 17.2Q10.4 18.0 12.0 18.0Q13.6 18.0 15.0 17.2Q16.4 16.4 17.2 15.0Q18.0 13.6 18.0 12.0Q18.0 10.4 17.2 9.0Q16.4 7.600000000000001 15.0 6.800000000000001Q13.6 6.0 12.0 6.0ZM12.0 16.0Q10.32 16.0 9.16 14.84Q8.0 13.68 8.0 12.0Q8.0 10.32 9.16 9.16Q10.32 8.0 12.0 8.0Q13.68 8.0 14.84 9.16Q16.0 10.32 16.0 12.0Q16.0 13.68 14.84 14.84Q13.68 16.0 12.0 16.0ZM12.0 10.0Q11.200000000000001 10.0 10.600000000000001 10.6Q10.0 11.2 10.0 12.0Q10.0 12.799999999999999 10.600000000000001 13.399999999999999Q11.200000000000001 14.0 12.0 14.0Q12.8 14.0 13.4 13.399999999999999Q14.0 12.799999999999999 14.0 12.0Q14.0 11.2 13.4 10.6Q12.8 10.0 12.0 10.0Z"/></svg>Meta</button>
               <button class="act" id="compactContext" title="Compactar: resume a conversa para liberar espaço no contexto" disabled><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M9.040000000000001 14.0H15.040000000000001Q15.44 14.0 15.719999999999999 13.719999999999999Q16.0 13.44 16.0 13.0Q16.0 12.56 15.719999999999999 12.280000000000001Q15.44 12.0 15.040000000000001 12.0H9.040000000000001Q8.56 12.0 8.280000000000001 12.280000000000001Q8.0 12.56 8.0 13.0Q8.0 13.44 8.280000000000001 13.719999999999999Q8.56 14.0 9.040000000000001 14.0ZM19.04 0.0H5.04Q3.68 0.0 2.52 0.6799999999999997Q1.36 1.3599999999999994 0.68 2.5199999999999996Q0.0 3.6799999999999997 0.0 4.960000000000001V6.0Q0.0 7.359999999999999 1.04 8.24V18.96Q1.04 20.32 1.68 21.48Q2.32 22.64 3.4799999999999995 23.32Q4.64 24.0 6.0 24.0H18.0Q19.36 24.0 20.52 23.32Q21.68 22.64 22.32 21.48Q22.96 20.32 23.04 19.04V8.24Q24.0 7.359999999999999 24.0 6.0V4.960000000000001Q24.0 3.6799999999999997 23.32 2.5199999999999996Q22.64 1.3599999999999994 21.48 0.6799999999999997Q20.32 0.0 19.04 0.0ZM2.0 4.960000000000001Q2.0 3.759999999999998 2.88 2.879999999999999Q3.7600000000000002 2.0 4.96 2.0H19.04Q20.240000000000002 2.0 21.12 2.879999999999999Q22.0 3.759999999999998 22.0 5.039999999999999V6.0Q22.0 6.399999999999999 21.72 6.68Q21.44 6.960000000000001 21.04 7.039999999999999H3.04Q2.56 6.960000000000001 2.2800000000000002 6.68Q2.0 6.399999999999999 2.0 6.0ZM21.04 18.96Q21.04 20.24 20.16 21.119999999999997Q19.28 22.0 18.0 22.0H6.0Q4.72 22.0 3.84 21.119999999999997Q2.96 20.24 2.96 19.04V8.959999999999999H21.04Z"/></svg>Compactar</button>
@@ -706,9 +715,13 @@ if (/[?&]float=1/.test(location.search)) { document.body.classList.add("float");
           </div>
           <button class="icon" id="talk" title="Conversar por voz: você fala, a mensagem vai sozinha quando você para, e a resposta é lida em voz alta. Clique de novo para desligar."><svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M15.200000000000001 24.0H15.120000000000001Q14.56 24.0 14.16 23.64Q13.76 23.28 13.76 22.72L12.0 6.800000000000001L10.24 22.72Q10.24 23.28 9.84 23.64Q9.44 24.0 8.88 24.0H8.8Q8.32 24.0 7.880000000000001 23.64Q7.44 23.28 7.44 22.72L5.68 8.959999999999999L4.4 18.8Q4.32 19.28 3.96 19.64Q3.6 20.0 3.08 20.0Q2.56 20.0 2.12 19.72Q1.68 19.439999999999998 1.6 18.96L0.0 12.24Q-0.08 11.84 0.16 11.48Q0.4 11.12 0.8 11.04Q1.2 10.959999999999999 1.52 11.16Q1.84 11.36 2.0 11.76L2.8000000000000003 15.44L4.32 4.239999999999998Q4.32 3.6799999999999997 4.720000000000001 3.3599999999999994Q5.12 3.039999999999999 5.68 3.039999999999999Q6.24 3.039999999999999 6.640000000000001 3.3599999999999994Q7.04 3.6799999999999997 7.12 4.239999999999998L8.8 17.759999999999998L10.56 1.2800000000000011Q10.64 0.7199999999999989 11.04 0.35999999999999943Q11.44 0.0 12.0 0.0Q12.56 0.0 12.96 0.35999999999999943Q13.36 0.7199999999999989 13.44 1.2800000000000011L15.200000000000001 17.759999999999998L16.88 4.239999999999998Q16.96 3.6799999999999997 17.36 3.3599999999999994Q17.76 3.039999999999999 18.32 2.960000000000001Q18.88 2.960000000000001 19.28 3.3200000000000003Q19.68 3.6799999999999997 19.68 4.239999999999998L21.2 15.44L22.0 11.76Q22.16 11.36 22.48 11.16Q22.8 10.959999999999999 23.200000000000003 11.04Q23.6 11.12 23.840000000000003 11.48Q24.080000000000002 11.84 24.0 12.24L22.400000000000002 18.88Q22.32 19.439999999999998 21.880000000000003 19.72Q21.44 20.0 20.92 20.0Q20.400000000000002 20.0 20.04 19.64Q19.68 19.28 19.6 18.8L18.32 8.959999999999999L16.56 22.72Q16.56 23.28 16.119999999999997 23.64Q15.68 24.0 15.200000000000001 24.0Z"/></svg></button>
           <button class="icon" id="mic" title="Falar: grava sua voz e escreve o texto aqui (clique de novo para terminar)">
-            <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M12.0 20.0Q14.16 20.0 16.0 18.92Q17.84 17.84 18.92 16.0Q20.0 14.16 20.0 12.0V8.0Q20.0 5.84 18.92 4.0Q17.84 2.16 16.0 1.08Q14.16 0.0 12.0 0.0Q9.84 0.0 8.0 1.08Q6.16 2.16 5.08 4.0Q4.0 5.84 4.0 8.0V12.0Q4.0 14.16 5.08 16.0Q6.16 17.84 8.0 18.92Q9.84 20.0 12.0 20.0ZM12.0 2.0Q14.16 2.0 15.84 3.4000000000000004Q17.52 4.800000000000001 17.92 7.039999999999999H15.040000000000001Q14.56 6.960000000000001 14.280000000000001 7.280000000000001Q14.0 7.600000000000001 14.0 8.0Q14.0 8.4 14.280000000000001 8.68Q14.56 8.959999999999999 14.96 9.04H18.0V10.959999999999999H15.040000000000001Q14.56 10.959999999999999 14.280000000000001 11.28Q14.0 11.6 14.0 12.0Q14.0 12.4 14.280000000000001 12.719999999999999Q14.56 13.04 14.96 13.04H17.92Q17.52 15.2 15.84 16.6Q14.16 18.0 12.0 18.0Q9.84 18.0 8.16 16.6Q6.48 15.2 6.08 13.04H9.040000000000001Q9.44 13.04 9.719999999999999 12.719999999999999Q10.0 12.4 10.0 12.0Q10.0 11.6 9.719999999999999 11.28Q9.44 10.959999999999999 8.96 10.959999999999999H6.0V8.959999999999999H9.040000000000001Q9.44 9.04 9.719999999999999 8.719999999999999Q10.0 8.4 10.0 8.0Q10.0 7.600000000000001 9.719999999999999 7.280000000000001Q9.44 6.960000000000001 8.96 6.960000000000001H6.08Q6.48 4.800000000000001 8.16 3.4000000000000004Q9.84 2.0 12.0 2.0ZM23.04 12.0Q22.56 12.0 22.28 12.280000000000001Q22.0 12.56 22.0 12.959999999999999Q22.0 15.44 20.8 17.52Q19.6 19.6 17.52 20.8Q15.44 22.0 13.040000000000001 22.0H11.040000000000001Q8.56 22.0 6.48 20.8Q4.4 19.6 3.2 17.52Q2.0 15.44 2.0 12.959999999999999Q2.0 12.56 1.72 12.280000000000001Q1.44 12.0 1.0 12.0Q0.56 12.0 0.28 12.280000000000001Q0.0 12.56 0.0 12.959999999999999Q0.0 16.0 1.48 18.52Q2.96 21.04 5.48 22.52Q8.0 24.0 10.96 24.0H13.040000000000001Q16.0 24.0 18.52 22.52Q21.04 21.04 22.52 18.52Q24.0 16.0 24.0 13.04Q24.0 12.56 23.72 12.280000000000001Q23.44 12.0 23.04 12.0Z"/></svg></button>
+            <svg class="mic-glyph" aria-hidden="true" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/></svg>
+            <svg class="wait-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 1-9 9"/></svg>
+          </button>
           <button class="icon" id="send" title="Enviar (Enter)">
-            <svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M23.12 0.879999999999999Q22.56 0.3200000000000003 21.799999999999997 0.11999999999999922Q21.04 -0.08000000000000185 20.32 0.0799999999999983L4.32 3.4400000000000013Q2.88 3.6799999999999997 1.7999999999999998 4.5600000000000005Q0.72 5.440000000000001 0.27999999999999997 6.800000000000001Q-0.16 8.16 0.15999999999999998 9.559999999999999Q0.48 10.959999999999999 1.44 11.92L3.2 13.68Q3.44 13.92 3.44 14.32V17.52Q3.52 18.240000000000002 3.7600000000000002 18.8V18.88Q4.24 19.759999999999998 5.12 20.16L5.2 20.24Q5.76 20.48 6.48 20.48H9.68Q10.08 20.48 10.32 20.8L12.08 22.56Q12.8 23.2 13.68 23.6Q14.56 24.0 15.48 24.0Q16.4 24.0 17.2 23.76Q18.56 23.28 19.439999999999998 22.200000000000003Q20.32 21.12 20.56 19.759999999999998L23.92 3.6799999999999997Q24.080000000000002 2.960000000000001 23.880000000000003 2.200000000000001Q23.68 1.4400000000000013 23.12 0.879999999999999ZM4.64 12.24 2.88 10.56Q2.24 9.92 2.04 9.08Q1.84 8.24 2.12 7.44Q2.4 6.640000000000001 3.08 6.08Q3.7600000000000002 5.52 4.64 5.440000000000001L20.48 2.0799999999999983L5.44 17.12V14.32Q5.44 13.12 4.5600000000000005 12.24ZM18.56 19.439999999999998Q18.48 20.24 17.92 20.92Q17.36 21.6 16.56 21.84Q15.76 22.08 14.92 21.919999999999998Q14.08 21.759999999999998 13.52 21.12L11.76 19.36Q10.88 18.48 9.68 18.56H6.88L21.92 3.5199999999999996Z"/></svg></button>
+            <svg class="send-glyph" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg>
+            <svg class="stop-glyph" aria-hidden="true" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></svg>
+          </button>
         </div>
       </div>
       <div id="under">
@@ -1470,14 +1483,13 @@ function paintRun() {
   const on = S.running, send = $("send");
   send.classList.toggle("stop", on);
   send.title = on ? (S.mesa ? "Parar o " + NAME[S.provider] + " (Esc)" : "Parar (Esc)") : "Enviar (Enter)";
-  send.innerHTML = on ? '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/></svg>' : '<svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M23.12 0.879999999999999Q22.56 0.3200000000000003 21.799999999999997 0.11999999999999922Q21.04 -0.08000000000000185 20.32 0.0799999999999983L4.32 3.4400000000000013Q2.88 3.6799999999999997 1.7999999999999998 4.5600000000000005Q0.72 5.440000000000001 0.27999999999999997 6.800000000000001Q-0.16 8.16 0.15999999999999998 9.559999999999999Q0.48 10.959999999999999 1.44 11.92L3.2 13.68Q3.44 13.92 3.44 14.32V17.52Q3.52 18.240000000000002 3.7600000000000002 18.8V18.88Q4.24 19.759999999999998 5.12 20.16L5.2 20.24Q5.76 20.48 6.48 20.48H9.68Q10.08 20.48 10.32 20.8L12.08 22.56Q12.8 23.2 13.68 23.6Q14.56 24.0 15.48 24.0Q16.4 24.0 17.2 23.76Q18.56 23.28 19.439999999999998 22.200000000000003Q20.32 21.12 20.56 19.759999999999998L23.92 3.6799999999999997Q24.080000000000002 2.960000000000001 23.880000000000003 2.200000000000001Q23.68 1.4400000000000013 23.12 0.879999999999999ZM4.64 12.24 2.88 10.56Q2.24 9.92 2.04 9.08Q1.84 8.24 2.12 7.44Q2.4 6.640000000000001 3.08 6.08Q3.7600000000000002 5.52 4.64 5.440000000000001L20.48 2.0799999999999983L5.44 17.12V14.32Q5.44 13.12 4.5600000000000005 12.24ZM18.56 19.439999999999998Q18.48 20.24 17.92 20.92Q17.36 21.6 16.56 21.84Q15.76 22.08 14.92 21.919999999999998Q14.08 21.759999999999998 13.52 21.12L11.76 19.36Q10.88 18.48 9.68 18.56H6.88L21.92 3.5199999999999996Z"/></svg>';
 }
 function fill(select, items, value) {
   select.innerHTML = "";
   for (const it of items) { const o = el("option", null, it.label); o.value = it.id; if (it.hint) o.title = it.hint; select.appendChild(o); }
   if (value != null && items.some(i => i.id === value)) select.value = value;
-  select.hidden = items.length === 0;
-  if (select.id === "model") paintModelChips();
+  select.hidden = select.id === "model" || items.length === 0;
+  if (select.id === "model") { closeModelPicker(); paintModelPicker(); }
 }
 // The names Claude Code and Codex themselves use; there is no "default" step: a level is always named.
 const EFFORT = { none: "Nenhum", minimal: "Mínimo", low: "Baixo", medium: "Médio", high: "Alto", xhigh: "Extra alto", max: "Max", ultra: "Ultra" };
@@ -1492,55 +1504,77 @@ function setEfforts(steps, fallback, quiet) {
   if (!shown()) return;
   const r = $("effort"), at = Math.max(0, S.efforts.indexOf(S.effort));
   r.max = Math.max(1, S.efforts.length - 1); r.value = at;
-  $("effortBox").hidden = S.efforts.length < 2;
   paintEffort();
 }
 function paintEffort() {
-  const r = $("effort"), at = +r.value, max = Math.max(1, +r.max);
-  r.style.setProperty("--fill", (at / max * 100) + "%"); r.style.setProperty("--steps", max);
-  $("effortName").textContent = EFFORT[S.efforts[at]] ?? S.efforts[at] ?? "";
-  // Green → blue → yellow → orange → red as the effort grows.
-  const ramp = ["#3cffaa", "#1e92ff", "#ffd23c", "#ff8a1c", "#ff486e"];
-  const lv = ramp[Math.round(at / max * (ramp.length - 1))];
-  $("effortBox").style.setProperty("--lv", lv);
+  const step = S.efforts[+$("effort").value] || "";
+  $("effortBox").hidden = !step;
+  $("effortName").textContent = EFFORT[step] ?? step;
+  paintModelPicker();
 }
-/** The model as chips (Claude's own composer does the same); a long list keeps the drop-down. */
-function chipLabel(text) {
-  return String(text).replace(/^Claude\s+/i, "").replace(/\s*\(.*\)\s*$/, "").trim() || text;
+function paintModelPicker() {
+  const option = $("model").selectedOptions[0], provider = NAME[S.provider] || "";
+  const label = option?.textContent || "";
+  const name = !label || option.value === "default" ? (provider || label || "Modelo") :
+    label.replace(/^Claude\s+/i, "").replace(/\s*\(.*\)\s*$/, "").trim() || label;
+  $("modelName").textContent = name;
+  $("modelTrigger").title = [label || name, $("effortName").textContent].filter(Boolean).join(" · ");
 }
-function paintModelChips() {
-  const select = $("model"), box = $("modelChips"), opts = [...select.options];
-  const useChips = !select.hidden && opts.length > 1 && opts.length <= 6;
-  $("modelGroup").classList.toggle("chips", useChips);
-  const key = useChips ? opts.map(o => o.value + "|" + o.textContent).join(";") : "";
-  if (box.dataset.key !== key) {
-    box.dataset.key = key;
-    box.innerHTML = "";
-    // "Opus 5.5" keeps its number apart: a narrow row shows only the family when no two models share it.
-    const parts = opts.map(o => /^(.*?\D)\s+(\d[\d.]*\S*)$/.exec(chipLabel(o.textContent)));
-    const unique = parts.every(m => m) && new Set(parts.map(m => m[1])).size === parts.length;
-    if (useChips) for (const [i, o] of opts.entries()) {
-      const b = el("button");
-      if (unique) { b.appendChild(el("span", null, parts[i][1])); b.appendChild(el("span", "ver", " " + parts[i][2])); }
-      else b.textContent = chipLabel(o.textContent);
-      b.type = "button"; b.dataset.id = o.value; b.title = o.title || o.textContent; b.setAttribute("role", "radio");
-      b.onclick = () => { if (select.value === o.value) return; select.value = o.value; select.dispatchEvent(new Event("change")); paintModelChips(); };
-      box.appendChild(b);
-    }
+let floatProviders = [];
+function closeModelPicker(restoreFocus = false) {
+  if ($("effortMenu").hidden) return;
+  $("effortMenu").hidden = true;
+  $("modelTrigger").setAttribute("aria-expanded", "false");
+  if (restoreFocus) $("modelTrigger").focus();
+}
+function positionModelPicker() {
+  const menu = $("effortMenu");
+  if (menu.hidden) return;
+  const trigger = $("modelTrigger").getBoundingClientRect(), wrap = $("wrap").getBoundingClientRect();
+  menu.style.left = Math.max(0, Math.min(trigger.left - wrap.left, wrap.width - menu.offsetWidth)) + "px";
+  menu.style.bottom = (wrap.bottom - trigger.top + 6) + "px";
+  menu.style.maxHeight = Math.max(0, trigger.top - 14) + "px";
+}
+function renderPickerChoices(id, label, options, current, select) {
+  const group = $(id);
+  group.hidden = !options.length;
+  group.replaceChildren(el("div", "picker-label", label));
+  for (const option of options) {
+    const button = el("button", id === "floatSeg" ? "pick-" + option.id : null);
+    const checked = option.id === current;
+    button.type = "button";
+    button.setAttribute("aria-pressed", checked);
+    button.append(el("span", null, option.label));
+    if (option.hint) button.title = option.hint;
+    if (checked) button.insertAdjacentHTML("beforeend", '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></svg>');
+    button.onclick = () => { closeModelPicker(true); if (!checked) select(option.id); };
+    group.append(button);
   }
-  for (const b of box.children) { const on = b.dataset.id === select.value; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); }
-  fitRow();
 }
-function fitRow() {
-  const row = $("row"), tools = $("composerTools"), box = $("box");
-  if (!row || !tools) return;
-  row.classList.remove("fit1", "fit2", "fit3", "fit4", "fit5", "fit6");
-  const overflows = () => tools.scrollWidth > tools.clientWidth + 1 ||
-    row.scrollWidth > row.clientWidth + 1 ||
-    (box && box.scrollWidth > box.clientWidth + 1);
-  for (let level = 1; level <= 6 && overflows(); level++) row.classList.add("fit" + level);
+function openModelPicker() {
+  const menu = $("effortMenu"), model = $("model"), effort = $("effort");
+  if (!menu.hidden) { closeModelPicker(true); return; }
+  const providers = floatProviders.length > 1 ? floatProviders.map(o => ({ id: o.id, label: o.title })) : [];
+  renderPickerChoices("floatSeg", "Provedor", providers, S.mesa ? "mesa" : S.provider,
+    id => post({ t: "floatSwap", to: id }));
+  renderPickerChoices("modelChips", "Modelo", [...model.options].map(o => ({ id: o.value, label: o.textContent, hint: o.title })),
+    model.value, id => { model.value = id; model.dispatchEvent(new Event("change")); });
+  renderPickerChoices("effortChoices", "Esforço", S.efforts.map(id => ({ id, label: EFFORT[id] ?? id })),
+    S.effort, id => {
+      const index = S.efforts.indexOf(id);
+      if (index < 0) return;
+      effort.value = index;
+      effort.dispatchEvent(new Event("input"));
+      effort.dispatchEvent(new Event("change"));
+    });
+  menu.hidden = false;
+  $("modelTrigger").setAttribute("aria-expanded", "true");
+  positionModelPicker();
+  menu.scrollTop = 0;
+  menu.querySelector(".picker-group:not([hidden]) button")?.focus({ preventScroll: true });
 }
-new ResizeObserver(fitRow).observe($("row"));
+new ResizeObserver(positionModelPicker).observe($("wrap"));
+window.addEventListener("resize", positionModelPicker);
 function syncEfforts(quiet) {
   const model = S.models.find(x => x.id === curModel());
   if (model && Array.isArray(model.efforts)) setEfforts(model.efforts, model.effort, quiet); else setEfforts(S.baseEfforts || [], undefined, quiet);
@@ -2505,9 +2539,10 @@ function hostMessage(m) {
     case "voice": voiceResult(m); break;
     case "spoken": talkSpoken(m); break;
     case "float":     // o chat mostrado sobre o navegador (ou de volta à própria aba)
+      closeModelPicker();
+      floatProviders = m.on ? m.others || [] : [];
       document.body.classList.toggle("float", !!m.on);
       if (m.on) {
-        floatChoices(m.others || []);
         const d = $("floatDock"); d.classList.toggle("on", !!m.side);
         d.title = m.side ? "Janelinha: o chat volta ao canto, sobre a página" : "Lado a lado: o chat numa coluna e a página ao lado";
         d.innerHTML = m.side ? '<svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M13.040000000000001 6.0H5.04Q3.68 6.0 2.52 6.68Q1.36 7.359999999999999 0.68 8.52Q0.0 9.68 0.0 10.959999999999999V18.96Q0.0 20.32 0.68 21.48Q1.36 22.64 2.52 23.32Q3.68 24.0 5.04 24.0H13.040000000000001Q14.32 24.0 15.48 23.32Q16.64 22.64 17.32 21.48Q18.0 20.32 18.0 18.96V10.959999999999999Q18.0 9.68 17.32 8.52Q16.64 7.359999999999999 15.48 6.68Q14.32 6.0 13.040000000000001 6.0ZM5.04 8.0H13.040000000000001Q14.24 8.0 15.120000000000001 8.879999999999999Q16.0 9.76 16.0 10.959999999999999H2.0Q2.0 9.76 2.88 8.879999999999999Q3.7600000000000002 8.0 5.04 8.0ZM13.040000000000001 22.0H5.04Q3.7600000000000002 22.0 2.88 21.119999999999997Q2.0 20.24 2.0 18.96V12.959999999999999H16.0V18.96Q16.0 20.24 15.120000000000001 21.119999999999997Q14.24 22.0 13.040000000000001 22.0ZM24.0 4.960000000000001V13.52Q24.0 14.879999999999999 23.32 16.04Q22.64 17.2 21.52 17.84Q21.28 18.0 21.04 18.0Q20.400000000000002 18.0 20.160000000000004 17.560000000000002Q19.92 17.12 20.04 16.72Q20.16 16.32 20.48 16.16Q21.2 15.76 21.6 15.04Q22.0 14.32 22.0 13.52V4.960000000000001Q22.0 3.759999999999998 21.12 2.879999999999999Q20.240000000000002 2.0 18.96 2.0H10.48Q9.68 2.0 8.96 2.4000000000000004Q8.24 2.8000000000000007 7.84 3.5199999999999996Q7.68 3.84 7.279999999999999 3.959999999999999Q6.88 4.079999999999998 6.52 3.879999999999999Q6.16 3.6799999999999997 6.04 3.2799999999999994Q5.92 2.879999999999999 6.16 2.4800000000000004Q6.8 1.3599999999999994 7.960000000000001 0.6799999999999997Q9.120000000000001 0.0 10.48 0.0H19.04Q20.32 0.0 21.48 0.6799999999999997Q22.64 1.3599999999999994 23.32 2.4799999999999986Q24.0 3.599999999999998 24.0 4.960000000000001Z"/></svg>' : '<svg viewBox="0 0 24 24"><path style="fill:currentColor;stroke:none" transform="translate(2.4 2.4) scale(.8)" d="M19.04 2.0H5.04Q3.68 2.0 2.52 2.6799999999999997Q1.36 3.3599999999999994 0.68 4.52Q0.0 5.68 0.0 7.039999999999999V16.96Q0.0 18.32 0.68 19.48Q1.36 20.64 2.52 21.32Q3.68 22.0 5.04 22.0H19.04Q20.32 22.0 21.48 21.32Q22.64 20.64 23.32 19.48Q24.0 18.32 24.0 17.04V6.960000000000001Q24.0 5.68 23.32 4.52Q22.64 3.3599999999999994 21.48 2.6799999999999997Q20.32 2.0 18.96 2.0ZM2.0 16.96V6.960000000000001Q2.0 5.759999999999998 2.88 4.879999999999999Q3.7600000000000002 4.0 5.04 4.0H13.040000000000001V20.0H5.04Q3.7600000000000002 20.0 2.88 19.12Q2.0 18.240000000000002 2.0 16.96ZM22.0 16.96Q22.0 18.240000000000002 21.12 19.12Q20.240000000000002 20.0 18.96 20.0H15.040000000000001V4.0H19.04Q20.240000000000002 4.0 21.12 4.879999999999999Q22.0 5.759999999999998 22.0 6.960000000000001ZM20.0 10.959999999999999Q20.0 11.44 19.72 11.719999999999999Q19.44 12.0 18.96 12.0H18.0Q17.6 12.0 17.32 11.719999999999999Q17.04 11.44 17.0 11.0Q16.96 10.56 17.28 10.280000000000001Q17.6 10.0 18.0 10.0H19.04Q19.44 10.0 19.72 10.280000000000001Q20.0 10.56 20.0 10.959999999999999ZM20.0 14.959999999999999Q20.0 15.44 19.72 15.719999999999999Q19.44 16.0 18.96 16.0H18.0Q17.6 16.0 17.32 15.719999999999999Q17.04 15.44 17.0 15.0Q16.96 14.56 17.28 14.280000000000001Q17.6 14.0 18.0 14.0H19.04Q19.44 14.0 19.72 14.280000000000001Q20.0 14.56 20.0 15.04ZM20.0 6.960000000000001Q20.0 7.440000000000001 19.72 7.720000000000001Q19.44 8.0 18.96 8.0H18.0Q17.6 8.0 17.32 7.720000000000001Q17.04 7.440000000000001 17.0 7.0Q16.96 6.559999999999999 17.28 6.279999999999999Q17.6 6.0 18.0 6.0H19.04Q19.44 6.0 19.72 6.279999999999999Q20.0 6.559999999999999 20.0 6.960000000000001Z"/></svg>';
@@ -2515,9 +2550,8 @@ function hostMessage(m) {
         document.body.classList.toggle("floatbottom", !!m.bottom);
         paintSite(m);
         if (m.focus) input.focus();
-        fitRow();
       } else document.body.classList.remove("floatside");
-      talkLayout();
+      grow(); talkLayout();
       break;
     case "insert":
       if (m.text) {
@@ -2919,25 +2953,14 @@ function paintSite(m) {
   const bar = $("siteBar"), [text, button] = bar.children;
   input.placeholder = m.free ? "Ex.: escreva o prompt e gere aqui" : "Ex.: escreva o prompt e preencha aqui";
   bar.hidden = false; bar.classList.toggle("off", !SITE.on);
-  text.innerHTML = ""; text.append(SITE.on ? (m.free ? "A IA controla " : "A IA lê e preenche em ") : m.free ? "Pergunta antes de usar " : "Só conversa · IA desligada em ", el("b", null, SITE.host || "página sem endereço"));
-  text.title = SITE.on && m.free ? "Ela lê, escreve e clica. Pagamento e senha são seus" : SITE.on ? "Ela preenche; quem clica em Gerar ou Enviar é você" : "Sem a chave, a IA não vê nem mexe nesta página";
+  text.innerHTML = ""; text.append(SITE.on ? (m.free ? "A IA controla " : "A IA lê e preenche em ") : m.free ? "Pergunta antes de usar " : "Só conversa em ", el("b", null, SITE.host || "página sem endereço"));
+  text.title = SITE.on && m.free ? "Ela navega e preenche. Você confirma as ações finais." : SITE.on ? "Ela preenche; quem clica em Gerar ou Enviar é você" : "Sem a chave, a IA não vê nem mexe nesta página";
   button.textContent = SITE.on ? "Desligar" : "Permitir neste site"; button.hidden = !SITE.host;
   button.onclick = () => post({ t: "siteToggle", key: SITE.key });
   const pay = $("sitePay");
   pay.textContent = m.api ? "API" : "Plano"; pay.classList.toggle("api", !!m.api);
   pay.title = m.api ? "Cobra do seu crédito da API. Clique para trocar" : "Usa os limites da sua assinatura. Clique para trocar";
   pay.onclick = () => post({ t: "sitePay" });
-}
-function floatChoices(list) {
-  const box = $("floatSeg"), here = S.mesa ? "mesa" : S.provider;
-  box.innerHTML = "";
-  for (const o of list) {
-    const b = el("button", o.id === here ? "on" : null, o.title);
-    b.title = o.id === here ? "Este chat" : "Mostrar o chat " + o.title + " aqui";
-    b.onclick = () => { if (o.id !== here) post({ t: "floatSwap", to: o.id }); };
-    box.appendChild(b);
-  }
-  box.hidden = list.length < 2;
 }
 $("floatExpand").onclick = () => post({ t: "floatExpand" });
 $("floatMin").onclick = () => post({ t: "floatMin" });
@@ -3194,7 +3217,7 @@ function handoffReply(m) {
     if (card) card.remove(); S.passCard = null;
     if (m.model || m.effort) as(m.to, () => {       // the agent asked for its colleague's model/effort: the picker follows
       // Model and effort land together and quietly: the host already has the pair, so nothing is posted back
-      if (m.model) { S.modelSel = m.model; if (shown()) { $("model").value = m.model; paintModelChips(); } }
+      if (m.model) { S.modelSel = m.model; if (shown()) $("model").value = m.model; }
       if (m.effort) S.effort = m.effort;
       // Only the model came: if the new model lacks the current level, the page's pick is posted so the host adopts it
       syncEfforts(!!m.effort);
@@ -3237,7 +3260,10 @@ function passedBubble(from, to, request, text, count, approval, reason) {
 
 // ------------------------------------------------------------------ composer
 const input = $("input");
-function grow() { input.style.height = "auto"; input.style.height = Math.min(340, Math.max(84, input.scrollHeight)) + "px"; }
+function grow() {
+  input.style.height = "0px";
+  input.style.height = input.scrollHeight + "px";
+}
 function hint(text, kind) { const h = $("hint"); h.textContent = text || ""; h.className = kind || ""; }
 
 // ---- "/" commands: the tool's own list, filtered as you type
@@ -3693,7 +3719,6 @@ $("goalChat").onclick = () => {
   input.focus(); input.setSelectionRange(input.value.length, input.value.length);
   input.dispatchEvent(new Event("input"));
 };
-setInterval(paintModelChips, 400);   // the model can also change from code (automatic mode, another agent's tab)
 $("clip").onclick = () => $("file").click();
 $("file").onchange = e => { addFiles(e.target.files); e.target.value = ""; };
 const box = $("box");
@@ -3707,47 +3732,10 @@ $("status").onclick = e => { e.stopPropagation(); if ($("conn").hidden) openConn
 const effort = $("effort");
 effort.addEventListener("input", () => { S.effort = S.efforts[+effort.value] || ""; paintEffort(); });
 effort.addEventListener("change", () => post({ t: "effort", id: S.effort }));
-function openEffortMenu() {
-  const menu = $("effortMenu");
-  if (!menu) return;
-  if (!menu.hidden) { menu.hidden = true; return; }
-  menu.innerHTML = "";
-  menu.appendChild(el("div", "pophead", "ESFORÇO DE RACIOCÍNIO"));
-  for (const step of S.efforts || []) {
-    const b = el("button", "cmd" + (step === S.effort ? " on" : ""));
-    b.type = "button";
-    b.append(el("b", null, EFFORT[step] ?? step), el("span", null, step === S.effort ? "atual" : ""));
-    b.onclick = ev => {
-      ev.stopPropagation();
-      menu.hidden = true;
-      if (step === S.effort) return;
-      S.effort = step;
-      const idx = Math.max(0, S.efforts.indexOf(step));
-      effort.value = idx;
-      paintEffort();
-      post({ t: "effort", id: step });
-    };
-    menu.appendChild(b);
-  }
-  const boxRect = $("effortBox").getBoundingClientRect();
-  const wrapRect = $("wrap").getBoundingClientRect();
-  menu.style.left = Math.max(0, boxRect.left - wrapRect.left) + "px";
-  menu.style.bottom = Math.max(44, wrapRect.bottom - boxRect.top + 6) + "px";
-  menu.hidden = false;
-}
-$("effortBox").addEventListener("click", e => {
-  if (getComputedStyle(effort).display === "none") {
-    e.preventDefault();
-    e.stopPropagation();
-    openEffortMenu();
-  }
+$("modelTrigger").onclick = openModelPicker;
+$("modelGroup").addEventListener("focusout", e => {
+  if (e.relatedTarget && !$("modelGroup").contains(e.relatedTarget)) closeModelPicker();
 });
-$("effortBox").addEventListener("wheel", e => {
-  e.preventDefault();
-  const at = Math.max(0, Math.min(+effort.max, +effort.value + (e.deltaY < 0 ? 1 : -1)));
-  if (at === +effort.value) return;
-  effort.value = at; S.effort = S.efforts[at] || ""; paintEffort(); post({ t: "effort", id: S.effort });
-}, { passive: false });
 function setFilter(grouped) { S.flat = !grouped; $("fProject").classList.toggle("on", grouped); $("fAll").classList.toggle("on", !grouped); renderSessions(); }
 $("find").addEventListener("input", renderSessions);
 $("fProject").onclick = () => setFilter(true);
@@ -3760,7 +3748,8 @@ const localLinks = pathLinks(thread, (m, who) => post(m, who), () => S.cwd,
 document.addEventListener("click", e => {
   const a = e.target.closest("a");
   if (a) { e.preventDefault(); post({ t: "openExternal", url: a.getAttribute("href") }); return; }
-  for (const id of ["projects", "fmenu", "conn", "effortMenu"]) if (!$(id).hidden && !$(id).contains(e.target)) $(id).hidden = true;
+  if (!$("modelGroup").contains(e.target)) closeModelPicker();
+  for (const id of ["projects", "fmenu", "conn"]) if (!$(id).hidden && !$(id).contains(e.target)) $(id).hidden = true;
   if (e.target.classList.contains("copy")) {   // "copiado" only once the clipboard took it
     const b = e.target, show = t => { b.textContent = t; setTimeout(() => b.textContent = "copiar", 1400); };
     navigator.clipboard.writeText(b.nextElementSibling.textContent).then(() => show("copiado"), () => show("não copiou"));
@@ -3768,12 +3757,13 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
+  if (!$("effortMenu").hidden) { closeModelPicker(true); return; }
   if (TALK.on) { if (TALK.state === "speak") talkCut(); else talkStop(); return; }
   if (S.micOpening) { TALK.cancelOpen = true; S.recVid = ""; hint(""); return; }   // the microphone is still opening: Esc cancels it
   if (S.rec) { S.recCancel = true; S.recVid = ""; S.rec.stop(); return; }
   // Converting or being transcribed: Esc drops it, and a late transcription finds nothing waiting.
   if (S.recVid && $("mic").classList.contains("work")) { S.recVid = ""; S.voiceWaiting = false; S.voiceVid = ""; micState(""); hint("Ditado descartado."); return; }
-  for (const id of ["projects", "fmenu", "conn", "effortMenu"]) if (!$(id).hidden) { $(id).hidden = true; return; }
+  for (const id of ["projects", "fmenu", "conn"]) if (!$(id).hidden) { $(id).hidden = true; return; }
   if (S.running) { S.stopping = true; post({ t: "stop" }); }
 });
 post({ t: "ready" });

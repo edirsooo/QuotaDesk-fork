@@ -14,6 +14,21 @@ internal sealed record CreditBalanceFacts(double Available, double? TotalPlan = 
     public string? CycleSource { get; init; }
     /// <summary>Allowance, usage and dates are the last ones known: this time the history could not be read.</summary>
     public bool Unconfirmed { get; init; }
+    /// <summary>
+    /// The renewal passed and no new refill showed up yet: the cycle was moved one month on from the last
+    /// one known, waiting for the refill to confirm it.
+    /// </summary>
+    public bool AwaitingRefill { get; init; }
+    /// <summary>
+    /// The subscription's own renewal when it is far off (an annual plan with monthly credits). Shown apart,
+    /// never as the end of the credit cycle.
+    /// </summary>
+    public DateTimeOffset? PlanRenewsAt { get; init; }
+    /// <summary>
+    /// (revisão): the plan refill the estimated cycle counts from. A cycle rolled once (31/01 → 28/02) is
+    /// rolled again from here, never from its own start, so the day of the month does not slip (31/03, not 28/03).
+    /// </summary>
+    public DateTimeOffset? CycleAnchor { get; init; }
 }
 
 internal sealed record CreditHistoryItem(string Name, double Credits, string Action, DateTimeOffset At);
@@ -55,34 +70,65 @@ internal static class CreditHistory
 
     /// <summary>
     /// The history failed this time: the allowance, usage and dates already known stay with the new balance while
-    /// the same plan's cycle runs. Never past the renewal.
+    /// the same plan's cycle runs. past the renewal the dates are no longer dropped; the cycle moves on one
+    /// month at a time from the last one known and stays marked as waiting for the refill.
     /// </summary>
-    public static CreditBalanceFacts Keep(CreditBalanceFacts balance, CreditBalanceFacts? last, DateTimeOffset now) =>
-        last is { StartsAt: not null, ResetsAt: { } end } && now < end && last.Plan == balance.Plan
-            ? balance with
-            {
-                TotalPlan = last.TotalPlan, Spent = last.Spent, StartsAt = last.StartsAt, ResetsAt = last.ResetsAt,
-                HasExtraCredits = balance.HasExtraCredits || last.HasExtraCredits, ResetEstimated = last.ResetEstimated, CycleSource = last.CycleSource,
-                Unconfirmed = true
-            }
-            : balance;
+    public static CreditBalanceFacts Keep(CreditBalanceFacts balance, CreditBalanceFacts? last, DateTimeOffset now)
+    {
+        if (last is not { StartsAt: { } start } || last.Plan != balance.Plan) return balance;
+        // A reading saved before has the history's cycle start without a renewal: one month after it, the
+        // same estimate CreditProjection.ServiceDates shows, so a failed history never drops the dates (revisão).
+        var end = last.ResetsAt ?? (last.CycleSource is not null ? start.AddMonths(1) : null);
+        if (end is not { } until0 || until0 <= start) return balance;
+        var kept = balance with
+        {
+            TotalPlan = last.TotalPlan, Spent = last.Spent, StartsAt = start, ResetsAt = until0,
+            HasExtraCredits = balance.HasExtraCredits || last.HasExtraCredits, ResetEstimated = last.ResetEstimated || last.ResetsAt is null,
+            CycleSource = last.CycleSource, Unconfirmed = true, AwaitingRefill = last.AwaitingRefill,
+            PlanRenewsAt = balance.PlanRenewsAt ?? last.PlanRenewsAt, CycleAnchor = last.CycleAnchor
+        };
+        if (now < until0) return kept;
+        var (from, until) = Roll(last.CycleAnchor ?? start, now);
+        return kept with { StartsAt = from, ResetsAt = until, ResetEstimated = true, AwaitingRefill = true };
+    }
 
-    /// <summary>Null until a plan refill is in the history read so far.</summary>
-    public static CreditBalanceFacts? Apply(CreditBalanceFacts balance, IReadOnlyList<CreditHistoryItem> items, TimeSpan? knownInterval = null)
+    /// <summary>
+    /// The monthly cycle that holds <paramref name="now"/>, counted in calendar months from a known cycle start (the day
+    /// of the month is kept: 31/01 → 28/02 → 31/03). Before the anchor, the anchor's own month.
+    /// </summary>
+    public static (DateTimeOffset Start, DateTimeOffset End) Roll(DateTimeOffset anchor, DateTimeOffset now)
+    {
+        var at = now.ToOffset(anchor.Offset);
+        var months = Math.Max(0, (at.Year - anchor.Year) * 12 + at.Month - anchor.Month);
+        while (months > 0 && anchor.AddMonths(months) > now) months--;
+        while (anchor.AddMonths(months + 1) <= now) months++;
+        return (anchor.AddMonths(months), anchor.AddMonths(months + 1));
+    }
+
+    /// <summary>
+    /// Null until a plan refill is in the history read so far. (the renewal vanished after a plan change):
+    /// the next refill is one calendar month after the last one, always an estimate. The gap between the last two
+    /// refills is only a cross-check: a plan change leaves two refills a few days apart, and an annual plan still
+    /// refills its credits every month, so a gap outside 20–40 days never empties the renewal any more.
+    /// </summary>
+    public static CreditBalanceFacts? Apply(CreditBalanceFacts balance, IReadOnlyList<CreditHistoryItem> items, DateTimeOffset? now = null)
     {
         var refills = items.Where(IsPlanRefill).OrderByDescending(i => i.At).ToList();
         if (refills.Count == 0) return null;
         var last = refills[0];
         var since = items.Where(i => i.At > last.At).ToList();
-        // Net usage: spends are negative, refunds give credits back. Other grants (top-ups, bonuses) are extras.
+        // Net usage: spends are negative, refunds give credits back. Other grants (top-ups, bonuses, cashback) are extras.
         var spent = Math.Max(0, -since.Where(i => i.Action is "spend" or "refund").Sum(i => i.Credits));
         var extras = since.Any(i => i.Action == "grant" && !IsPlanRefill(i));
-        var interval = refills.Count > 1 ? last.At - refills[1].At : knownInterval;
-        DateTimeOffset? reset = interval is { } gap && gap >= TimeSpan.FromDays(20) && gap <= TimeSpan.FromDays(40) ? last.At + gap : null;
+        var (start, reset) = (last.At, last.At.AddMonths(1));
+        // Past the renewal with no new refill in the history yet: the cycle moves on, marked as waiting for it.
+        var waiting = now is { } n && n >= reset;
+        if (waiting) (start, reset) = Roll(last.At, now!.Value);
         return balance with
         {
-            TotalPlan = last.Credits, Spent = Math.Round(spent, 2), StartsAt = last.At, ResetsAt = reset,
-            HasExtraCredits = balance.HasExtraCredits || extras, ResetEstimated = reset is not null, CycleSource = "histórico de transações"
+            TotalPlan = last.Credits, Spent = Math.Round(spent, 2), StartsAt = start, ResetsAt = reset,
+            HasExtraCredits = balance.HasExtraCredits || extras, ResetEstimated = true, CycleSource = "histórico de transações",
+            AwaitingRefill = waiting, CycleAnchor = last.At
         };
     }
 }
@@ -179,7 +225,12 @@ internal static class CreditBalanceParsing
         var end = OptionalDate(period, "current_period_end");
         if (start is { } from && end is { } until && until <= from)
             throw new InvalidDataException("Período de assinatura inválido.");
-        return new CreditBalanceFacts(available, total, spent, plan, extras, start, end);
+        // Higgsfield refills credits every month even on an annual plan. A period longer than 40 days (or an
+        // end that far ahead) is the plan's renewal, not the credits': kept apart and never used as the cycle.
+        DateTimeOffset? planRenews = null;
+        if (provider == "higgsfield" && end is { } far && far - (start ?? DateTimeOffset.UtcNow) > TimeSpan.FromDays(40))
+            (planRenews, start, end) = (far, null, null);
+        return new CreditBalanceFacts(available, total, spent, plan, extras, start, end) { PlanRenewsAt = planRenews };
     }
 
     private static void RequireObject(JsonElement value)

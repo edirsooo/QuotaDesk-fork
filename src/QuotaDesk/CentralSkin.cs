@@ -12,16 +12,14 @@ namespace AIUsageMonitor;
 internal static class CentralSkin
 {
     private static readonly List<WeakReference<CoreWebView2>> Cores = [];
-    // keyed weakly. A plain dictionary kept every page ever opened alive (each conversation switched, each
-    // Central closed), with the handlers that hold its tab and window; nothing ever removed an entry.
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<CoreWebView2, string> ScriptIds = new();
-
     private const string Script = """
         (() => {
-          const h = location.hostname;
-          if (!/\.quotadesk$/.test(h) || /^(media|teste)\./.test(h)) return;
-          let on = __ON__;
-          const saved = new Map();
+          if (!['central', 'documentos', 'mudancas'].some(h => location.origin === 'https://' + h + '.quotadesk')) return;
+          const initial = __PALETTE__;
+          if (window.__qdSkin) { window.__qdSkin(initial); return; }
+          let palette = initial;
+          let on = !!palette;
+          const saved = new WeakMap();
           const HEX = /#([0-9a-f]{6}|[0-9a-f]{3})\b/gi;
           const RGB = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+%?)\s*)?\)/gi;
           const MONO = /(["']?JB["']?\s*,\s*)?["']?Cascadia Mono["']?\s*,\s*Consolas\s*,\s*monospace/gi;
@@ -45,8 +43,21 @@ internal static class CentralSkin
             return !n ? m : a !== undefined ? `rgba(${n[0]}, ${n[1]}, ${n[2]}, ${a})` : `rgb(${n[0]}, ${n[1]}, ${n[2]})`;
           });
           const visit = (rules, fn) => { for (const r of rules) { if (r.style) fn(r); if (r.cssRules) visit(r.cssRules, fn); } };
+          let styled = false;
           const apply = () => {
+            // Changes between two modern palettes only need to update the seven CSS variables.
+            if (styled !== on) updateSheets();
+            styled = on;
+            document.documentElement.classList.toggle('qd-modern', on);
+            for (const key of ['bg','card','raised','edge','text','dim','accent']) {
+              const prop = '--qd-' + key;
+              if (on) document.documentElement.style.setProperty(prop, palette[key]);
+              else document.documentElement.style.removeProperty(prop);
+            }
+          };
+          const updateSheets = () => {
             for (const sheet of document.styleSheets) {
+              if (sheet.href?.endsWith('/modern.css')) continue;
               let rules; try { rules = sheet.cssRules; } catch (_) { continue; }
               visit(rules, rule => {
                 const st = rule.style;
@@ -67,41 +78,42 @@ internal static class CentralSkin
                 }
               });
             }
-            document.documentElement.classList.toggle('qd-modern', on);
-            // Code keeps a monospace face (it inherited the interface one from the body).
-            let keep = document.getElementById('qd-modern-code');
-            if (on && !keep && document.head) {
-              keep = document.createElement('style'); keep.id = 'qd-modern-code';
-              keep.textContent = 'html.qd-modern :is(pre, code, kbd, samp, pre *, code *) { font-family: "Cascadia Mono", Consolas, monospace !important; }';
-              document.head.appendChild(keep);
-            }
           };
-          window.__qdSkin = v => { on = !!v; apply(); };
+          window.__qdSkin = v => { palette = v; on = !!v; if (document.documentElement) apply(); };
           if (document.readyState !== 'loading') apply(); else document.addEventListener('DOMContentLoaded', apply);
-          addEventListener('load', apply);
         })();
         """;
 
-    private static string ScriptFor(bool on) => Script.Replace("__ON__", on ? "true" : "false");
-
-    /// <summary>Every Central page that loads in <paramref name="core"/> follows the panel model.</summary>
-    public static void Watch(CoreWebView2 core)
+    private static string ScriptForCurrentTheme()
     {
-        lock (Cores) Cores.Add(new WeakReference<CoreWebView2>(core));
-        Register(core);
+        var palette = Theme.Modern ? System.Text.Json.JsonSerializer.Serialize(new
+        {
+            bg = ModernPalette.Hex(Theme.ModernBg), card = ModernPalette.Hex(Theme.ModernCard),
+            raised = ModernPalette.Hex(Theme.ModernRaised), edge = ModernPalette.Hex(Theme.ModernEdge),
+            text = ModernPalette.Hex(Theme.ModernText), dim = ModernPalette.Hex(Theme.ModernDim),
+            accent = ModernPalette.Hex(Theme.ModernAccent)
+        }) : "null";
+        return Script.Replace("__PALETTE__", palette);
     }
 
-    private static async void Register(CoreWebView2 core)
+    // Use the current model at navigation time. Re-registering asynchronous startup scripts
+    // on each palette change could leave a stale script installed after two quick changes.
+    public static void Watch(CoreWebView2 core)
     {
-        try
+        lock (Cores)
         {
-            if (ScriptIds.TryGetValue(core, out var old)) core.RemoveScriptToExecuteOnDocumentCreated(old);
-            ScriptIds.AddOrUpdate(core, await core.AddScriptToExecuteOnDocumentCreatedAsync(ScriptFor(Theme.Modern)));
+            Cores.RemoveAll(w => !w.TryGetTarget(out _));
+            Cores.Add(new(core));
         }
+        core.DOMContentLoaded += (_, _) => Apply(core);
+    }
+
+    private static async void Apply(CoreWebView2 core)
+    {
+        try { await core.ExecuteScriptAsync(ScriptForCurrentTheme()); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException) { }
     }
 
-    /// <summary>The model changed: open pages switch now, new ones start with it.</summary>
     public static void Changed()
     {
         List<CoreWebView2> alive = [];
@@ -110,11 +122,6 @@ internal static class CentralSkin
             Cores.RemoveAll(w => !w.TryGetTarget(out _));
             foreach (var w in Cores) if (w.TryGetTarget(out var c)) alive.Add(c);
         }
-        foreach (var core in alive)
-        {
-            Register(core);
-            try { _ = core.ExecuteScriptAsync($"window.__qdSkin && window.__qdSkin({(Theme.Modern ? "true" : "false")})"); }
-            catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException or ObjectDisposedException) { }
-        }
+        foreach (var core in alive) Apply(core);
     }
 }

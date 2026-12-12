@@ -28,19 +28,43 @@ internal sealed class CentralSettings
     public string? MesaCodexRole { get; set; }
     /// <summary>The panel's row of rooms along the bottom of the Central.</summary>
     public bool ShowScene { get; set; } = true;
-    /// <summary>where those cards go: "bottom" (the default) or "right".</summary>
-    public string CardsPosition { get; set; } = "bottom";
+    /// <summary>where those cards go: "bottom" or "right";  "auto" (the default) follows the monitor's shape.</summary>
+    public string CardsPosition { get; set; } = "auto";
+    /// <summary>an earlier fixed choice became "auto" once, as asked; a later choice of the user stays.</summary>
+    public bool CardsAutoAdopted { get; set; }
+
+    /// <summary>Landscape screen: cards on the right (along the bottom they squeeze the page); portrait: along the bottom.</summary>
+    internal static string CardsFor(Rectangle screen) => screen.Height > screen.Width ? "bottom" : "right";
     /// <summary>The Navegador tab's last page: it opens there again (Google the first time).</summary>
     public string? BrowserUrl { get; set; }
     /// <summary>Accessible mode (off by default): the tab row takes the keyboard (F6, Tab, arrows) and shows a focus ring.</summary>
     public bool Accessibility { get; set; }
     public bool AiBrowser { get; set; } = true;          // the agents may use the Navegador tab
+    public string FloatButtonMode { get; set; } = "always";
+    internal bool ShowRobot(bool needsAttention) => FloatButtonMode switch
+    {
+        "hidden" => false,
+        "requests" => needsAttention,
+        _ => true
+    };
+
+    internal bool TrySetRobot(string mode)
+    {
+        if (mode is not ("always" or "requests" or "hidden")) return false;
+        var previous = FloatButtonMode;
+        FloatButtonMode = mode;
+        if (Save()) return true;
+        FloatButtonMode = previous;
+        return false;
+    }
+
     public string FloatMode { get; set; } = "float";     // the chat on the Navegador tab: float, side or min
     /// <summary>Sites (scheme://host:port) whose switch "IA pode controlar" the user turned on; none at first.</summary>
     public List<string> AiSites { get; set; } = [];
     /// <summary>The AI clicks freely where it is allowed, payments and passwords aside; off: it only fills in.</summary>
     public bool AiFree { get; set; } = true;
-    public bool AiEverywhere { get; set; } = true;             // every site without asking, until the user turns it off
+    public bool AiEverywhere { get; set; }
+    public bool AiGlobalConsentRecorded { get; set; }
     /// <summary>The change above reached this file: done once, so turning it off stays off.</summary>
     public bool AiEverywhereAdopted { get; set; }
     public List<string> AiBlocked { get; set; } = [];         // ... except these
@@ -75,6 +99,12 @@ internal sealed class CentralSettings
     ///  nothing brings them back while T3 is adopted: the conversations live in T3.
     /// </summary>
     public bool T3Adopted { get; set; }
+    /// <summary>tools of the top bar that are switched off (ids of <see cref="CentralForm.BarTools"/>; the creative sites keep their own choice in CreditChoice).</summary>
+    public List<string> BarHidden { get; set; } = [];
+    /// <summary>The one-time defaults of the editable bar were applied (Orca starts off, but can be switched on).</summary>
+    public bool BarDefaultsApplied { get; set; }
+    /// <summary>One "T3" tab (the Mac's page, which also sees this PC through T3 Connect); the PC's own T3 tab is parked, never closed.</summary>
+    public bool SingleT3 { get; set; }
     /// <summary>
     /// The sidebar of each chat tab as the user arranged it: own sections, pinned and unread
     /// conversations, hidden sections, grouping. Kept as the page writes it, one entry per tab kind (claude, codex, mesa).
@@ -95,8 +125,36 @@ internal sealed class CentralSettings
         // Only after a good read (or on a computer with no file yet): an unreadable file is never overwritten by the
         // switch.
         if (readable && File.Exists(CentralT3Discovery.DesktopExe)) settings.AdoptT3();
+        if (readable && settings.ApplyBarDefaults()) settings.Save();
         return settings;
     }
+
+    /// <summary>Orca starts hidden (bar icon and tab) the first time; the bar's right click brings it back. True when it changed.</summary>
+    internal bool ApplyBarDefaults()
+    {
+        var changed = false;
+        if (!BarDefaultsApplied)
+        {
+            BarDefaultsApplied = changed = true;
+            if (!BarHidden.Contains(CentralForm.OrcaId)) BarHidden.Add(CentralForm.OrcaId);
+            if (!HiddenTabs.Contains(CentralForm.OrcaId)) HiddenTabs.Add(CentralForm.OrcaId);
+        }
+        // Antigravity and Wispr Flow only open the installed apps, so they leave the bar once;
+        // the bar's right click still brings them back.
+        if (!BarLaunchersHidden)
+        {
+            BarLaunchersHidden = changed = true;
+            foreach (var id in new[] { CentralForm.AntigravityToolId, CentralForm.WisprToolId })
+                if (!BarHidden.Contains(id)) BarHidden.Add(id);
+        }
+        return changed;
+    }
+
+    /// <summary>The one-time hiding of the Antigravity and Wispr Flow launchers was applied.</summary>
+    public bool BarLaunchersHidden { get; set; }
+
+    /// <summary>the AI of the chat over the sites, kept between openings ("claude" or "codex").</summary>
+    public string FloatAgent { get; set; } = "claude";
 
     /// <summary>The one-time switch to T3 first; the classic tabs are hidden, never removed. Returns true when it changed.</summary>
     internal bool AdoptT3()
@@ -125,11 +183,17 @@ internal sealed class CentralSettings
     internal static CentralSettings FromJson(string json)
     {
         var settings = JsonSerializer.Deserialize<CentralSettings>(json) ?? new();
-        if (!settings.AiEverywhereAdopted) settings.AiEverywhere = settings.AiEverywhereAdopted = true;
-        if (settings.CardsPosition != "right") settings.CardsPosition = "bottom";
+        if (settings.FloatButtonMode is not ("requests" or "hidden")) settings.FloatButtonMode = "always";
+        if (!settings.AiGlobalConsentRecorded) settings.AiEverywhere = false;
+        settings.AiSites ??= [];
+        settings.AiBlocked ??= [];
+        settings.AiEverywhereAdopted = true;
+        if (!settings.CardsAutoAdopted) { settings.CardsPosition = "auto"; settings.CardsAutoAdopted = true; }
+        if (settings.CardsPosition is not ("right" or "bottom" or "auto")) settings.CardsPosition = "auto";
         settings.ExtraTabs ??= [];
         settings.ExtraTabIds ??= [];
         settings.HiddenTabs ??= [];
+        settings.BarHidden ??= [];
         settings.TabOrder ??= [];
         settings.CreativeStartupTabs ??= [];
         settings.Sidebar = settings.Sidebar is null ? new(StringComparer.Ordinal) : new(settings.Sidebar.Where(p => p.Value.ValueKind == JsonValueKind.Object), StringComparer.Ordinal);
@@ -214,7 +278,7 @@ internal sealed class CentralSettings
     /// <summary>Keeps the cards' place only if it can be written; otherwise the last saved one stays.</summary>
     internal bool TrySetCardsPosition(string position)
     {
-        position = position == "right" ? "right" : "bottom";
+        position = position is "right" or "bottom" ? position : "auto";
         var before = CardsPosition;
         if (before == position) return true;
         CardsPosition = position;
@@ -720,12 +784,13 @@ internal sealed class ClaudeChat : ChatBackend
             args.Add(joined);
         }
         var generation = GrantGeneration;
-        if (SiteGrant is { } own) args.AddRange(BrowserBridge.ClaudeSiteArgs(own));
-        else if (BrowserBridge.Current is { } grant) args.AddRange(BrowserBridge.ClaudeArgs(grant));
+        var grant = SiteGrant ?? BrowserBridge.Current;
+        if (grant is not null) args.AddRange(SiteGrant is null ? BrowserBridge.ClaudeArgs(grant) : BrowserBridge.ClaudeSiteArgs(grant));
         BridgeGeneration = generation;
         Dictionary<string, string>? pay = null;
         if (SiteGrant is not null && (pay = ClaudePay(SiteKey)) is null) { OnError(NoKey); return null; }
         Process process;
+        if (grant is not null) (pay ??= new())[BrowserBridge.TokenVariable] = grant.Token;
         try { process = Start(exe, args, Cwd, pay); }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException) { OnError("Não foi possível iniciar o Claude Code: " + ex.Message); return null; }
         var run = new Run(process, Interlocked.Increment(ref _runs), launched);

@@ -276,6 +276,8 @@ internal static class PageCredits
     private static readonly Regex LabelOnly = new($@"^{Pre}{Word}\s*:?\s*{Num}$", RegexOptions.IgnoreCase);
     // Lines that are about buying or plans, not about this account's balance.
     private static readonly Regex Sales = new(@"/\s*(?:m[eê]s|month|mo|ano|year|yr)\b|por\s+m[eê]s|per\s+(?:month|year)|mensais|monthly|\$|R\$|US\$|€|£|\b(?:buy|comprar|upgrade|assinar|subscribe|get|ganhe|earn|save|economize|off|desconto|grátis|free|bonus|b[oô]nus|top.?up|recarga|price|pre[cç]o|plans?|planos?|per\s+(?:video|image|second|minute))\b|%", RegexOptions.IgnoreCase);
+    private static readonly Regex LeftPair = new($@"{Pre}{Word}\s*(?:left|remaining|restantes?)\s*:?\s*{Num}\s*(?:/|of|de)\s*{Num}", RegexOptions.IgnoreCase);
+    private static readonly Regex Money = new(@"\$|R\$|€|£", RegexOptions.IgnoreCase);
     private static readonly Regex Used = new(@"\b(?:used|usados?|utilizados?|consumidos?|spent|gastos?)\b", RegexOptions.IgnoreCase);
     private static readonly Regex Renewal = new(@"(?:renova(?:[cç][aã]o)?(?:\s+em)?|reinicia(?:\s+em)?|restarts?(?:\s+on)?|renews?(?:\s+on)?|resets?(?:\s+on)?|refresh(?:es)?(?:\s+on)?|redefini[cç][aã]o[^:\n]{0,30}|pr[oó]xima\s+(?:cobran[cç]a|renova[cç][aã]o)|next\s+(?:billing|renewal|refill))\s*:?\s*([^\n]{3,48})", RegexOptions.IgnoreCase);
 
@@ -311,12 +313,29 @@ internal static class PageCredits
                 if (UsedAlone.Match(u) is { Success: true } um && ParseNumber(um.Groups[1].Value) is { } used) { total = used + left; break; }
             return true;
         }
-        var found = Try(PairOf, lines) || Try(l => One(Left, l), lines) || Try(l => One(LabelFirst, l), joined) ||
+        // (Higgsfield): "Monthly credits left 2 158 / 3 000" is this account's balance and allowance, even with
+        // "monthly" on the line; a price on it still rules it out.
+        bool LeftOf(string l)
+        {
+            if (Money.IsMatch(l) || LeftPair.Match(l) is not { Success: true } m || ParseNumber(m.Groups[1].Value) is not { } a || ParseNumber(m.Groups[2].Value) is not { } b || b <= 0 || a > b) return false;
+            (available, total) = (a, b);
+            return true;
+        }
+        var found = Try(LeftOf, lines) || Try(PairOf, lines) || Try(l => One(Left, l), lines) || Try(l => One(LabelFirst, l), joined) ||
                     Try(l => One(LabelOnly, l), joined) || Try(UsedAndLeft, lines) || Try(l => One(Plain, l), lines);
         if (!found || available is not { } balance) return null;
+        // the credits' reset comes before any other renewal on the page; the plan's own renewal more than
+        // 40 days ahead ("Your plan renews November 29, 2027" on an annual plan) is never the credits' one.
         DateTimeOffset? reset = null;
+        var rank = int.MaxValue;
         foreach (var l in lines)
-            if (Renewal.Match(l) is { Success: true } r && ParseDate(r.Groups[1].Value, now) is { } d && d > now.AddMinutes(-1)) { reset = d; break; }
+        {
+            if (Renewal.Match(l) is not { Success: true } r || ParseDate(r.Groups[1].Value, now) is not { } d || d <= now.AddMinutes(-1)) continue;
+            var credits = Regex.IsMatch(l, @"cr[eé]dit|token", RegexOptions.IgnoreCase);
+            if (!credits && Regex.IsMatch(l, @"\b(?:plan|plano|subscription|assinatura)\b", RegexOptions.IgnoreCase) && d > now.AddDays(40)) continue;
+            var score = credits ? 0 : 1;
+            if (score < rank) (reset, rank) = (d, score);
+        }
         return new Reading(balance, total, reset, now);
     }
 

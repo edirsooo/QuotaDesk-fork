@@ -219,8 +219,11 @@ internal sealed partial class MonitorForm : Form
     /// <paramref name="cuts"/> x into separate blocks with a gap between them. Every room is then drawn whole inside
     /// its block (a few percent narrower), so nothing of the art is hidden by the gaps.
     /// </summary>
-    /// <summary>With the quota gone, "no ritmo" in green would contradict it.</summary>
-    private static bool Spent(LimitWindow? w, double delta) => w is { UsedUp: true, Waiting: false, Unavailable: false } && delta <= 3;
+    /// <summary>
+    /// With the quota gone, "no ritmo" in green would contradict it. whatever the pace, a quota
+    /// at 100% reads ESGOTADO (it read "ACIMA +18" when the use had run ahead); the pace only shows while some is left.
+    /// </summary>
+    private static bool Spent(LimitWindow? w, double delta) => w is { UsedUp: true, Waiting: false, Unavailable: false };
     private static string PaceText(LimitWindow? w, double delta) => Spent(w, delta) ? "ESGOTADO" : Theme.PaceLabel(delta);
     private static Color PaceTint(LimitWindow? w, double delta) => Spent(w, delta) ? Theme.Red : Theme.PaceColor(delta);
 
@@ -501,7 +504,7 @@ internal sealed partial class MonitorForm : Form
         BackColor = Bg;
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
-        MinimumSize = new Size(380, 320);
+        MinimumSize = BaseMinimum;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
         _windowIcon = TrayIconRenderer.CreateIcon(32, TrayIconRenderer.Logo);
         Icon = _windowIcon;
@@ -655,7 +658,7 @@ internal sealed partial class MonitorForm : Form
         if (_freeSize || WindowState == FormWindowState.Maximized) KeepOnScreen(); // stays where the user put it
         else if (centered)
         {
-            var area = (Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
+            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
             SetBounds(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2, Width, Height, BoundsSpecified.Location);
         }
         else
@@ -804,14 +807,18 @@ internal sealed partial class MonitorForm : Form
             FitLayout(b.Size);
             return;
         }
-        if (_freeSize) { FitLayout(ClientSize); return; }
+        if (_freeSize) { FitLayout(ClientSize); KeepReadableMinimum(); return; }
         // Automatic: the compact single-row panel at its natural size, like a tray flyout.
         // Reordered or with some hidden, the row is one room-above-card cell per card.
         _cells = !CardsLayout && Custom && ItemCount > 0;
         (_columns, _side, _grid) = (0, _cells ? ItemCount : 0, CardsLayout ? ItemCount : 0);
         _gridCellWide = 0;
         _offset = PointF.Empty;
-        var area = (Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
+        _scroll = _scrollMax = 0;
+        // (revisão): the readable minimum belongs to a window the user sized; back to the compact panel the old
+        // floor returns, or Windows would stretch the natural size (an empty strip, and the next resize turned it "free").
+        if (MinimumSize != BaseMinimum) MinimumSize = BaseMinimum;
+        var area = (_userMoved ? Screen.FromControl(this) : Screen.PrimaryScreen ?? Screen.FromControl(this)).WorkingArea;
         _scale = Math.Min(DeviceDpi / 96f * PanelScale,
             Math.Min((area.Width - 24f) / LogicalWidth, (area.Height - 24f) / TotalHeight));
         var size = new Size((int)Math.Ceiling(LogicalWidth * _scale), (int)Math.Ceiling(TotalHeight * _scale));
@@ -832,9 +839,27 @@ internal sealed partial class MonitorForm : Form
     /// monitor and half of a portrait one get two columns of room + card, a whole portrait monitor the three stacked
     /// columns, a wide strip the row. The drawing is then scaled to fit and centred.
     /// </summary>
+    // (PAINEL-01): a narrow or short window no longer shrinks the panel into an unreadable miniature. Below
+    // ReadableFloor the arrangement that fits the width at a readable size is kept and the rest scrolls vertically
+    // (wheel); the minimum window width follows the narrowest arrangement at that size.
+    private float ReadableFloor => 0.75f * DeviceDpi / 96f;
+    private static readonly Size BaseMinimum = new(380, 320);
+    private float _scroll, _scrollMax, _minLogicalWidth;
+
+    /// <summary>Vertical scroll when the content is taller than the window at the readable size; otherwise centred.</summary>
+    private float ScrollOrCentre(Size size)
+    {
+        var content = TotalHeight * _scale;
+        _scrollMax = Math.Max(0, content - size.Height);
+        _scroll = Math.Clamp(_scroll, 0, _scrollMax);
+        return _scrollMax > 0 ? -_scroll : (size.Height - content) / 2;
+    }
+
     private void FitLayout(Size size)
     {
         if (size.Width <= 0 || size.Height <= 0) return;
+        var floor = ReadableFloor;
+        var natural = Math.Max(floor, DeviceDpi / 96f * PanelScale);
         if (CardsLayout && ItemCount > 0)
         {
             // Only the cards: the grid (one row, three, two or one column) that shows them largest; then the cards widen
@@ -843,15 +868,29 @@ internal sealed partial class MonitorForm : Form
             (_columns, _side, _cells) = (0, 0, false);
             _gridCellWide = 0;
             var (bestGrid, bestFit) = (ItemCount, 0f);
+            var (wideGrid, wideFit) = (1, 0f);
+            _minLogicalWidth = float.MaxValue;
             foreach (var columns in new[] { ItemCount, 3, 2, 1 }.Distinct().Where(c => c <= ItemCount))
             {
                 _grid = columns;
+                _minLogicalWidth = Math.Min(_minLogicalWidth, LogicalWidth);
                 var fit = Math.Min(size.Width / (float)LogicalWidth, size.Height / (float)TotalHeight);
                 if (fit > bestFit * 1.02f) (bestGrid, bestFit) = (columns, fit);
+                // Scrolling: the most columns that still fit the width at the readable size.
+                if (size.Width / (float)LogicalWidth >= floor && columns > wideGrid) (wideGrid, wideFit) = (columns, size.Width / (float)LogicalWidth);
             }
-            (_grid, _scale) = (bestGrid, bestFit);
+            if (bestFit >= floor)
+            {
+                (_grid, _scale) = (bestGrid, bestFit);
+                _scroll = _scrollMax = 0;
+            }
+            else
+            {
+                _grid = wideGrid;
+                _scale = Math.Min(natural, Math.Max(wideFit, size.Width / (float)LogicalWidth));
+            }
             _gridCellWide = Math.Min(GridCellMax, (size.Width / _scale - 2 * Margin - (_grid - 1) * CardGap) / _grid);
-            _offset = new PointF(Math.Max(0, (size.Width - LogicalWidth * _scale) / 2), 0);
+            _offset = new PointF(Math.Max(0, (size.Width - LogicalWidth * _scale) / 2), bestFit >= floor ? 0 : Math.Min(0, ScrollOrCentre(size)));
             return;
         }
         _grid = 0;
@@ -875,24 +914,47 @@ internal sealed partial class MonitorForm : Form
             }
         }
         var (best, bestScale, bestScore) = (options[0], 0f, 0f);
+        var (scrolled, scrolledScale, scrolledScore) = (options[0], 0f, 0f);
         _sideCard = GridCard;
+        _minLogicalWidth = float.MaxValue;
         foreach (var option in options)
         {
             (_columns, _side, _cells) = option;
-            var scale = Math.Min(size.Width / (float)LogicalWidth, size.Height / (float)TotalHeight);
+            _minLogicalWidth = Math.Min(_minLogicalWidth, LogicalWidth);
+            var widthFit = size.Width / (float)LogicalWidth;
+            var scale = Math.Min(widthFit, size.Height / (float)TotalHeight);
             var room = _cells ? CellRoomHeight : _side > 0 ? CardHeight : _columns > 0 ? VoxelOffice.LogicalH * Plan().OfficeScale : SceneHeight - 6;
             var score = scale * MathF.Sqrt(room);
             if (score > bestScore * 1.02f) (best, bestScale, bestScore) = (option, scale, score); // near ties keep the earlier arrangement
+            // With scrolling the height no longer limits: the width decides, up to the panel's natural size.
+            var tall = Math.Min(widthFit, natural);
+            if (tall >= floor && tall * MathF.Sqrt(room) > scrolledScore * 1.02f) (scrolled, scrolledScale, scrolledScore) = (option, tall, tall * MathF.Sqrt(room));
         }
-        (_columns, _side, _cells) = best;
-        _scale = bestScale;
+        var scroll = bestScale < floor && scrolledScale >= floor;
+        (_columns, _side, _cells) = scroll ? scrolled : best;
+        _scale = scroll ? scrolledScale : bestScale;
+        if (!scroll) _scroll = _scrollMax = 0;
         if (_side > 0 && !_cells)
         {
             // Height decided the scale: the cards take the width that is left, up to a limit.
             var spare = size.Width / _scale - LogicalWidth;
             if (spare > 1) _sideCard = Math.Min(SideCardMax, GridCard + (spare - 1) / _side);
         }
-        _offset = new PointF((size.Width - LogicalWidth * _scale) / 2, (size.Height - TotalHeight * _scale) / 2);
+        _offset = new PointF((size.Width - LogicalWidth * _scale) / 2, scroll ? ScrollOrCentre(size) : (size.Height - TotalHeight * _scale) / 2);
+    }
+
+    /// <summary>
+    /// The smallest window that still shows the narrowest arrangement at the readable size (it was 380x320 pixels at any
+    /// screen scale). Deferred: changing it inside a layout pass would resize the window in the middle of it.
+    /// </summary>
+    private void KeepReadableMinimum()
+    {
+        if (_fullscreen || !_freeSize || !IsHandleCreated || _minLogicalWidth is <= 0 or float.MaxValue) return;
+        var area = Screen.FromControl(this).WorkingArea;
+        var wanted = new Size(Math.Min(area.Width, (int)Math.Ceiling(_minLogicalWidth * ReadableFloor)),
+            Math.Min(area.Height, (int)Math.Ceiling(320 * DeviceDpi / 96f)));
+        if (MinimumSize == wanted) return;
+        BeginInvoke(() => { if (!IsDisposed && !_fullscreen && _freeSize) MinimumSize = wanted; });
     }
 
     protected override void OnResize(EventArgs e)
@@ -1138,6 +1200,24 @@ internal sealed partial class MonitorForm : Form
     {
         PaintPanel(e);
         PaintKeyFocus(e.Graphics);
+        PaintScrollMark(e.Graphics);
+    }
+
+    /// <summary>A slim mark on the right edge while the panel scrolls, so it is clear there is more below.</summary>
+    private void PaintScrollMark(Graphics g)
+    {
+        if (_scrollMax <= 0) return;
+        var saved = g.Save();
+        g.ResetTransform();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        var s = DeviceDpi / 96f;
+        var track = ClientSize.Height - 8 * s;
+        var length = Math.Max(28 * s, track * ClientSize.Height / (ClientSize.Height + _scrollMax));
+        var top = 4 * s + (track - length) * (_scroll / _scrollMax);
+        using (var mark = Theme.Rounded(new RectangleF(ClientSize.Width - 7 * s, top, 4 * s, length), 2 * s))
+        using (var ink = new SolidBrush(Color.FromArgb(150, Theme.Modern ? Theme.ModernText : Color.FromArgb(160, 176, 210))))
+            g.FillPath(ink, mark);
+        g.Restore(saved);
     }
 
     // ---------------------------------------------------------------- keyboard
@@ -1717,8 +1797,8 @@ internal sealed partial class MonitorForm : Form
         {
             if (Theme.Modern)
             {
-                using (var fill = new SolidBrush(hover ? Color.FromArgb(52, 56, 62) : Theme.ModernRaised)) g.FillPath(fill, path);
-                using (var edge = new Pen(Theme.ModernEdge, 1f)) g.DrawPath(edge, path);
+                using (var fill = new SolidBrush(hover ? Theme.ModernSelected : Theme.ModernRaised)) g.FillPath(fill, path);
+                using (var edge = new Pen(hover ? Theme.ModernAccent : Theme.ModernEdge, 1f)) g.DrawPath(edge, path);
             }
             else
             {
@@ -2334,7 +2414,7 @@ internal sealed partial class MonitorForm : Form
             var width = right - x - paceBadgeW;
             // Same size as the other info lines (RESETS, DISPONÍVEIS, USADOS): 13 px in every card.
             var font = Theme.Font("mono", 13f, FontStyle.Bold);
-            Theme.OnBaseline(g, freshness, font, stale || aged ? Theme.Amber : labelColor, x,
+            Theme.OnBaseline(g, freshness, font, ReadingLine.Failed(agent.Quota) ? FailedInk : stale || aged ? Theme.Amber : labelColor, x,
                 r.Y + (hasBoth ? InfoBaseline + InfoStep - 1 : InfoBaseline), width);
 
             // A model's own limit goes on the right of the same line.
@@ -2356,9 +2436,14 @@ internal sealed partial class MonitorForm : Form
             }
         }
 
-        var heading = hasBoth ? (kind == WindowKind.Weekly ? "RENOVA · SEM" : "RENOVA · 5H") : "RENOVA EM";
-        PaintResetBox(g, resetBox, main, noData, expired, stale, look, now, heading);
+        // "RENOVA · SEM" was read as "renova sem"; the period is spelled out (the label shrinks when needed).
+        var heading = hasBoth ? (kind == WindowKind.Weekly ? "RENOVA · SEMANAL" : "RENOVA · 5 HORAS") : "RENOVA EM";
+        // with a failed reading the reason is said once (reading line); the box stays neutral ("--").
+        PaintResetBox(g, resetBox, main, noData && !ReadingLine.Failed(agent.Quota), expired, stale, look, now, heading);
     }
+
+    /// <summary>Soft red of "LEITURA FALHOU".</summary>
+    private static Color FailedInk => Theme.Mix(Theme.Red, Color.White, 0.25f);
 
     private static bool WindowExpired(LimitWindow? quota, DateTimeOffset now) =>
         quota is { ResetsAt: { } at, ResetEstimated: false, Renewed: false } && at <= now;
@@ -2459,6 +2544,15 @@ internal sealed partial class MonitorForm : Form
             // the green and on the pink part alike (in the pace colour it vanished into the green whenever usage was on pace).
             // Flush with the end when it is nearly there: no sliver of the bar left outside the tick.
             var marker = (float)Math.Round(bar.X + bar.Width * (float)pace / 100f);
+            var usedEnd = bar.Left + bar.Width * quota.UsedRounded / 100f;
+            if (delta > 0 && usedEnd > marker)
+            {
+                var clip = g.Save();
+                g.SetClip(track, CombineMode.Intersect);
+                using var above = new SolidBrush(Color.FromArgb(177, 54, 76));
+                g.FillRectangle(above, marker, bar.Top, usedEnd - marker, bar.Height);
+                g.Restore(clip);
+            }
             if (marker - bar.X < 4f) marker = bar.X + 1.25f; else if (bar.Right - marker < 4f) marker = bar.Right - 1.25f;
             var reach = bar.Height >= 8 ? 4f : 3f;
             using var border = new Pen(Color.FromArgb(6, 10, 17), 5.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
@@ -2514,7 +2608,7 @@ internal sealed partial class MonitorForm : Form
             ? PaintSmallBadge(g, PaceText(main, delta), Theme.Font("mono", 12f, FontStyle.Bold), PaceTint(main, delta), right, card.Y + 177 + lower, alignRight: true) + 6
             : 0;
         var (reading, old) = ReadingLine.Of(agent.Id, agent.Quota, now, stale);
-        Theme.OnBaseline(g, reading, Theme.Font("mono", 13f, FontStyle.Bold), old ? Theme.Amber : labelColor, x, card.Y + InfoBaseline + lower, right - x - badge);
+        Theme.OnBaseline(g, reading, Theme.Font("mono", 13f, FontStyle.Bold), ReadingLine.Failed(agent.Quota) ? FailedInk : old ? Theme.Amber : labelColor, x, card.Y + InfoBaseline + lower, right - x - badge);
         Theme.OnBaseline(g, period, periodFont, Theme.Mix(look.Accent, Color.White, 0.55f), x, card.Y + TitleBaseline);
 
         // the numbers are what is LEFT, per quota group (Gemini / Claude e GPT) — "Saldo por modelo" misled.
@@ -2559,7 +2653,7 @@ internal sealed partial class MonitorForm : Form
             if (unavailable) Theme.OnBaselineRight(g, "indisp.", Theme.Font("mono", 13f, FontStyle.Bold), labelColor, right, rowBase);
             else Theme.OnBaselineRight(g, window is null ? "—" : $"{window.RemainingPercent}%", valueFont, ink, right, rowBase + 1);
         }
-        PaintResetBox(g, resetBox, main, groups.Length == 0, expired, stale, look, now);
+        PaintResetBox(g, resetBox, main, groups.Length == 0 && !ReadingLine.Failed(agent.Quota), expired, stale, look, now);
     }
 
     private static float PaintSmallBadge(Graphics g, string text, Font font, Color accent, float anchorX, float y, bool alignRight, float maxWidth = 220f)
@@ -3142,6 +3236,7 @@ internal sealed partial class MonitorForm : Form
             "scene" => CurrentSky().Describe(),
             "pc:Limpar" => "Revisar temporários nas pastas autorizadas",
             "pc:Sistema" => "Abrir informações do sistema no Windows",
+            "pc:Remoto" => RemotePc.Tip,
             "pc:Processos" => "Ver os processos que mais usam CPU, GPU e memória, reduzir prioridade ou encerrar",
             "pc:Otimizar" => "Aliviar RAM, CPU e GPU, hibernar abas em 2º plano e limpar temporários nas pastas autorizadas",
             { } m when m.StartsWith("mac:", StringComparison.Ordinal) => MacActions.Tip(m[4..]),
@@ -3181,6 +3276,14 @@ internal sealed partial class MonitorForm : Form
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         base.OnMouseWheel(e);
+        // a panel taller than its window scrolls (except over the speaker, where the wheel is the volume).
+        if (_scrollMax > 0 && HitTest(e.Location) != "sound")
+        {
+            var before = _scroll;
+            _scroll = Math.Clamp(_scroll - e.Delta * 0.6f * DeviceDpi / 96f, 0, _scrollMax);
+            if (_scroll != before) { _offset = new PointF(_offset.X, -_scroll); _lastTip = null; Invalidate(); }
+            return;
+        }
         if (HitTest(e.Location) == "sound")
         {
             // The wheel over the speaker is the volume; turning it up also turns the sound on.
@@ -3192,8 +3295,15 @@ internal sealed partial class MonitorForm : Form
             Invalidate(Scale(ButtonBox));
             return;
         }
-        WheelAt(ToLogical(e.Location), e.Delta);
+        // a touchpad sends many small steps; one service per full notch (120), not one per event.
+        _wheelSum += e.Delta;
+        if (Math.Abs(_wheelSum) < 120) return;
+        var notch = _wheelSum;
+        _wheelSum = 0;
+        WheelAt(ToLogical(e.Location), notch);
     }
+
+    private int _wheelSum;
 
     private void WheelAt(PointF p, int delta)
     {

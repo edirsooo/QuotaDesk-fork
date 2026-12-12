@@ -326,6 +326,11 @@ internal static class CentralSiteChecks
         Check("mensagem ao Codex na segunda aba", await Say("agora você", "codex"));
         var theirs = await ToolOf(codex, "browser_read", new { maxChars = 300 });
         Check("cada um na sua aba, ao mesmo tempo", !theirs.Error && theirs.Text.Contains(ports[1].ToString()) && panel.Turn is { } mine && ReferenceEquals(mine.Tab, tab), theirs.Text);
+        foreach (var owner in new[] { panel, codex })
+        {
+            var config = File.ReadAllText(owner.ConfigPath!);
+            Check("credencial de " + owner.Tab.Id + " só pelo ambiente", config.Contains("${" + BrowserBridge.TokenVariable + "}") && !config.Contains(owner.Server!.Token));
+        }
         Check("a chave de um conector não abre o outro", panel.Server.Token != codex.Server!.Token && panel.Server.Port != codex.Server.Port);
         form.CloseTab(second);
         Check("fechar a aba encerra o acesso", (await ToolOf(codex, "browser_read", new { })).Error);
@@ -592,8 +597,10 @@ internal static class CentralSiteChecks
 
         // ------------------------------------------------ free control, no extensions, new windows
         {
-            Check("controle livre e todos os sites: ligados por padrão", new CentralSettings() is { AiFree: true, AiEverywhere: true });
-            Check("todos os sites: quem já usava passa a ligado, uma vez", CentralSettings.FromJson("{\"AiEverywhere\":false}") is { AiEverywhere: true, AiEverywhereAdopted: true });
+            Check("controle livre pede autorização por origem por padrão", new CentralSettings() is { AiFree: true, AiEverywhere: false });
+            Check("todos os sites: perfil antigo precisa de consentimento explícito", CentralSettings.FromJson("{\"AiEverywhere\":false}") is { AiEverywhere: false, AiEverywhereAdopted: true });
+            Check("padrão amplo antigo exige nova autorização", !CentralSettings.FromJson("""{"AiEverywhere":true,"AiEverywhereAdopted":true}""").AiEverywhere);
+            Check("consentimento amplo explícito sobrevive ao reinício", CentralSettings.FromJson("""{"AiEverywhere":true,"AiGlobalConsentRecorded":true}""").AiEverywhere);
             Check("todos os sites: desligado pelo usuário fica desligado", !CentralSettings.FromJson("{\"AiEverywhere\":false,\"AiEverywhereAdopted\":true}").AiEverywhere);
             Check("todos os sites: site desligado antes continua fora", CentralSettings.FromJson("{\"AiBlocked\":[\"https://a.b:443\"]}").AiBlocked.Count == 1);
             var asked = new List<string>();
@@ -613,109 +620,24 @@ internal static class CentralSiteChecks
             }
             async Task<(string Text, bool Error)> Press(string el) => await ToolOf(claude, "browser_click", new { @ref = await At(el) });
             settings.AiSites.Remove(origin);
+            settings.AiBlocked.Remove(origin);
             Give();
             Check("livre: site novo pergunta, e o não vale", (await ToolOf(claude, "browser_read", new { })).Error && asked.Count == 1 && asked[0] == "site:localhost" && !form.SiteAllowed(origin), string.Join(",", asked));
             answer = 1;
             Check("livre: site permitido uma vez", !(await ToolOf(claude, "browser_read", new { })).Error && form.SiteAllowed(origin));
             asked.Clear();
             answer = 0;
-            foreach (var el in new[] { "gerar", "create", "icone", "material", "aria", "mente", "expande", "divgen", "spangen", "desconhecido", "opcoes", "instr", "sombra", "fechaform" })
+            foreach (var el in new[] { "gerar", "create", "icone", "material", "aria", "comprar", "divgen", "spangen", "quadro" })
             {
                 await In("n = {}");
                 var done = await Press(el);
-                Check("livre: clica em " + el, !done.Error && (await In("Object.keys(n).length > 0")) == "true", done.Text + await In("JSON.stringify(n)"));
+                Check("navegação: ação final permanece manual em " + el, done.Error && await In("Object.keys(n).length") == "0");
             }
-            Check("livre: nada disso perguntou", asked.Count == 0, string.Join(",", asked));
-            await In("n = {}");
-            var bought = await Press("comprar");
-            Check("livre: comprar fica com o usuário", bought.Error && bought.Text.Contains("Pagamento") && (await In("JSON.stringify(n)")) == "\"{}\"" && asked.Count == 0, bought.Text);
-            var enter = await ToolOf(claude, "browser_type", new { @ref = await At("estilo"), text = "samba", submit = true });
-            Check("livre: escreve e aperta Enter", !enter.Error && (await In("n.gerou")) == "1", enter.Text);
-            foreach (var (el, what) in new[] { ("senha", "senha"), ("cartao", "cartão") })
-                Check("livre: " + what + " fica com o usuário", (await ToolOf(claude, "browser_type", new { @ref = await At(el), text = "123" })).Error && (await In(el + ".value")) == "\"\"");
-            Check("livre: quadro embutido não", (await Press("quadro")).Error);
-            async Task Make(string html) => await In("(() => { document.getElementById('extra')?.remove(); const d = document.createElement('div'); d.id = 'extra'; d.style.cssText = 'position:fixed;left:40px;top:40px;background:#fff;z-index:9'; d.innerHTML = " + JsonSerializer.Serialize(html) + "; document.body.append(d); n = {}; })()");
-            foreach (var (html, label) in new[] { ("<button id=x1 onclick=\"hit('a')\">Publicar agora</button>", "publicar"), ("<button id=x1 onclick=\"hit('a')\">Excluir projeto</button>", "excluir"), ("<button id=x1 onclick=\"hit('a')\">Authorize app</button>", "autorizar"), ("<button id=x1 aria-label=\"Delete\" onclick=\"hit('a')\">✕</button>", "apagar pelo nome do ícone") })
-            {
-                await Make(html);
-                (answer, var before) = (0, asked.Count);
-                var no = await Press("x1");
-                Check("livre: " + label + " pergunta; não = nada", no.Error && asked.Count == before + 1 && (await In("JSON.stringify(n)")) == "\"{}\"", no.Text);
-                answer = 1;
-                var yes = await Press("x1");
-                Check("livre: " + label + "; sim = clica", !yes.Error && (await In("n.a")) == "1", yes.Text);
-            }
-            // The test page has password and card fields: the sensitive-form question also comes and is answered yes.
-            CentralForm.ConfirmSensitiveHook = _ => true;
-            foreach (var (html, label) in new[] { ("<button id=x1 onclick=\"hit('a')\">Confirmar</button>", "Confirmar sem contexto"), ("<div role=dialog><p>Excluir o projeto? Não pode ser desfeito.</p><button id=x1 onclick=\"hit('a')\">OK</button></div>", "OK num aviso de excluir"), ("<div><p>Publicar este vídeo agora?</p><div><button id=x1 onclick=\"hit('a')\">Continuar</button></div></div>", "Continuar ao publicar"), ("<dialog open><p>Dar acesso à equipe?</p><div id=x1 role=button onclick=\"hit('a')\">Sim</div></dialog>", "Sim ao dar acesso"),
-                ("<div><p>Apagar item?</p><button id=x1 onclick=\"hit('a')\">OK</button></div>", "OK com aviso curto"), ("<div><p>Apagar item?</p><div><button id=x1 onclick=\"hit('a')\">OK</button><button>Cancelar</button></div></div>", "OK com aviso curto e Cancelar"), ("<div><p>Apagar item?</p><form onsubmit=\"return false\"><button id=x1 type=button onclick=\"hit('a')\">OK</button></form></div>", "OK em formulário com aviso fora"), ("<button id=x1 onclick=\"hit('a')\">OK</button>", "OK sem contexto"),
-                ("<div><p>Excluir todos os dados de navegação, incluindo cookies?</p><button id=x1 onclick=\"hit('a')\">Confirmar</button></div>", "Confirmar excluir dados com cookies"), ("<button id=x1 onclick=\"hit('a')\">Excluir cookies</button>", "Excluir cookies"), ("<button id=x1 onclick=\"hit('a')\">Permitir cookies e apagar histórico</button>", "consentimento misturado com apagar") })
-            {
-                await Make(html);
-                (answer, var before) = (0, asked.Count);
-                Check("livre: " + label + " pergunta; não = nada", (await Press("x1")).Error && asked.Count == before + 1 && (await In("JSON.stringify(n)")) == "\"{}\"");
-                answer = 1;
-                var yes = await Press("x1");
-                Check("livre: " + label + "; sim = clica", !yes.Error && (await In("n.a")) == "1", yes.Text);
-            }
-            foreach (var (html, label) in new[] { ("<div><p>Escolha o estilo da imagem para seguir</p><button id=x1 onclick=\"hit('a')\">Continuar</button></div>", "Continuar comum"), ("<div><p>Usamos cookies para melhorar o acesso</p><button id=x1 onclick=\"hit('a')\">Aceitar</button></div>", "aceitar cookies"), ("<div role=dialog><p>Sua imagem ficou pronta</p><button id=x1 onclick=\"hit('a')\">OK</button></div>", "OK comum") })
-            {
-                await Make(html);
-                var before = asked.Count;
-                Check("livre: " + label + " não pergunta", !(await Press("x1")).Error && asked.Count == before && (await In("n.a")) == "1");
-            }
-            await Make("<div role=dialog><p>Total: R$ 49,90 por mês</p><button id=x1 onclick=\"hit('a')\">Confirmar</button></div>");
-            var beforePrice = asked.Count;
-            var price = await Press("x1");
-            Check("livre: Confirmar com preço fica com o usuário, sem perguntar", price.Error && price.Text.Contains("Pagamento") && asked.Count == beforePrice && (await In("JSON.stringify(n)")) == "\"{}\"", price.Text);
-            await Make("<div role=dialog><p>Transferir saldo para outra conta bancária</p><button id=x1 onclick=\"hit('a')\">Continuar</button></div>");
-            var money = await Press("x1");
-            Check("livre: transferir saldo fica com o usuário", money.Error && money.Text.Contains("Pagamento") && asked.Count == beforePrice && (await In("JSON.stringify(n)")) == "\"{}\"", money.Text);
-            await Make("<div role=dialog><p>Seu arquivo está pronto para transferir</p><button id=x1 onclick=\"hit('a')\">Continuar</button></div>");
-            answer = 1;
-            Check("livre: transferir arquivo pergunta e, com sim, clica", !(await Press("x1")).Error && asked.Count == beforePrice + 1 && (await In("n.a")) == "1");
-            // Enter outside a form reaches the page's own handler.
-            foreach (var (html, label) in new[] { ("<div role=dialog><p>Digite o nome para excluir</p><input id=x2 onkeydown=\"if(event.key=='Enter')hit('a')\"><button>Excluir projeto</button></div>", "janela de excluir"), ("<div><p>Apagar item?</p><input id=x2 onkeydown=\"if(event.key=='Enter')hit('a')\"><div role=button>OK</div></div>", "caixa sem papel de janela"),
-                ("<div><p>Digite o nome do projeto</p><div><input id=x2 onkeydown=\"if(event.key=='Enter')hit('a')\"><button>Mostrar</button></div><footer><button>Cancelar</button><button>Excluir projeto</button></footer></div>", "caixa com botão auxiliar junto do campo"),
-                ("<div role=dialog><p>Motivo</p><textarea id=x2 onkeydown=\"if(event.key=='Enter')hit('a')\"></textarea><button>Excluir projeto</button></div>", "janela com caixa de texto"),
-                ("<div role=dialog><p>Motivo</p><div id=x2 contenteditable=true style=\"width:200px;height:30px\" onkeydown=\"if(event.key=='Enter')hit('a')\"></div><button>Excluir projeto</button></div>", "janela com texto editável") })
-            {
-                await Make(html);
-                (answer, var before) = (0, asked.Count);
-                Check("livre: Enter em " + label + " pergunta; não = nada", (await ToolOf(claude, "browser_type", new { @ref = await At("x2"), text = "a", submit = true })).Error && asked.Count == before + 1 && (await In("JSON.stringify(n)")) == "\"{}\"");
-                await In("document.getElementById('x2').focus()");
-                Check("livre: tecla Enter em " + label + " pergunta; não = nada", (await ToolOf(claude, "browser_key", new { key = "Enter" })).Error && asked.Count == before + 2 && (await In("JSON.stringify(n)")) == "\"{}\"");
-                answer = 1;
-                Check("livre: Enter em " + label + "; sim = aperta", !(await ToolOf(claude, "browser_type", new { @ref = await At("x2"), text = "b", submit = true })).Error && (await In("n.a")) == "1");
-            }
-            await Make("<div role=dialog tabindex=-1 id=x3><p>Excluir a conta?</p><button>Confirmar</button></div>");
-            await In("document.activeElement && document.activeElement.blur()");
-            (answer, var beforeModal) = (0, asked.Count);
-            Check("livre: Enter com uma janela aberta pergunta, mesmo sem foco", (await ToolOf(claude, "browser_key", new { key = "Enter" })).Error && asked.Count == beforeModal + 1);
-            await In("document.getElementById('x3').focus()");
-            Check("livre: Enter com o foco na janela pergunta", (await ToolOf(claude, "browser_key", new { key = "Enter" })).Error && asked.Count == beforeModal + 2);
-            answer = 1;
-            await Make("<div><input id=x2 onkeydown=\"if(event.key=='Enter')hit('a')\"><button>Buscar</button></div>");
-            var beforeSearch = asked.Count;
-            Check("livre: Enter numa busca comum não pergunta", !(await ToolOf(claude, "browser_type", new { @ref = await At("x2"), text = "a", submit = true })).Error && asked.Count == beforeSearch && (await In("n.a")) == "1");
-            CentralForm.ConfirmSensitiveHook = null;
-            answer = 1;
-            foreach (var (html, label) in new[] { ("<button id=x1 onclick=\"hit('a')\">Assinar por R$ 29,90</button>", "preço no botão"), ("<div role=button id=x1 onclick=\"hit('a')\" aria-label=\"Place order\">OK</div>", "place order"), ("<button onclick=\"hit('a')\" aria-label=\"Pay\"><span id=x1>Continuar</span></button>", "dentro de um botão de pagar"), ("<input autocomplete=cc-number style=\"width:200px;height:30px\"><button id=x1 onclick=\"hit('a')\">Continuar</button>", "página com cartão"), ("<button id=x1 onclick=\"hit('a')\" onpointerdown=\"this.textContent='Comprar'\">Ver</button>", "vira Comprar no meio do clique") })
-            {
-                await Make(html);
-                var paid = await Press("x1");
-                Check("livre: pagamento bloqueado: " + label, paid.Error && (await In("JSON.stringify(n)")) == "\"{}\"", paid.Text + await In("JSON.stringify(n)"));
-            }
-            await Make("<input id=x1 type=file><form onsubmit=\"event.preventDefault();hit('a')\"><input id=x2><button>Pagar</button></form>");
-            Check("livre: escolher arquivo fica com o usuário", (await Press("x1")).Error);
-            Check("livre: Enter não aperta Pagar", (await ToolOf(claude, "browser_type", new { @ref = await At("x2"), text = "1", submit = true })).Error && (await In("JSON.stringify(n)")) == "\"{}\"");
-            await Make("<div><textarea id=x2 onkeydown=\"if(event.key=='Enter')hit('a')\"></textarea><button>Enviar</button><button>Compartilhar</button></div>");
-            asked.Clear();
-            Check("livre: Enter num chat comum não pergunta", !(await ToolOf(claude, "browser_type", new { @ref = await At("x2"), text = "oi", submit = true })).Error && asked.Count == 0 && (await In("n.a")) == "1");
-            await Make("<button id=x1 onclick=\"hit('a')\">Permitir todos os cookies</button>");
-            asked.Clear();
-            Check("livre: aviso de cookies não pergunta", !(await Press("x1")).Error && asked.Count == 0 && (await In("n.a")) == "1");
-            await In("document.getElementById('extra').remove()");
+            foreach (var el in new[] { "senha", "cartao" })
+                Check("campo privado exige preenchimento manual: " + el, (await ToolOf(claude, "browser_type", new { @ref = await At(el), text = "123" })).Error);
+            Check("navegação: preenche sem enviar", !(await ToolOf(claude, "browser_type", new { @ref = await At("estilo"), text = "samba" })).Error);
+            Check("navegação: enviar fica com o usuário", (await ToolOf(claude, "browser_type", new { @ref = await At("estilo"), text = "samba", submit = true })).Error);
+            Check("navegação: Enter e Espaço ficam com o usuário", (await ToolOf(claude, "browser_key", new { key = "Enter" })).Error && (await ToolOf(claude, "browser_key", new { key = "Space" })).Error);
             // Another site: asked before the address is called, then used in the same message.
             settings.AiSites.Remove(other);
             answer = 0;
@@ -725,15 +647,14 @@ internal static class CentralSiteChecks
             Check("livre: abre outro site e continua nele", !went.Error && page.Address.StartsWith(other) && !(await ToolOf(claude, "browser_read", new { })).Error, went.Text);
             Check("livre: volta", !(await ToolOf(claude, "browser_back", new { })).Error && await When(() => page.Address.StartsWith(origin)));
             await In("(() => { const a = document.createElement('a'); a.id = 'nova'; a.target = '_blank'; a.href = '" + other + "/'; a.textContent = 'Abrir resultado'; a.style.cssText = 'position:fixed;left:20px;top:20px;background:#fff;z-index:9'; document.body.append(a); })()");
-            Check("livre: link de nova aba abre na mesma, para a IA seguir", !(await Press("nova")).Error && await When(() => page.Address.StartsWith(other)) && !(await ToolOf(claude, "browser_read", new { })).Error);
+            Check("link de outra origem exige navegação explícita", (await Press("nova")).Error && page.Address.StartsWith(origin));
             form.ToggleSite();
             Check("livre: desligar no meio corta o acesso", claude.Turn is null && (await ToolOf(claude, "browser_read", new { })).Error);
             form.ToggleEverywhere();
             Check("todos os sites: não pergunta", form.SiteAllowed("https://exemplo.test:443"));
             Give();
-            form.ToggleSite();
             asked.Clear();
-            Check("todos os sites: a chave ainda desliga um", !form.CurrentSiteAllowed && claude.Turn is null);
+            Check("todos os sites: a chave ainda desliga um", !form.CurrentSiteAllowed);
             Give();
             Check("todos os sites: no desligado a IA nem pergunta", (await ToolOf(claude, "browser_read", new { })).Error && asked.Count == 0);
             form.ToggleSite();
@@ -751,6 +672,9 @@ internal static class CentralSiteChecks
             var legacy = CentralSettings.FromJson("""{"Extensions":[{"Id":"a","Name":"Antiga","Folder":"C:\\x","Page":"p.html"}],"AiSites":["https://a.b:443"],"PopWidth":333}""");
             Check("sem extensões: central.json antigo continua sendo lido", legacy is { PopWidth: 333, AiSites.Count: 1 });
             Check("nova janela: página de extensão é recusada", !CentralForm.OpensWindow("chrome-extension://abc/p.html") && !CentralForm.OpensWindow("CHROME-EXTENSION://abc/") && CentralForm.OpensWindow(origin + "/") && CentralForm.OpensWindow("about:blank"));
+            Check("abas comuns aceitam endereços web e recusam esquemas locais",
+                CentralForm.OpensWindow("https://example.com/") && !CentralForm.OpensWindow("file:///C:/")
+                && !CentralForm.OpensWindow("ms-settings:") && !CentralForm.OpensWindow(null));
 
             // A site opening a window of its own, and the same with the opener closed before the new one is ready.
             async Task<CentralTab> Opener()
@@ -910,7 +834,7 @@ internal static class CentralSiteChecks
             Tick();
             Check("dormir: sem download, a página parada é dispensada", from.View is null && from.Sleeping);
             form.Select(from);
-            Check("dormir: volta onde estava", await When(() => from.View?.CoreWebView2 is not null && from.Address.StartsWith(origin) && !from.Loading, 20) && !from.Sleeping);
+            Check("dormir: volta onde estava", await When(() => !from.Sleeping && !from.Loading && from.View?.CoreWebView2?.Source == origin + "/?fim=1", 20), from.Address);
 
             // The browser process of the check's own profile ends: the tab in front comes back by itself, the others when chosen.
             var behind = await Opener();

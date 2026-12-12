@@ -182,6 +182,8 @@ internal static class TodoChecks
             // Conference of a broken file never stops the app, and two processes never lose each other's tasks.
             Conference(folder, Check);
             Turns(folder, Check);
+            Clicks(folder, Check);
+            Masks(folder, Check);
             TodoDay.TurnHour = 0;
             Check("virada à meia-noite: 00:30 já é domingo", TodoDay.Of(sun.ToDateTime(new TimeOnly(0, 30))) == sun);
             TodoDay.TurnHour = 4;
@@ -195,6 +197,160 @@ internal static class TodoChecks
         return string.Join(Environment.NewLine, log);
     }
 
+    /// <summary>
+    /// Review of a double click on a task's text edits that task and checks nothing (the first click used to
+    /// check it, the list reordered and the second click checked and opened the task that moved under the pointer).
+    /// </summary>
+    private static void Clicks(string folder, Action<string, bool, string> check)
+    {
+        void Check(string name, bool ok, string detail = "") => check(name, ok, detail);
+        var path = Path.Combine(folder, "selftest-todo-cliques.json");
+        void Clear() { foreach (var f in Directory.GetFiles(folder, "selftest-todo-cliques.json*")) try { File.Delete(f); } catch (IOException) { } }
+        try
+        {
+            Clear();
+            var today = TodoDay.Today;
+            using var store = new TodoStore(path, watch: false);
+            var first = store.Add("Responder os clientes", today);
+            var second = store.Add("Academia", today);
+            var third = store.Add("Ligar para o contador", today);
+            using var form = new TodoForm(store);
+            form.ShowTab(0);
+            var (changed, editing) = form.TestClicks(first.Id, doubleClick: true);
+            Check("duplo clique no texto: abre a edição dessa tarefa e não marca nenhuma", !changed && editing == first.Id,
+                $"mudou={changed} editando={(editing == first.Id ? "a mesma" : editing == second.Id ? "OUTRA (Academia)" : editing ?? "nada")}");
+            form.ShowTab(0);
+            var (single, _) = form.TestClicks(second.Id, doubleClick: false);
+            Check("clique simples no texto continua marcando", single && store.All.First(i => i.Id == second.Id).IsDone(today)
+                && !store.All.First(i => i.Id == first.Id).IsDone(today) && !store.All.First(i => i.Id == third.Id).IsDone(today));
+            form.ShowTab(0);
+            var (again, editAgain) = form.TestClicks(third.Id, doubleClick: true);
+            Check("duplo clique com a lista já reordenada: só edita a tarefa clicada", !again && editAgain == third.Id);
+        }
+        finally { Clear(); }
+    }
+
+    /// <summary>
+    /// The editor's DIA, LEMBRETE and ALVO boxes are masked (29/12/26, 08:30, 10.000) but step aside for words
+    /// and suffixes; the task's own text has no mask. A whole day typed as digits is completed before it is read.
+    /// </summary>
+    private static void Masks(string folder, Action<string, bool, string> check)
+    {
+        void Check(string name, bool ok, string detail = "") => check(name, ok, detail);
+        var path = Path.Combine(folder, "selftest-todo-mascaras.json");
+        void Clear() { foreach (var f in Directory.GetFiles(folder, "selftest-todo-mascaras.json*")) try { File.Delete(f); } catch (IOException) { } }
+        InputMask.TestFocus = true;
+        try
+        {
+            Clear();
+            using var store = new TodoStore(path, watch: false);
+            using var form = new TodoForm(store);
+            TextBox Box(string name) => (TextBox)typeof(TodoForm).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
+            var (text, date, time, target) = (Box("_text"), Box("_date"), Box("_time"), Box("_target"));
+            Check("máscara: dia, lembrete e alvo têm máscara; o texto da tarefa não", InputMask.IsMasked(date) && InputMask.IsMasked(time) && InputMask.IsMasked(target) && !InputMask.IsMasked(text));
+            foreach (var box in new[] { text, date, time, target }) _ = box.Handle;
+            string Typed(TextBox box, string keys) { box.Text = ""; InputMask.TypeForTests(box, keys); return box.Text; }
+            string Done(TextBox box) { InputMask.Complete(box); return box.Text; }
+            Check("máscara: 291226 no dia vira 29/12/26 e 29/12/2026 antes de ler", Typed(date, "291226") == "29/12/26" && Done(date) == "29/12/2026" &&
+                TodoText.ParseDay(date.Text, new DateOnly(2026, 12, 11)) == new DateOnly(2026, 12, 29), date.Text);
+            Check("máscara: 2511 no dia continua sem ano", Typed(date, "2511") == "25/11" && Done(date) == "25/11", date.Text);
+            Check("máscara: palavras no dia passam como digitadas", Typed(date, "amanhã") == "amanhã" && Typed(date, "sexta") == "sexta");
+            Check("máscara: lembrete 830 → 08:30, 8 continua 8, 9h15 continua", Typed(time, "830") == "08:30" && Typed(time, "8") == "8" && Typed(time, "9h15") == "9h15");
+            Check("máscara: alvo 10000 → 10.000, 10k e -200 passam", Typed(target, "10000") == "10.000" && TodoText.ParseAmount(target.Text) == 10000 &&
+                Typed(target, "10k") == "10k" && Typed(target, "-200") == "-200");
+            // Revisão an impossible hour is refused while typing, and three digits are 0h:mm on leaving.
+            Check("máscara (revisão): lembrete 24 não vira 02:4x; 130 → 01:30; 143 → 01:43; 160 fica para o leitor recusar",
+                Typed(time, "24") == "2" && Typed(time, "130") == "13:0" && Done(time) == "01:30" && TodoText.ParseTime(time.Text) == new TimeOnly(1, 30) &&
+                Typed(time, "143") is var _ && Done(time) == "01:43" && Typed(time, "160") is var _ && TodoText.ParseTime(Done(time)) is null, time.Text);
+            Check("máscara (revisão): trocar o mês de 29/12/2026 para 11 no dia dá 29/11/2026", ((Func<bool>)(() =>
+            {
+                date.Text = "29/12/2026";
+                date.Select(3, 2);
+                InputMask.TypeForTests(date, "11");
+                return date.Text == "29/11/2026";
+            }))(), date.Text);
+            Shots(store);
+        }
+        finally { InputMask.TestFocus = false; Clear(); }
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
+
+    /// <summary>
+    /// Revisão the routine's editor with the masked fields filled, in the folder of QUOTADESK_SHOTS when it is
+    /// set (the test's own routine file; the user's is never opened here). 100% as the screen draws it; 150% simulated
+    /// (no screen here is at 150%): the window laid out at 1.5 and the boxes' fonts 1.5 times larger, as Windows does.
+    /// </summary>
+    private static void Shots(TodoStore store)
+    {
+        var shots = Environment.GetEnvironmentVariable("QUOTADESK_SHOTS");
+        if (string.IsNullOrWhiteSpace(shots)) return;
+        Directory.CreateDirectory(shots);
+        const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        foreach (var scale in new[] { 1f, 1.5f })
+        {
+            using var form = new TodoForm(store) { StartPosition = FormStartPosition.Manual, ShowInTaskbar = false };
+            T Field<T>(string name) => (T)typeof(TodoForm).GetField(name, Hidden)!.GetValue(form)!;
+            var (when, date, time, target) = (Field<ComboBox>("_when"), Field<TextBox>("_date"), Field<TextBox>("_time"), Field<TextBox>("_target"));
+            var screen = Screen.PrimaryScreen!;
+            form.Location = new Point(screen.Bounds.X + 60, screen.Bounds.Bottom + 4000);
+            form.Show();
+            for (var i = 0; i < 6; i++) { Application.DoEvents(); Thread.Sleep(100); }
+            var real = form.DeviceDpi / 96f;
+            if (Math.Abs(scale - real) > 0.01f)
+            {
+                typeof(TodoForm).GetMethod("Arrange", Hidden)!.Invoke(form, [scale]);
+                foreach (var name in new[] { "_text", "_date", "_time", "_target", "_when", "_repeat", "_add", "_cancel" })
+                {
+                    var control = Field<Control>(name);
+                    control.Font = new Font(control.Font.FontFamily, control.Font.Size * scale / real, control.Font.Style);
+                    if (control is TextBox box) typeof(TodoForm).GetMethod("FieldMargin", Hidden)!.Invoke(form, [box]);
+                }
+                typeof(TodoForm).GetMethod("ArrangeEditor", Hidden)!.Invoke(form, null);
+            }
+            var pct = (int)Math.Round(scale * 100);
+            void Shoot(string name)
+            {
+                // The first picture can come before the window painted its own parts (black): taken again until it did.
+                for (var attempt = 0; attempt < 6; attempt++)
+                {
+                    form.Refresh();
+                    for (var i = 0; i < 6; i++) { Application.DoEvents(); Thread.Sleep(80); }
+                    using var bmp = new Bitmap(form.Width, form.Height);
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        var dc = g.GetHdc();
+                        bool ok;
+                        try { ok = PrintWindow(form.Handle, dc, 2); }
+                        finally { g.ReleaseHdc(dc); }
+                        if (!ok) form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+                    }
+                    if (attempt < 5 && Unpainted(bmp)) continue;
+                    bmp.Save(Path.Combine(shots, $"rotina-mascaras-{pct}{(Math.Abs(scale - real) > 0.01f ? "-simulado" : "")}-{name}.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    return;
+                }
+            }
+            when.SelectedIndex = 2;
+            date.Text = ""; InputMask.TypeForTests(date, "291226");
+            time.Text = ""; InputMask.TypeForTests(time, "830");
+            Shoot("dia-e-lembrete");
+            InputMask.Complete(date);
+            Shoot("dia-completo");
+            when.SelectedIndex = 3;
+            target.Text = ""; InputMask.TypeForTests(target, "10000");
+            Shoot("alvo");
+            form.Close();
+        }
+    }
+
+    /// <summary>A pure black block where the window paints its own dark colours: the picture came before the paint.</summary>
+    internal static bool Unpainted(Bitmap bmp)
+    {
+        foreach (var (x, y) in new[] { (bmp.Width / 2, 12), (bmp.Width - 40, 12), (bmp.Width / 8, bmp.Height / 2), (bmp.Width - 40, bmp.Height - 40) })
+            if (bmp.GetPixel(x, y).ToArgb() == Color.Black.ToArgb()) return true;
+        return false;
+    }
     private static void Conference(string folder, Action<string, bool, string> check)
     {
         void Check(string name, bool ok, string detail = "") => check(name, ok, detail);

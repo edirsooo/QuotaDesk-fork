@@ -50,9 +50,9 @@ internal sealed class KeyPrompt : DarkForm
 
     private readonly TextBox _box = new() { UseSystemPasswordChar = true, MaxLength = 1000, BorderStyle = BorderStyle.FixedSingle };
     private readonly TextBox _space = new() { MaxLength = 120, BorderStyle = BorderStyle.FixedSingle, Visible = false, PlaceholderText = "ID do workspace (wrkspc_…)", AccessibleName = "ID do workspace da Anthropic" };
-    private readonly Button _cancel = new() { Text = "Cancelar", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(364, 238, 96, 32), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Color.FromArgb(22, 26, 44) };
+    private readonly Button _cancel = new() { Text = "Cancelar", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(364, 238, 96, 32), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Theme.Skin(Color.FromArgb(22, 26, 44)) };
     private readonly Label _status = new() { Font = Theme.Font("ui", 9.5f), ForeColor = Theme.Text };
-    private readonly Button _ok = new() { Text = "Usar esta chave", FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Color.FromArgb(34, 40, 70) };
+    private readonly Button _ok = new() { Text = "Usar esta chave", FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Theme.Skin(Color.FromArgb(34, 40, 70)) };
     private readonly CancellationTokenSource _closed = new();
     private string? _unverified;
 
@@ -78,7 +78,7 @@ internal sealed class KeyPrompt : DarkForm
         var claude = Link("Criar chave do Claude", "https://console.anthropic.com/settings/keys", id == "codex" ? 246 : 20);
         var open = Link("Criar chave do ChatGPT", "https://platform.openai.com/api-keys", id == "codex" ? 20 : 246);
         _box.Bounds = new Rectangle(20, 156, 440, 26);
-        _box.BackColor = Color.FromArgb(22, 26, 44);
+        _box.BackColor = Theme.Skin(Color.FromArgb(22, 26, 44));
         _box.ForeColor = Theme.Text;
         _box.AccessibleName = "Chave da API do Claude ou do ChatGPT";
         _status.Bounds = new Rectangle(20, 190, 440, 42);

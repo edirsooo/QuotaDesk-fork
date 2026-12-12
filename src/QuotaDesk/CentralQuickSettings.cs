@@ -68,7 +68,21 @@ internal sealed partial class CentralForm
 
     // ---------------------------------------------------------------- the cards
 
-    internal bool CardsOnRight => _settings.CardsPosition == "right";
+    internal bool CardsOnRight => EffectiveCardsPosition == "right";
+
+    /// <summary>
+    /// Where the cards are now: the saved choice, or, on "auto", by the shape of the monitor the window is on —
+    /// a landscape screen puts them on the right (along the bottom they squeeze the page), a portrait one along the bottom.
+    /// </summary>
+    internal string EffectiveCardsPosition => _settings.CardsPosition switch
+    {
+        "right" => "right",
+        "bottom" => "bottom",
+        _ => CentralSettings.CardsFor(ScreenArea())
+    };
+
+    private Rectangle ScreenArea() =>
+        (IsHandleCreated ? System.Windows.Forms.Screen.FromControl(this) : System.Windows.Forms.Screen.FromPoint(Cursor.Position)).Bounds;
     /// <summary>Where the cards are, for the texts: "no rodapé" or "à direita".</summary>
     internal string CardsPlace => CardsOnRight ? "à direita" : "no rodapé";
     internal string CardsPosition => _settings.CardsPosition;
@@ -94,7 +108,7 @@ internal sealed partial class CentralForm
     internal ToolStripMenuItem PositionMenu(ToolStrip parent)
     {
         var position = AppMenu.Submenu(parent, "Posição dos cartões");
-        foreach (var (id, name) in new[] { ("bottom", "Embaixo"), ("right", "À direita") })
+        foreach (var (id, name) in new[] { ("auto", "Automático (pela tela)"), ("bottom", "Embaixo"), ("right", "À direita") })
         {
             var target = id;
             position.DropDownItems.Add(AppMenu.Radio(position.DropDown, name, _settings.CardsPosition == id, () => SetCardsPosition(target)));
@@ -144,7 +158,11 @@ internal sealed partial class CentralForm
     {
         _cardMenu?.Dispose();
         var menu = _cardMenu = BuildCardMenu(id);
-        menu.Show(at);
+        var area = Screen.FromPoint(at).WorkingArea;
+        var size = menu.GetPreferredSize(Size.Empty);
+        var location = new Point(Math.Clamp(at.X, area.Left, Math.Max(area.Left, area.Right - size.Width)),
+            Math.Clamp(at.Y, area.Top, Math.Max(area.Top, area.Bottom - size.Height)));
+        menu.Show(this, PointToClient(location));
     }
 
     internal ContextMenuStrip BuildCardMenu(string id)
@@ -227,7 +245,7 @@ internal sealed partial class CentralForm
         ("Ctrl+N", "nova conversa (no chat)"),
         ("Ctrl+K", "buscar conversas (no chat)"),
         ("F2", "renomear a conversa (na lista)"),
-        ("Ctrl+vírgula", "ajustes rápidos da Central"),
+        ("Ctrl+vírgula", "ajustes rápidos da Central, Assistente e robô"),
         ("Ctrl+Shift+P", "personagens ligados ou desligados (no Moderno: cartões da Central)"),
         ("F6", "com o modo acessível: ir para a fileira de abas e botões (setas andam, Enter aperta)"),
         ("Esc", "fechar menus e janelas pequenas"),

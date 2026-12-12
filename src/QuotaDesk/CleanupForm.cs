@@ -86,7 +86,7 @@ internal sealed class CleanupForm : DarkForm
         _send = MakeButton("Enviar à Lixeira…", primary: true);
         // Windows draws a disabled button's text in dark grey, unreadable here.
         // the disabled main button loses its teal fill too, so it does not look clickable.
-        _send.Paint += (_, e) => DarkPaint.Disabled(_send, e.Graphics, DisabledFill, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        _send.Paint += (_, e) => DarkPaint.Disabled(_send, e.Graphics, DisabledFill, Theme.Skin(Color.FromArgb(50, 58, 84)), Theme.TextDim);
         _bin = MakeButton("Abrir Lixeira do Windows", link: true);
         _claude = MakeButton("Pedir ao Claude", link: true);
         _reviewOpen = MakeButton("Abrir pasta de revisão", link: true);
@@ -94,7 +94,7 @@ internal sealed class CleanupForm : DarkForm
         _claude.Visible = askClaude is not null;
         _putBack = MakeButton("Devolver ao lugar", primary: true);
         _putBack.Visible = false;
-        _putBack.Paint += (_, e) => DarkPaint.Disabled(_putBack, e.Graphics, _putBack.BackColor, Color.FromArgb(50, 58, 84), Theme.TextDim);
+        _putBack.Paint += (_, e) => DarkPaint.Disabled(_putBack, e.Graphics, _putBack.BackColor, Theme.Skin(Color.FromArgb(50, 58, 84)), Theme.TextDim);
         _tips.SetToolTip(_putBack, "Devolve cada arquivo à pasta de onde saiu. Nunca grava por cima de outro arquivo e nada é apagado.");
         _tips.SetToolTip(_claude, "O jeito antigo: abre o Claude Code no terminal para procurar e mover para a pasta de revisão.");
         _tips.SetToolTip(_bin, "Abre a Lixeira do Windows. O QuotaDesk não esvazia a Lixeira.");
@@ -122,6 +122,9 @@ internal sealed class CleanupForm : DarkForm
         RefreshPlaces();
         Shown += (_, _) =>
         {
+            // the buttons born hidden get their window now, on the monitor the window opened on, so Windows
+            // does not scale their (already scaled) font a second time when they appear (1.5× bigger links at 150%).
+            foreach (var hidden in new Control[] { _all, _none, _reviewOpen, _putBack }) _ = hidden.Handle;
             Arrange();
             if (ForcedScale is not null) return;
             if (_status.Any(s => s.Ready)) StartScan();
@@ -132,6 +135,17 @@ internal sealed class CleanupForm : DarkForm
     }
 
     // ------------------------------------------------------------------ layout
+
+    internal override void RefreshChrome()
+    {
+        base.RefreshChrome();
+        _canvas.BackColor = Surface;
+        _list.BackColor = Theme.Skin(Color.FromArgb(14, 17, 30));
+        foreach (var button in _canvas.Controls.OfType<Button>())
+            if (button.Tag is string style) CleanupForm.StyleButton(button, style);
+        _fontScale = 0;
+        Arrange();
+    }
 
     private Font UiFont(float px, bool bold = false)
     {
@@ -153,17 +167,17 @@ internal sealed class CleanupForm : DarkForm
     internal static void StyleButton(Button b, string style)
     {
         b.FlatAppearance.BorderSize = style == "link" ? 0 : 1;
-        b.BackColor = style switch { "primary" => Color.FromArgb(12, 44, 58), "link" => Surface, "danger" => Color.FromArgb(44, 16, 28), _ => Color.FromArgb(22, 26, 44) };
+        b.BackColor = style switch { "primary" => (Theme.Modern ? Theme.ModernSelected : Color.FromArgb(12, 44, 58)), "link" => Surface, "danger" => Color.FromArgb(44, 16, 28), _ => Theme.Skin(Color.FromArgb(22, 26, 44)) };
         b.ForeColor = style switch { "primary" => Theme.Cyan, "link" => LinkInk, "danger" => Color.FromArgb(255, 130, 150), _ => Theme.Text };
-        b.FlatAppearance.BorderColor = style switch { "primary" => Color.FromArgb(0, 150, 175), "danger" => Color.FromArgb(210, 60, 84), _ => Color.FromArgb(70, 80, 108) };
-        b.FlatAppearance.MouseOverBackColor = style switch { "primary" => Color.FromArgb(16, 62, 80), "danger" => Color.FromArgb(70, 22, 38), _ => Color.FromArgb(30, 36, 60) };
-        b.FlatAppearance.MouseDownBackColor = Color.FromArgb(36, 44, 72);
+        b.FlatAppearance.BorderColor = style switch { "primary" => (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 150, 175)), "danger" => Color.FromArgb(210, 60, 84), _ => Theme.Skin(Color.FromArgb(70, 80, 108)) };
+        b.FlatAppearance.MouseOverBackColor = style switch { "primary" => Theme.Skin(Color.FromArgb(16, 62, 80)), "danger" => Color.FromArgb(70, 22, 38), _ => Theme.Skin(Color.FromArgb(30, 36, 60)) };
+        b.FlatAppearance.MouseDownBackColor = Theme.Skin(Color.FromArgb(36, 44, 72));
         b.TextAlign = style == "link" ? ContentAlignment.MiddleLeft : ContentAlignment.MiddleCenter;
     }
 
-    internal static readonly Color LinkInk = Color.FromArgb(120, 210, 235);
+    internal static Color LinkInk => Theme.Modern ? Theme.ModernAccent : Color.FromArgb(120, 210, 235);
     /// <summary>The fill of a disabled button: the neutral one, never the teal of an active main button.</summary>
-    internal static readonly Color DisabledFill = Color.FromArgb(22, 26, 44);
+    internal static Color DisabledFill => Theme.Skin(Color.FromArgb(22, 26, 44));
 
     /// <summary>The main button and the one at its left, right-aligned; the main one is as wide as its text (it carries the total).</summary>
     internal static void PlaceFooterButtons(Button main, Button side, float right, float y, float scale, float minMain = 190)
@@ -194,6 +208,18 @@ internal sealed class CleanupForm : DarkForm
     }
 
     private const float LinkMargin = 10, LinkGap = 22;
+
+    /// <summary>
+    /// A button that appears later keeps the font of its kind: if Windows rescaled it when it got its
+    /// window (on a 150% monitor), it goes back to the one the layout chose, the same as the visible links.
+    /// </summary>
+    private void KeepLinkFonts()
+    {
+        if (!IsHandleCreated) return;
+        foreach (var b in new[] { _all, _none, _reviewOpen })
+            if (b.Visible && !ReferenceEquals(b.Font, _bin.Font)) b.Font = _bin.Font;
+        if (_putBack.Visible && !ReferenceEquals(_putBack.Font, _scan.Font)) _putBack.Font = _scan.Font;
+    }
 
     private static float LinkTextWidth(Button b, float scale) =>
         TextRenderer.MeasureText(b.Text, b.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width / scale;
@@ -616,7 +642,7 @@ internal sealed class CleanupForm : DarkForm
         _putBack.Enabled = !_sending && !_returning;
         var any = hasChosen && !_sending && !_returning && !_preparingSend && _report is null && _run is not { Done: false } && !_grouping;
         _send.ForeColor = any || _sending ? Theme.Cyan : Theme.TextFaint;
-        _send.FlatAppearance.BorderColor = any || _sending ? Color.FromArgb(0, 150, 175) : Color.FromArgb(50, 58, 84);
+        _send.FlatAppearance.BorderColor = any || _sending ? (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 150, 175)) : Theme.Skin(Color.FromArgb(50, 58, 84));
         // The total on the button, as on the Mac.
         _send.Text = _sending ? "Parar" : SendLabel(hasChosen ? Chosen.Sum(i => i.Bytes) : 0, _plan.Count > 0 && _plan.All(p => !p.Recycle));
         if (IsHandleCreated) PlaceFooterButtons(_send, _open, W - 24, 548, F);
@@ -630,11 +656,12 @@ internal sealed class CleanupForm : DarkForm
         _tips.SetToolTip(_send, why);
         _open.Visible = _send.Visible = _report is null || _sending;
         _all.Visible = _none.Visible = _report is null && _items.Any(i => i.Selectable);
+        KeepLinkFonts();
         _all.ForeColor = _none.ForeColor = TicksOpen ? LinkInk : Theme.TextFaint;
         _all.Cursor = _none.Cursor = TicksOpen ? Cursors.Hand : Cursors.Default;
         var canScan = _status.Any(st => st.Ready) || _run is { Done: false };
         _scan.ForeColor = canScan ? Theme.Cyan : Theme.TextFaint;
-        _scan.FlatAppearance.BorderColor = canScan ? Color.FromArgb(0, 150, 175) : Color.FromArgb(50, 58, 84);
+        _scan.FlatAppearance.BorderColor = canScan ? (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 150, 175)) : Theme.Skin(Color.FromArgb(50, 58, 84));
         _canvas.Invalidate();
     }
 
@@ -715,6 +742,7 @@ internal sealed class CleanupForm : DarkForm
     {
         _stranded = found;
         _putBack.Visible = found.Count > 0;
+        KeepLinkFonts();
         ApplyPlanButtonState(Chosen.Any());
         Arrange();
     }
@@ -786,6 +814,7 @@ internal sealed class CleanupForm : DarkForm
         _list.EmptyText = ["Nada foi enviado."];
         _list.SetGroups(groups);
         _reviewOpen.Visible = report.ReviewFolders.Count > 0;
+        KeepLinkFonts();
         var ok = report.Failed == 0 && report.Skipped == 0 && !report.Stopped && report.Unconfirmed == 0;
         _statusColor = ok ? Theme.Green : Theme.Amber;
         _unconfirmedSkipped = report.Lines.Count(l => l.Unconfirmed);
@@ -901,7 +930,7 @@ internal sealed class CleanupForm : DarkForm
         else if (_items.Count > 0 && _report is null)
             g.DrawString("Clique numa linha para ver o caminho completo e o motivo. A caixa do grupo marca o grupo todo;\n\"Selecionar tudo\" (acima, à direita) marca a lista inteira de uma vez.", Theme.Font("mono", 11.5f), dim, 24, 466);
 
-        using (var line = new Pen(Color.FromArgb(40, 46, 72))) g.DrawLine(line, 24, 532, W - 24, 532);
+        using (var line = new Pen(Theme.Skin(Color.FromArgb(40, 46, 72)))) g.DrawLine(line, 24, 532, W - 24, 532);
         PaintFooter(g);
     }
 
@@ -1057,7 +1086,7 @@ internal sealed class CleanupForm : DarkForm
     {
         using (var path = Theme.Rounded(area, 7))
         {
-            using (var fill = new SolidBrush(Color.FromArgb(18, 22, 38))) g.FillPath(fill, path);
+            using (var fill = new SolidBrush(Theme.Skin(Color.FromArgb(18, 22, 38)))) g.FillPath(fill, path);
             using var pen = new Pen(Color.FromArgb(dashed ? 90 : 150, color), 1f) { DashStyle = dashed ? DashStyle.Dash : DashStyle.Solid };
             g.DrawPath(pen, path);
         }
@@ -1149,8 +1178,8 @@ internal sealed class CleanupForm : DarkForm
     public static void Preview(string folder)
     {
         Directory.CreateDirectory(folder);
-        var trace = Path.Combine(Path.GetTempPath(), "QuotaDesk-previa-limpeza.log");
-        void Trace(string step) { try { File.AppendAllText(trace, $"{DateTime.Now:HH:mm:ss.fff} {step}{Environment.NewLine}"); } catch (IOException) { } }
+        var trace = Path.Combine(folder, "QuotaDesk-previa-limpeza.log");
+        void Trace(string step) { try { BoundedLog.Append(trace, $"{DateTime.Now:HH:mm:ss.fff} {step}"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } }
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
         Trace("início");
         try { PreviewShots(folder, Trace); }
@@ -1333,8 +1362,8 @@ internal sealed class CleanupConfirm : DarkForm
             y += s.Height + Px(10);
         }
         y += Px(10);
-        var backButton = new Button { Text = back, Font = bold, FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(22, 26, 44), ForeColor = Theme.Text, DialogResult = DialogResult.Cancel };
-        backButton.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 108);
+        var backButton = new Button { Text = back, Font = bold, FlatStyle = FlatStyle.Flat, BackColor = Theme.Skin(Color.FromArgb(22, 26, 44)), ForeColor = Theme.Text, DialogResult = DialogResult.Cancel };
+        backButton.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(70, 80, 108));
         var backWidth = Math.Max(Px(110), TextRenderer.MeasureText(back, bold).Width + Px(32));
         backButton.SetBounds(Px(width - margin) - backWidth, y, backWidth, Px(38));
         Controls.Add(backButton);
@@ -1344,9 +1373,9 @@ internal sealed class CleanupConfirm : DarkForm
             var send = new Button
             {
                 Text = ok, Font = bold, FlatStyle = FlatStyle.Flat, DialogResult = DialogResult.OK,
-                BackColor = danger ? Color.FromArgb(150, 30, 50) : Color.FromArgb(12, 44, 58), ForeColor = danger ? Color.White : Theme.Cyan,
+                BackColor = danger ? Color.FromArgb(150, 30, 50) : (Theme.Modern ? Theme.ModernSelected : Color.FromArgb(12, 44, 58)), ForeColor = danger ? Color.White : Theme.Cyan,
             };
-            send.FlatAppearance.BorderColor = danger ? Color.FromArgb(210, 60, 84) : Color.FromArgb(0, 150, 175);
+            send.FlatAppearance.BorderColor = danger ? Color.FromArgb(210, 60, 84) : (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 150, 175));
             var sendWidth = Math.Max(Px(150), TextRenderer.MeasureText(ok, bold).Width + Px(32));
             send.SetBounds(backButton.Left - Px(12) - sendWidth, y, sendWidth, Px(38));
             Controls.Add(send);

@@ -416,6 +416,22 @@ internal sealed class HistoryForm : DarkForm
     /// <summary>Price boxes exist only on the costs tab, one per row, kept in the settings as soon as a value parses.</summary>
     private string _boxesKey = "";
 
+    internal override void RefreshChrome()
+    {
+        base.RefreshChrome();
+        _canvas.BackColor = _header.BackColor = _scroll.BackColor = Surface;
+        foreach (var (_, box) in _prices)
+        {
+            box.BackColor = PriceFill;
+            box.ForeColor = Theme.Text;
+            box.Font = PriceFont();
+        }
+        Layout2();
+    }
+
+    private Font PriceFont() => new(Theme.Modern ? Theme.InterfaceFace : Theme.Mono ?? FontFamily.GenericMonospace,
+        15f * G, GraphicsUnit.Pixel);
+
     private void Layout2()
     {
         if (_canvas is null || _header is null || _scroll is null) return;
@@ -431,7 +447,7 @@ internal sealed class HistoryForm : DarkForm
         foreach (var line in _costLines)
         {
             if (line.IncludedIn is not null) continue;   // no price of its own
-            var font = new Font(Theme.Mono ?? FontFamily.GenericMonospace, 15f * G, GraphicsUnit.Pixel);
+            var font = PriceFont();
             var box = new TextBox
             {
                 // no border (the box is painted round under it), the number right after "R$", centred in height.
@@ -441,6 +457,9 @@ internal sealed class HistoryForm : DarkForm
                 PlaceholderText = "0,00"
             };
             var id = line.Id;
+            // money typed from the right (5 → 0,05; 55000 → 550,00), at most 99.999,99, as the check below.
+            // Attached first, so the saving below only ever sees masked text.
+            InputMask.Attach(box, MaskKind.Money, max: 99_999.99);
             box.TextChanged += (_, _) =>
             {
                 var t = box.Text.Replace("R$", "").Trim();
@@ -540,8 +559,8 @@ internal sealed class HistoryForm : DarkForm
         var r = new RectangleF(x, y, w, 34);
         using (var path = Theme.Rounded(r, 8))
         {
-            using (var b = new SolidBrush(on ? Color.FromArgb(18, 52, 66) : Color.FromArgb(20, 23, 40))) g.FillPath(b, path);
-            using (var p = new Pen(on ? Theme.Cyan : Color.FromArgb(48, 54, 84), on ? 1.6f : 1f)) g.DrawPath(p, path);
+            using (var b = new SolidBrush(on ? Theme.Skin(Color.FromArgb(18, 52, 66)) : Theme.Skin(Color.FromArgb(20, 23, 40)))) g.FillPath(b, path);
+            using (var p = new Pen(on ? Theme.Cyan : Theme.Skin(Color.FromArgb(48, 54, 84)), on ? 1.6f : 1f)) g.DrawPath(p, path);
         }
         using (var t = new SolidBrush(on ? Theme.Cyan : Theme.Text))
         using (var f = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
@@ -696,8 +715,8 @@ internal sealed class HistoryForm : DarkForm
         var creditKeys = model.CreditKeys;
         var perDay = model.PerDay;
         var top = model.Top;
-        using (var axis = new Pen(Color.FromArgb(56, 64, 96))) g.DrawLine(axis, bars.Left, bars.Bottom, bars.Right, bars.Bottom);
-        using (var grid = new Pen(Color.FromArgb(30, 36, 58))) g.DrawLine(grid, bars.Left, bars.Top, bars.Right, bars.Top);
+        using (var axis = new Pen(Theme.Skin(Color.FromArgb(56, 64, 96)))) g.DrawLine(axis, bars.Left, bars.Bottom, bars.Right, bars.Bottom);
+        using (var grid = new Pen(Theme.Skin(Color.FromArgb(30, 36, 58)))) g.DrawLine(grid, bars.Left, bars.Top, bars.Right, bars.Top);
         using (var far = new StringFormat { Alignment = StringAlignment.Far, FormatFlags = StringFormatFlags.NoWrap })
             g.DrawString($"{top:0.#}%", Small, dim, new RectangleF(4, bars.Top - 8, 70, 18), far);
         var slot = bars.Width / days.Count;
@@ -772,7 +791,7 @@ internal sealed class HistoryForm : DarkForm
         if (last is { } end)
         {
             using var dot = new SolidBrush(ink);
-            using var ring = new Pen(Color.FromArgb(12, 15, 28), 2f);
+            using var ring = new Pen(Theme.Skin(Color.FromArgb(12, 15, 28)), 2f);
             g.FillEllipse(dot, end.X - 4.5f, end.Y - 4.5f, 9, 9);
             g.DrawEllipse(ring, end.X - 4.5f, end.Y - 4.5f, 9, 9);
         }
@@ -784,7 +803,7 @@ internal sealed class HistoryForm : DarkForm
 
     private void PaintAxes(Graphics g, RectangleF r, DateTimeOffset from, DateTimeOffset to, int days, Brush dim)
     {
-        using var grid = new Pen(Color.FromArgb(32, 38, 62));
+        using var grid = new Pen(Theme.Skin(Color.FromArgb(32, 38, 62)));
         foreach (var v in new[] { 0, 25, 50, 75, 100 })
         {
             var y = Y(r, v, 100);
@@ -804,7 +823,7 @@ internal sealed class HistoryForm : DarkForm
         }
     }
 
-    private static readonly Color PriceFill = Color.FromArgb(24, 29, 50);
+    private static Color PriceFill => Theme.Skin(Color.FromArgb(24, 29, 50));
 
     /// <summary>
     /// The rows to paint: fresh figures while the rows are the ones laid out; when the live list gained or lost a row, the
@@ -846,7 +865,7 @@ internal sealed class HistoryForm : DarkForm
         g.DrawString("Digite o preço mensal. Sobra e desperdício também em % (da franquia, da cota e do preço).", Small, dim, 28, 128);
         string[] heads = ["SERVIÇO", "PREÇO/MÊS", "FRANQUIA", "R$/CRÉDITO", "SOBRA PREVISTA", "DESPERDÍCIO"];
         for (var i = 0; i < Cols.Length; i++) g.DrawString(heads[i], Small, dim, Col(i), 162);
-        using (var line = new Pen(Color.FromArgb(40, 46, 72))) g.DrawLine(line, 14, 184, Wd - 14, 184);
+        using (var line = new Pen(Theme.Skin(Color.FromArgb(40, 46, 72)))) g.DrawLine(line, 14, 184, Wd - 14, 184);
     }
 
     /// <summary>The rows of Custos, in the scrolling canvas.</summary>
@@ -859,10 +878,10 @@ internal sealed class HistoryForm : DarkForm
         var y = CostTop;
         var index = 0;
         using var faint = new SolidBrush(Color.FromArgb(120, 128, 160));
-        using var rowFill = new SolidBrush(Color.FromArgb(15, 19, 34));
-        using var rule = new Pen(Color.FromArgb(28, 33, 54));
+        using var rowFill = new SolidBrush(Theme.Skin(Color.FromArgb(15, 19, 34)));
+        using var rule = new Pen(Theme.Skin(Color.FromArgb(28, 33, 54)));
         using var boxFill = new SolidBrush(PriceFill);
-        using var boxEdge = new Pen(Color.FromArgb(52, 60, 94));
+        using var boxEdge = new Pen(Theme.Skin(Color.FromArgb(52, 60, 94)));
         foreach (var l in lines)
         {
             // every other row on a band and a rule between rows, so the eye does not jump to the next one.
@@ -929,7 +948,7 @@ internal sealed class PeriodDialog : DarkForm
     public PeriodDialog(DateTime from, DateTime to) : base("Escolher período")
     {
         StartPosition = FormStartPosition.CenterParent;
-        Font = new Font(Theme.Mono ?? FontFamily.GenericSansSerif, 10.5f);
+        Font = new Font(Theme.InterfaceFace, 10.5f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(400, 214 + TitleBar.LogicalHeight);
         KeyPreview = true;
@@ -939,7 +958,7 @@ internal sealed class PeriodDialog : DarkForm
         {
             Format = DateTimePickerFormat.Custom, CustomFormat = "dd/MM/yyyy", Value = value, Location = new Point(140, y), Width = 220,
             MaxDate = DateTime.Today, MinDate = new DateTime(2026, 1, 1),
-            CalendarForeColor = Theme.Text, CalendarMonthBackground = Color.FromArgb(22, 26, 44)
+            CalendarForeColor = Theme.Text, CalendarMonthBackground = Theme.Skin(Color.FromArgb(22, 26, 44))
         };
         Label Text(string t, int y) => new() { Text = t, AutoSize = true, Location = new Point(24, y + 4), ForeColor = Theme.Text };
         _start = Picker(from < new DateTime(2026, 1, 1) ? DateTime.Today : from, 24);

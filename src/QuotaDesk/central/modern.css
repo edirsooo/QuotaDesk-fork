@@ -1,0 +1,112 @@
+/* Only the four internal WebViews opt in. The host supplies the same RGB palette as WinForms. */
+html.qd-modern {
+  color-scheme: dark;
+  --bg: var(--qd-bg);
+  --card: var(--qd-card);
+  --card-hi: var(--qd-raised);
+  --side: var(--qd-card);
+  --panel: var(--qd-card);
+  --panel2: var(--qd-raised);
+  --input: var(--qd-raised);
+  --line: var(--qd-edge);
+  --edge: var(--qd-edge);
+  --line-hi: color-mix(in srgb, var(--qd-edge), var(--qd-text) 16%);
+  --edge2: var(--line-hi);
+  --text: var(--qd-text);
+  --dim: var(--qd-dim);
+  --faint: var(--qd-dim);
+  --accent: var(--qd-accent);
+  --accent-soft: color-mix(in srgb, var(--qd-accent) 13%, var(--qd-card));
+  --sans: "Segoe UI Variable Text", "Segoe UI", -apple-system, system-ui, sans-serif;
+  --font: var(--sans);
+  --mono: var(--sans);
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  accent-color: var(--accent);
+}
+html.qd-modern body {
+  --accent: var(--qd-accent);
+  --accent-soft: color-mix(in srgb, var(--qd-accent) 13%, var(--qd-card));
+  font-family: var(--sans);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg);
+  color: var(--text);
+}
+html.qd-modern :is(pre, code, kbd, samp, pre span, code span, textarea.code) {
+  font-family: "Cascadia Mono", Consolas, monospace !important;
+}
+html.qd-modern :is(button, input, textarea, select, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.qd-modern ::selection { background: var(--accent); color: var(--bg); }
+.qd-modern ::-webkit-scrollbar-thumb { background: var(--line-hi); }
+.qd-modern body > header, .qd-modern body > header select, .qd-modern body > header button,
+.qd-modern main > details, .qd-modern main > pre { background: var(--card); border-color: var(--line); }
+.qd-modern body > header button:hover { background: var(--card-hi); }
+.qd-modern #side, .qd-modern body #bar, .qd-modern .lpanel,
+.qd-modern #box, .qd-modern #siteBar { background: var(--card); border-color: var(--line); box-shadow: none; }
+.qd-modern #main { background: var(--bg); }
+.qd-modern #hero .logo { box-shadow: none; }
+.qd-modern #heroFolder { background: var(--card); border-color: var(--line); }
+.qd-modern #hero h2 { font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
+.qd-modern #box:focus-within { border-color: var(--accent); }
+.qd-modern .session.on, .qd-modern .seg button.on { background: var(--accent-soft); }
+.qd-modern #send:enabled:not(.stop), .qd-modern #nSave:enabled {
+  color: var(--bg); background: var(--accent); border-color: transparent;
+}
+.qd-modern #send:enabled:not(.stop):hover, .qd-modern #nSave:enabled:hover { filter: brightness(1.1); }
+
+/* Biblioteca */
+.qd-modern .brand-row { padding: 14px; border: 0; }
+.qd-modern .brand-title { font-size: 17px; letter-spacing: -.02em; font-weight: 600; }
+.qd-modern .brand-mark { border: 0; color: var(--accent); background: var(--accent-soft); box-shadow: none; }
+.qd-modern .search-wrap { padding-top: 2px; }
+.qd-modern .search-ico { top: 12px; }
+.qd-modern #clearQ { top: 9px; }
+.qd-modern #q { border-radius: 10px; font-size: 13px; }
+.qd-modern #q:focus { box-shadow: none; }
+.qd-modern .filters { gap: 2px; background: var(--input); padding: 3px; margin: 4px 12px 8px; border-radius: 11px; }
+.qd-modern .flt { border: 0; background: transparent; }
+.qd-modern .flt span { font-size: 10.5px; }
+.qd-modern .flt b { font-size: 13px; }
+html.qd-modern .flt[data-t].on, .qd-modern .sec-bar .mode-switch button.on,
+.qd-modern .inject-mode button.on, .qd-modern #barSlug, .qd-modern .icon-btn.accent {
+  background: var(--accent-soft); color: var(--accent); border-color: transparent;
+}
+html.qd-modern .flt[data-t].on :is(b, span) { color: var(--accent); }
+.qd-modern .cat-group, .qd-modern .cat-head { background: transparent; border: 0; }
+.qd-modern .cat-head { padding-inline: 6px; font-size: 12px; font-weight: 600; }
+.qd-modern .cat-head:hover, .qd-modern .card:hover { background: var(--card-hi); }
+.qd-modern .cat-body { padding: 0; }
+.qd-modern .card { padding: 10px 12px; border-radius: 10px; min-width: 0; }
+html.qd-modern .card[data-tipo].on { background: var(--accent-soft); border-color: transparent; box-shadow: none; }
+.qd-modern .card b { font-size: 14px; }
+.qd-modern .card span { font-size: 12px; }
+.qd-modern .card .pill { font-size: 10px; }
+.qd-modern .pill, .qd-modern .hero-origin, .qd-modern .tag { background: var(--card-hi); color: var(--dim); }
+.qd-modern .hero-card, .qd-modern .action-dock, .qd-modern .content-box,
+.qd-modern .sheet, .qd-modern #toast { background: var(--card); border-color: var(--line); border-radius: 14px; box-shadow: none; }
+.qd-modern .hero-card::before { display: none; }
+.qd-modern #dTitle { font-weight: 600; font-size: 23px; text-wrap: balance; }
+.qd-modern #dDesc, .qd-modern .dock-hint { color: var(--dim); text-wrap: pretty; }
+.qd-modern .dock-label, .qd-modern .sheet label { font-weight: 600; font-size: 13px; text-transform: none; letter-spacing: normal; }
+.qd-modern .ag-btn:not(.fail):not(.done) { background: var(--card-hi); border-color: var(--line); color: var(--text); min-height: 36px; }
+.qd-modern .ag-btn:enabled:hover { border-color: var(--accent); }
+.qd-modern #dFormatted { font-size: 14px; }
+.qd-modern #dFormatted :is(h2,h3) { color: var(--text); }
+.qd-modern #dFormatted :is(pre,code,th) { background: var(--card-hi); border-color: var(--line); }
+.qd-modern #dFormatted :is(a,code) { color: var(--accent); }
+.qd-modern #dFormatted pre code { color: var(--text); }
+.qd-modern #status { box-shadow: none; }
+@media (min-width: 1000px) {
+  html.qd-modern body:has(.brand-row) { grid-template-columns: clamp(320px, 26vw, 384px) minmax(0,1fr); }
+  .qd-modern #detailScroll { padding: 24px; gap: 16px; }
+  .qd-modern #detailScroll > * { max-width: 1060px; }
+  .qd-modern .left-stack { gap: 16px; }
+  .qd-modern :is(.hero-card,.action-dock,.content-box) { padding: 20px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qd-modern *, .qd-modern *::before, .qd-modern *::after { transition: none !important; animation: none !important; }
+}

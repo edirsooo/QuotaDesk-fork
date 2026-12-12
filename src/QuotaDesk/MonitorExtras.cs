@@ -314,11 +314,11 @@ internal sealed class TextPrompt : DarkForm
         var label = new Label { Text = text, ForeColor = Theme.Text, Bounds = new Rectangle(20, 48, 520, 84), Font = Theme.Font("ui", 9.5f) };
         _box.Bounds = new Rectangle(20, 140, 520, 26);
         _box.Text = value;
-        _box.BackColor = Color.FromArgb(22, 26, 44);
+        _box.BackColor = Theme.Skin(Color.FromArgb(22, 26, 44));
         _box.ForeColor = Theme.Text;
         _box.BorderStyle = BorderStyle.FixedSingle;
-        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Bounds = new Rectangle(340, 182, 96, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Color.FromArgb(34, 40, 70) };
-        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(444, 182, 96, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Color.FromArgb(22, 26, 44) };
+        var ok = new Button { Text = "OK", DialogResult = DialogResult.OK, Bounds = new Rectangle(340, 182, 96, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Theme.Skin(Color.FromArgb(34, 40, 70)) };
+        var cancel = new Button { Text = "Cancelar", DialogResult = DialogResult.Cancel, Bounds = new Rectangle(444, 182, 96, 30), FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, BackColor = Theme.Skin(Color.FromArgb(22, 26, 44)) };
         Controls.AddRange([label, _box, ok, cancel]);
         AcceptButton = ok;
         CancelButton = cancel;

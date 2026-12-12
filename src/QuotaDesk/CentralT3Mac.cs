@@ -40,7 +40,7 @@ internal static class CentralT3Mac
 internal sealed partial class CentralForm
 {
     /// <summary>Before the first navigation of the "T3 Mac" tab: the same look and preferences as the T3 of this PC.</summary>
-    private async Task DressT3MacAsync(CoreWebView2 core)
+    private async Task DressT3MacAsync(CoreWebView2 core, Func<bool> alive)
     {
         if (_t3MacUrl.Value is not { } url) return;
         var origin = new Uri(url);
@@ -52,6 +52,15 @@ internal sealed partial class CentralForm
                 Path.Combine(CentralT3Look.PersonalizationDir, "sincronia-central.json")));
             if (CentralT3Look.Load(CentralT3Look.UserFile) is { Length: > 0 } css)
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Look.Script(origin, css));
+            var macHost = CentralT3Policy.EnvironmentHostOf(url);
+            if (macHost is not null && alive())
+                await CentralT3FileLinks.InstallAsync(core, origin, macHost,
+                    () => alive() && _current.Id == T3MacId, OpenLocalT3File, OpenT3Asset,
+                    text => BeginInvoke(() =>
+                    {
+                        if (alive() && _current.Id == T3MacId)
+                            MessageBox.Show(this, text, "T3 Code", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    }));
         }
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
     }

@@ -18,6 +18,10 @@ internal sealed class AgentIconButton : Control
     private float _s = 1;
     private string _tip = "";
 
+    /// <summary>A program that is opened (Antigravity, Wispr Flow), not a tab: the tip says so.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal bool Launcher { get; init; }
+
     internal AgentIconButton(string title, Action<Graphics, RectangleF, float?, float> paint)
     {
         _title = title;
@@ -50,7 +54,7 @@ internal sealed class AgentIconButton : Control
 
     internal void SetState(bool open, bool front, bool hasSession)
     {
-        var tip = _title + (open
+        var tip = Launcher ? _title + (open ? " · aberto (clique para trazer à frente)" : " · clique para abrir") : _title + (open
             ? " · aba visível (clique para ocultar mantendo a sessão)"
             : hasSession
                 ? " · oculta (sessão ativa · clique para mostrar)"
@@ -62,6 +66,10 @@ internal sealed class AgentIconButton : Control
         Invalidate();
     }
 
+    // The right click only opens the menu: it never also hides or shows the tab.
+    private bool _right;
+    protected override void OnMouseDown(MouseEventArgs e) { _right = e.Button != MouseButtons.Left; base.OnMouseDown(e); }
+    protected override void OnClick(EventArgs e) { if (_right) { _right = false; return; } base.OnClick(e); }
     protected override void OnMouseEnter(EventArgs e) { _hot = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { _hot = false; Invalidate(); base.OnMouseLeave(e); }
     protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
@@ -156,7 +164,7 @@ internal sealed partial class CentralForm
 {
     private AgentIconButton? _t3Button;
     private AgentIconButton? _orcaButton;
-    private AgentIconButton? _claudeWebButton, _chatGptButton;
+    private AgentIconButton? _claudeWebButton, _chatGptButton, _openBotButton;
     private TitleBarDivider? _agentDivider;
 
     // claude.ai and chatgpt.com as fixed tabs, right after Habblaud, to use only the web chat.
@@ -165,9 +173,49 @@ internal sealed partial class CentralForm
     public const string ChatGptId = "chatgpt";
     private static readonly CentralTabChoice ClaudeWebChoice = new(ClaudeWebId, "Claude", Theme.Orange, "https://claude.ai/");
     private static readonly CentralTabChoice ChatGptChoice = new(ChatGptId, "ChatGPT", Color.FromArgb(236, 238, 242), "https://chatgpt.com/");
+    // OpenBot's web app (openbot.run/app) as one more fixed tab, right after Habblaud; sign-in is his.
+    public const string OpenBotId = "openbot";
+    private static readonly CentralTabChoice OpenBotChoice = new(OpenBotId, "OpenBot", Color.FromArgb(212, 172, 242), "https://openbot.run/app");
+    internal static bool IsWebChatId(string id) => id is ClaudeWebId or ChatGptId or OpenBotId;
     private readonly Dictionary<string, CentralTab> _hiddenPages = new(StringComparer.Ordinal);
     private bool UsesWebChats => !_settings.Volatile;
-    private static bool IsParkable(string id) => id is T3MacId or ClaudeWebId or ChatGptId;
+    private static bool IsParkable(string id) => id is T3MacId || IsWebChatId(id);
+
+    private static Image? _openBotLogo;
+    private static bool _openBotLooked;
+
+    /// <summary>OpenBot's own tile (lilac with its two eyes), from the installed app; drawn by hand when it is not installed.</summary>
+    internal static void PaintOpenBot(Graphics g, RectangleF box, float? gray, float radius)
+    {
+        if (!_openBotLooked)
+        {
+            _openBotLooked = true;
+            try
+            {
+                var file = Path.Combine(T3Update.Local, "Programs", "OpenBot", "resources", "icons", "icon-production.png");
+                if (File.Exists(file))
+                {
+                    using var source = Image.FromFile(file);
+                    var made = new Bitmap(128, 128, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    using (var tg = Graphics.FromImage(made)) { tg.InterpolationMode = InterpolationMode.HighQualityBicubic; tg.DrawImage(source, new Rectangle(0, 0, 128, 128)); }
+                    _openBotLogo = made;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or OutOfMemoryException or UnauthorizedAccessException) { _openBotLogo = null; }
+        }
+        if (_openBotLogo is { } logo) { CreativeLogos.DrawRounded(g, logo, box, radius, gray); return; }
+        var state = g.Save();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var tile = Theme.Rounded(box, radius))
+        using (var fill = new SolidBrush(gray is null ? Color.FromArgb(212, 172, 242) : Color.FromArgb(150, 150, 156))) g.FillPath(fill, tile);
+        var eye = box.Width * 0.22f;
+        using (var ink = new SolidBrush(Color.FromArgb(6, 4, 10)))
+        {
+            g.FillEllipse(ink, box.X + box.Width * 0.18f, box.Y + box.Height * 0.36f, eye, eye);
+            g.FillEllipse(ink, box.Right - box.Width * 0.18f - eye, box.Y + box.Height * 0.36f, eye, eye);
+        }
+        g.Restore(state);
+    }
 
     private static readonly Dictionary<string, Image> WebChatTiles = new(StringComparer.Ordinal);
 
@@ -180,7 +228,7 @@ internal sealed partial class CentralForm
         {
             if (!WebChatTiles.TryGetValue(logoId, out tile))
             {
-                if (MonitorForm.LogoFor(logoId) is not { } logo) return;
+                if ((logoId == WisprToolId ? WisprIcon() : MonitorForm.LogoFor(logoId)) is not { } logo) return;
                 var made = new Bitmap(128, 128, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 using (var tg = Graphics.FromImage(made))
                 {
@@ -231,12 +279,17 @@ internal sealed partial class CentralForm
             _chatGptButton.Click += (_, _) => ToggleAgentTab(ChatGptId);
             _chatGptButton.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowAgentIconMenu(ChatGptId, _chatGptButton, e.Location); };
             Bar.Controls.Add(_chatGptButton);
+            _openBotButton = new AgentIconButton("OpenBot (openbot.run)", (g, box, gray, radius) => PaintOpenBot(g, box, gray, radius));
+            _openBotButton.Click += (_, _) => ToggleAgentTab(OpenBotId);
+            _openBotButton.MouseUp += (_, e) => { if (e.Button == MouseButtons.Right) ShowAgentIconMenu(OpenBotId, _openBotButton, e.Location); };
+            Bar.Controls.Add(_openBotButton);
         }
         if (HasT3 || HasOrca || HasHabblaud || UsesWebChats)
         {
             _agentDivider = new TitleBarDivider();
             Bar.Controls.Add(_agentDivider);
         }
+        SetUpBarTools();
         FormClosed += (_, _) =>
         {
             _agentIconMenu?.Dispose(); _agentIconMenu = null;
@@ -250,8 +303,7 @@ internal sealed partial class CentralForm
     internal void SyncAgentDividerVisibility()
     {
         if (_agentDivider is null) return;
-        var any = (_t3Button is { Visible: true }) || (_orcaButton is { Visible: true }) || HasHabblaud || _claudeWebButton is not null;
-        _agentDivider.Visible = any && (_shelf?.Visible ?? false);
+        _agentDivider.Visible = AnyAgentIcon() && ((_shelf?.Visible ?? false) || _wisprButton is { Visible: true });
     }
 
     /// <summary>
@@ -262,42 +314,51 @@ internal sealed partial class CentralForm
     {
         var x = startX;
         var any = false;
-        if (_t3Button is { Visible: true } t3)
+        // T3, Claude, Codex, Antigravity, Orca, Habblaud (each one only when switched on), then the divider.
+        foreach (var icon in new Control?[] { _t3Button, _claudeWebButton, _chatGptButton, _antigravityButton, _orcaButton, HasHabblaud ? _habblaudButton : null, _openBotButton })
         {
-            t3.Fit(x, barHeight, scale);
-            x = t3.Right;
+            if (icon is not { Visible: true }) continue;
+            switch (icon)
+            {
+                case AgentIconButton agent: agent.Fit(x, barHeight, scale); break;
+                case HabblaudButton hab: hab.Fit(x, barHeight, scale); break;
+            }
+            x = icon.Right;
             any = true;
+            if (ReferenceEquals(icon, _t3Button) && _updatePill is { Visible: true } pill) { pill.Fit(x, barHeight, scale); x = pill.Right; }
         }
-        if (_orcaButton is { Visible: true } orca)
+        var beforeDivider = x;
+        if (_agentDivider is not null && any)
         {
-            orca.Fit(x, barHeight, scale);
-            x = orca.Right;
-            any = true;
+            _agentDivider.Fit(x, barHeight, scale);
+            x = _agentDivider.Right + Px(4);
         }
-        if (HasHabblaud)
+        // The creative tools: Wispr Flow first, then the sites (the shelf). (CEN-01): nothing goes behind
+        // "Biblioteca"/"Arsenal" any more. In a narrow window Wispr steps out first, and the shelf keeps at least the room
+        // of its "…" (with every site in it) instead of a zero-width row.
+        var limit = _arsenalButton.Left - Px(12);
+        var shelfNeeds = _shelf is not null && CentralForm.TopSites.Length > 0 ? (int)Math.Round(20 * scale) : 0;
+        if (_wisprButton is { } wispr)
         {
-            _habblaudButton.Fit(x, barHeight, scale);
-            x = _habblaudButton.Right;
-            any = true;
-        }
-        foreach (var chat in new[] { _claudeWebButton, _chatGptButton })
-        {
-            if (chat is not { Visible: true }) continue;
-            chat.Fit(x, barHeight, scale);
-            x = chat.Right;
-            any = true;
+            var show = ToolOn(WisprToolId);
+            if (show)
+            {
+                wispr.Fit(x, barHeight, scale);
+                show = wispr.Right + shelfNeeds <= limit;
+            }
+            wispr.Visible = show;
+            if (show) x = wispr.Right;
         }
         if (_agentDivider is not null)
         {
-            if (any)
-            {
-                _agentDivider.Fit(x, barHeight, scale);
-                x = _agentDivider.Right + Px(4);
-            }
-            _agentDivider.Visible = any && (_shelf?.Visible ?? false);
+            _agentDivider.Visible = any && ((_shelf?.Visible ?? false) || _wisprButton is { Visible: true } || shelfNeeds > 0);
+            if (!_agentDivider.Visible) x = beforeDivider;
         }
         return x;
     }
+
+    private bool AnyAgentIcon() =>
+        new Control?[] { _t3Button, _claudeWebButton, _chatGptButton, _antigravityButton, _orcaButton, HasHabblaud ? _habblaudButton : null, _openBotButton }.Any(c => c is { Visible: true });
 
     private void UpdateAgentIconStates()
     {
@@ -306,19 +367,22 @@ internal sealed partial class CentralForm
         _orcaButton?.SetState(IsAgentVisible(OrcaId), _current.IsOrca, _orcaHost?.ViewForTests is not null);
         _claudeWebButton?.SetState(IsAgentVisible(ClaudeWebId), _current.Id == ClaudeWebId, HasAgentSession(ClaudeWebId));
         _chatGptButton?.SetState(IsAgentVisible(ChatGptId), _current.Id == ChatGptId, HasAgentSession(ChatGptId));
+        _openBotButton?.SetState(IsAgentVisible(OpenBotId), _current.Id == OpenBotId, HasAgentSession(OpenBotId));
+        _antigravityButton?.SetState(Running("Antigravity"), false, false);
+        _wisprButton?.SetState(Running("Wispr Flow"), false, false);
     }
 
     /// <summary>The T3 icon opens the Mac's T3; a check keeps the local one.</summary>
     private string T3ButtonId => UsesT3Mac ? T3MacId : T3Id;
 
-    internal static bool IsTopAgentId(string id) => id is T3Id or T3MacId or OrcaId or HabblaudId or ClaudeWebId or ChatGptId;
+    internal static bool IsTopAgentId(string id) => id is T3Id or T3MacId or OrcaId or HabblaudId || IsWebChatId(id);
 
     internal bool IsAgentVisible(string id) => FindPage(id) is not null;
 
     internal bool HasAgentSession(string id) => id switch
     {
         T3Id => _t3Host?.ViewForTests is not null,
-        T3MacId or ClaudeWebId or ChatGptId => (FindPage(id) ?? _hiddenPages.GetValueOrDefault(id))?.View is not null,
+        T3MacId or ClaudeWebId or ChatGptId or OpenBotId => (FindPage(id) ?? _hiddenPages.GetValueOrDefault(id))?.View is not null,
         OrcaId => _orcaHost?.ViewForTests is not null,
         HabblaudId => _habblaud is { HasPage: true },
         _ => false
@@ -340,7 +404,7 @@ internal sealed partial class CentralForm
             if (id == OrcaId && !HasOrca) return;
             if (id is T3Id or T3MacId && !HasT3) return;
             if (id == T3MacId && !UsesT3Mac) return;
-            if (id is ClaudeWebId or ChatGptId && !UsesWebChats) return;
+            if (IsWebChatId(id) && !UsesWebChats) return;
             if (id is T3Id or T3MacId or OrcaId && _settings.HiddenTabs.RemoveAll(h => h == id) > 0 && !_settings.Volatile)
                 _settings.Save();
             if (FindPage(id) is { } existing)
@@ -351,11 +415,13 @@ internal sealed partial class CentralForm
             }
             CentralTab tab;
             if (id == HabblaudId) tab = AddHabblaudTab();
-            else if (id is ClaudeWebId or ChatGptId)
+            else if (IsWebChatId(id))
             {
-                // Right after the T3 / Orca / Habblaud tabs, Claude before ChatGPT; a parked page comes back as it was.
-                tab = _hiddenPages.Remove(id, out var parked) ? parked : CreateTab(id == ClaudeWebId ? ClaudeWebChoice : ChatGptChoice);
-                var after = _tabs.FindLastIndex(t => t.IsT3 || t.IsOrca || t.IsHabblaud || t.Id is T3MacId || (id == ChatGptId && t.Id == ClaudeWebId));
+                // Right after the T3 / Orca / Habblaud tabs, Claude, ChatGPT, OpenBot; a parked page comes back as it was.
+                tab = _hiddenPages.Remove(id, out var parked) ? parked
+                    : CreateTab(id switch { ClaudeWebId => ClaudeWebChoice, ChatGptId => ChatGptChoice, _ => OpenBotChoice });
+                var after = _tabs.FindLastIndex(t => t.IsT3 || t.IsOrca || t.IsHabblaud || t.Id is T3MacId ||
+                    (id != ClaudeWebId && t.Id == ClaudeWebId) || (id == OpenBotId && t.Id == ChatGptId));
                 _tabs.Insert(after + 1, tab);
                 _strip.Arrange();
             }
@@ -429,18 +495,31 @@ internal sealed partial class CentralForm
     {
         _agentIconMenu?.Dispose();
         var menu = AppMenu.Create(_s);
-        var label = id switch { T3Id => UsesT3Mac ? "T3 (este PC)" : "T3 Code", T3MacId => "T3 Mac", OrcaId => "Orca", ClaudeWebId => "Claude (claude.ai)", ChatGptId => "ChatGPT (chatgpt.com)", _ => "Habblaud" };
-        menu.Items.Add(AppMenu.Heading(menu, label));
-        var shown = IsAgentVisible(id);
-        menu.Items.Add(AppMenu.Item(menu, shown ? "Ocultar aba (manter sessão)" : "Mostrar aba",
-            () => SetAgentVisible(id, !shown),
-            "Mantém a página e a sessão abertas em segundo plano"));
-        if (id == T3MacId)
+        if (id is AntigravityToolId or WisprToolId)
         {
-            var localPc = IsAgentVisible(T3Id);
-            menu.Items.Add(AppMenu.Item(menu, localPc ? "Ocultar T3 (este PC)" : "Mostrar T3 (este PC)",
-                () => SetAgentVisible(T3Id, !localPc), "O T3 que roda neste computador, numa aba ao lado"));
+            menu.Items.Add(AppMenu.Heading(menu, id == WisprToolId ? "Wispr Flow" : "Antigravity"));
+            menu.Items.Add(AppMenu.Item(menu, "Abrir o programa", () => LaunchTool(id)));
         }
+        else if (IsTopAgentId(id))
+        {
+            var label = id switch { T3Id => UsesT3Mac ? "T3 (este PC)" : "T3 Code", T3MacId => SingleT3 ? "T3" : T3MacName, OrcaId => "Orca", ClaudeWebId => "Claude (claude.ai)", ChatGptId => "ChatGPT (chatgpt.com)", OpenBotId => "OpenBot (openbot.run)", _ => "Habblaud" };
+            menu.Items.Add(AppMenu.Heading(menu, label));
+            var shown = IsAgentVisible(id);
+            menu.Items.Add(AppMenu.Item(menu, shown ? "Ocultar aba (manter sessão)" : "Mostrar aba",
+                () => SetAgentVisible(id, !shown),
+                "Mantém a página e a sessão abertas em segundo plano"));
+            if (id == T3MacId)
+            {
+                var localPc = IsAgentVisible(T3Id);
+                menu.Items.Add(AppMenu.Item(menu, localPc ? "Ocultar T3 (este PC)" : "Mostrar T3 (este PC)",
+                    () => SetAgentVisible(T3Id, !localPc), "O T3 que roda neste computador, numa aba ao lado"));
+            }
+            if (id is T3Id or T3MacId) AddT3Items(menu);
+        }
+        // the bar is editable: every tool on or off, from any icon, the divider or the gear.
+        if (menu.Items.Count > 0) menu.Items.Add(AppMenu.Separator());
+        FillBarTools(menu, menu.Items);
+        KeepWhileChoosing(menu);
         _agentIconMenu = menu;
         menu.Show(owner, at);
     }

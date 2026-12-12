@@ -12,7 +12,19 @@ namespace AIUsageMonitor;
 /// </summary>
 internal sealed partial class CentralForm
 {
-    private string _floatId = "claude";
+    /// <summary>The AI of the chat over the sites. The last one used is kept, and the round
+    /// button takes its colour: orange for Claude, blue for ChatGPT.</summary>
+    private string _floatId
+    {
+        get => _settings.FloatAgent == "codex" ? "codex" : "claude";
+        set
+        {
+            if (_floatId == value) return;
+            _settings.FloatAgent = value == "codex" ? "codex" : "claude";
+            if (!_settings.Volatile) _settings.Save();
+            UpdateFloatButton();
+        }
+    }
     private CentralTab? _floated;
     private FloatButton? _floatButton;
 
@@ -23,16 +35,11 @@ internal sealed partial class CentralForm
     /// <summary>The chat that floated over the browser, if any (for the checks).</summary>
     internal CentralTab? FloatedChat => _floated;
     internal bool FloatButtonShown => _floatButton is { Visible: true };
-    /// <summary>Whether the whole name of the corner button is on show (for the checks).</summary>
-    internal bool FloatButtonTextFits => _floatButton is { } b && FloatButton.TextWidth(b.Text, b.Height) <= FloatButton.TextArea(b.Width, b.Height).Width;
+    /// <summary>The round button is whole inside the browser area (for the checks).</summary>
+    internal bool FloatButtonInside => _floatButton is { } b && b.Left >= 0 && b.Top >= 0 && b.Right <= _host.ClientSize.Width && b.Bottom <= _host.ClientSize.Height;
+    /// <summary>The button's colour and what it says to the tooltip and screen readers (for the checks).</summary>
+    internal (Color Accent, Color? Badge, string Says) FloatButtonLook => _floatButton is { } b ? (b.Accent, b.Badge, b.Text) : (Color.Empty, null, "");
     private FloatGrip? _floatGrip;
-
-    /// <summary>The corner button's name fits whole at this scale (for the checks).</summary>
-    internal static bool FloatNameFits(string text, float scale)
-    {
-        var height = (int)(40 * scale);
-        return FloatButton.TextWidth(text, height) <= FloatButton.TextArea(FloatButton.WidthFor(text, height), height).Width;
-    }
 
     /// <summary>Side by side: the chat in a column on the right and the page beside it, instead of over it.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
@@ -247,10 +254,9 @@ internal sealed partial class CentralForm
     /// <summary>Switches the chat between the corner and the column beside the page.</summary>
     internal void ToggleFloatSide()
     {
+        if (!FloatSide && _settings.FloatWidth < 380) _settings.FloatWidth = 440;
         FloatSide = !FloatSide;
-        if (FloatSide && _settings.FloatWidth < 380) _settings.FloatWidth = 440;
-        PlaceFloat();
-        PostFloat();
+        if (FloatOpen) _ = ArrangeFloatAsync();
     }
 
     private readonly ToolTip _floatTip = new() { InitialDelay = 600 };
@@ -273,6 +279,30 @@ internal sealed partial class CentralForm
     internal void BusyDragFloatButtonForTests(int dx, int dy) => _floatButton?.BusyDragForTests(dx, dy);
     internal void ResetFloatButtonForTests() => _floatButton?.ResetForTests();
 
+    internal string RobotMode => _settings.FloatButtonMode;
+    // A request can originate in the other conversation while this one is minimized.
+    private string RobotAgent => RobotMode == "requests" &&
+        !_sitePanels.Any(p => p.Tab.Id == _floatId && p.Tab.State == "ask")
+        ? _sitePanels.FirstOrDefault(p => p.Tab.State == "ask")?.Tab.Id ?? _floatId
+        : _floatId;
+    internal void SetRobotMode(string mode)
+    {
+        if (!_settings.TrySetRobot(mode))
+        {
+            MessageBox.Show(this, "Não foi possível salvar a visibilidade do robô.", "QuotaDesk");
+            return;
+        }
+        if (IsSite(_current) && _floated is null) ShowFloatButton();
+    }
+
+    internal void ToggleSiteChat()
+    {
+        if (!IsSite(_current)) return;
+        if (_floated is null) { OpenFloat(); return; }
+        FloatOpen = false;
+        _ = ArrangeFloatAsync();
+    }
+
     private void ShowFloatButton(string? text = null)
     {
         if (_floatButton is null)
@@ -287,18 +317,22 @@ internal sealed partial class CentralForm
                 PlaceFloatButton();
                 if (!_settings.Volatile) _settings.Save();
             };
-            _floatTip.SetToolTip(_floatButton, "Clique para abrir · arraste para mudar de lugar · botão direito volta ao canto");
             _host.Controls.Add(_floatButton);
         }
         UpdateFloatButton(text);
-        _floatButton.Visible = true;
-        _floatButton.BringToFront();
+        if (!_floatButton.Visible)
+        {
+            if (_refocusButton) _current.View?.Focus();
+            _refocusButton = false;
+            return;
+        }
         if (_refocusButton) { _refocusButton = false; _floatButton.Focus(); }
     }
 
     internal void OpenFloat()
     {
         if (!IsSite(_current)) return;
+        _floatId = RobotAgent;
         FloatOpen = true;
         _ = ArrangeFloatAsync(focus: true);
         if (!FloatFits) UpdateFloatButton("Aumente a janela para abrir o chat");
@@ -309,20 +343,46 @@ internal sealed partial class CentralForm
     {
         if (_floatButton is not { IsDisposed: false } button) return;
         var asks = _sitePanels.Any(p => p.Tab.State == "ask");
+        var show = _floated is null && IsSite(_current) && _settings.ShowRobot(asks);
+        button.Visible = show;
+        if (!show)
+        {
+            if (text is not null && IsSite(_current) && _host.IsHandleCreated && _host.Visible)
+                _floatTip.Show(text, _host, 12, 12, 4000);
+            return;
+        }
+        button.BringToFront();
         var works = _sitePanels.Any(p => p.Tab.Chat is { Busy: true });
-        button.Text = text ?? (asks ? "A IA precisa de você" : works ? "IA trabalhando…" : "Falar com a IA");
-        button.Accent = asks ? Theme.Amber : _floatId == "codex" ? Theme.Blue : Theme.Orange;
+        var name = RobotAgent == "codex" ? "ChatGPT" : "Claude";
+        // a small circle with Epo's face instead of the "Falar com a IA" pill that sat over the
+        // pages' own send buttons. The words go to the tooltip and to screen readers; a dot on the circle tells the state.
+        var says = text ?? (asks ? $"A IA precisa de você ({name})" : works ? $"{name} trabalhando…" : $"Falar com a IA · {name}");
+        var changed = button.Text != says;
+        button.Text = says;
+        button.AccessibleName = says;
+        button.Accent = RobotAgent == "codex" ? Theme.Blue : Theme.Orange;
+        button.Badge = text is not null || asks ? Theme.Amber : works ? Theme.Green : null;
+        _floatTip.SetToolTip(button, says + "\nClique para abrir · arraste para mudar de lugar · botão direito volta ao canto · oculte na engrenagem → Assistente");
         PlaceFloatButton();
         button.Invalidate();
+        // A message the circle cannot say by itself (the chat did not open, the window is too small) shows for a moment.
+        if (text is not null && changed && button.Visible && button.IsHandleCreated)
+        {
+            var width = TextRenderer.MeasureText(text, SystemFonts.StatusFont).Width + (int)(16 * _s);
+            _floatTip.Show(text, button, Math.Min(0, button.Width - width), -(int)(30 * _s), 4000);
+        }
     }
+
+    /// <summary>The round button's size on this screen.</summary>
+    private int FloatButtonSize => (int)(46 * _s);
 
     private void PlaceFloatButton()
     {
         if (_floatButton is not { } button) return;
-        var height = (int)(40 * _s);
-        var width = FloatButton.WidthFor(button.Text, height);
-        var margin = (int)(16 * _s);
-        var right = (int)(28 * _s);
+        var height = FloatButtonSize;
+        var width = height;
+        var margin = (int)(14 * _s);
+        var right = (int)(18 * _s);   // clear of the page's scrollbar
         var place = new Point(_host.ClientSize.Width - width - right, _host.ClientSize.Height - height - margin);
         if (_settings.FloatButtonX is { } fx && _settings.FloatButtonY is { } fy && double.IsFinite(fx) && double.IsFinite(fy))
         {
@@ -336,21 +396,11 @@ internal sealed partial class CentralForm
         button.Bounds = new Rectangle(place.X, place.Y, width, height);
     }
 
-    /// <summary>The corner button as it shows, over a given background (for the checks).</summary>
-    internal static Bitmap FloatButtonImage(string text, int height, Color accent, bool hover, bool focused) =>
-        FloatButton.Draw(text, new Size(FloatButton.WidthFor(text, height), height), accent, hover, focused);
+    /// <summary>The round button as it shows, with its transparency (for the checks and the preview).</summary>
+    internal static Bitmap FloatButtonImage(int size, Color accent, Color? badge, bool hover, bool focused) =>
+        FloatButton.Draw(new Size(size, size), accent, badge, hover, focused);
     /// <summary>The button blends with the page through its own transparency, with no window cut.</summary>
     internal bool FloatButtonSmooth => _floatButton is { Smooth: true, Region: null };
-
-    private static GraphicsPath Pill(RectangleF r)
-    {
-        var path = new GraphicsPath();
-        var d = Math.Max(1f, Math.Min(r.Width, r.Height));
-        path.AddArc(r.X, r.Y, d, d, 90, 180);
-        path.AddArc(r.Right - d, r.Y, d, d, 270, 180);
-        path.CloseFigure();
-        return path;
-    }
 
     private static GraphicsPath Rounded(Rectangle r, int radius)
     {
@@ -404,7 +454,8 @@ internal sealed partial class CentralForm
         }
     }
 
-    /// <summary>The minimized chat: a round button over the browser with the chat's name; it can be dragged out of the way.</summary>
+    /// <summary>The minimized chat: a small circle over the browser with Epo's face, in the colour of the chat's AI; it
+    /// can be dragged out of the way.</summary>
     private sealed class FloatButton : Control
     {
         private bool _hover, _down, _moved;
@@ -414,6 +465,9 @@ internal sealed partial class CentralForm
         public event Action? Reset;
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public Color Accent { get; set; } = Theme.Orange;
+        /// <summary>The dot on the circle: amber when the AI asks for something, green while it works; null: none.</summary>
+        [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+        public Color? Badge { get; set; }
 
         public FloatButton()
         {
@@ -424,18 +478,6 @@ internal sealed partial class CentralForm
             AccessibleRole = AccessibleRole.PushButton;
             AccessibleName = "Abrir o chat sobre o navegador";
         }
-
-        // The letters come from the button's own height, never from Control.Font: WinForms scales that one again when
-        // the window changes screens, and the name was cut to "Falar co..." at 150%.
-        private const TextFormatFlags TextFlags = TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
-        private static Font FontFor(int height) => Theme.Font("mono", 11f * height / 40f);
-        internal static int TextWidth(string text, int height) => TextRenderer.MeasureText(text, FontFor(height), new Size(int.MaxValue, height), TextFlags).Width;
-        internal static Rectangle TextArea(int width, int height)
-        {
-            var s = height / 40f;
-            return new Rectangle((int)(38 * s), 0, width - (int)(46 * s), height);
-        }
-        internal static int WidthFor(string text, int height) => TextWidth(text, height) + (int)Math.Ceiling(54 * height / 40f);
 
         protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
@@ -524,7 +566,7 @@ internal sealed partial class CentralForm
         private void Present()
         {
             if (_cut || !IsHandleCreated || IsDisposed || Width < 2 || Height < 2) return;
-            using var image = Draw(Text, Size, Accent, _hover, Focused);
+            using var image = Draw(Size, Accent, Badge, _hover, Focused);
             if (Smooth = Layer(image)) return;
             _cut = true;
             Cut();
@@ -534,7 +576,8 @@ internal sealed partial class CentralForm
         private void Cut()
         {
             var old = Region;
-            using var path = Pill(new RectangleF(0, 0, Width, Height));
+            using var path = new GraphicsPath();
+            path.AddEllipse(0, 0, Width, Height);
             Region = new Region(path);
             old?.Dispose();
         }
@@ -577,52 +620,92 @@ internal sealed partial class CentralForm
         protected override void OnPaintBackground(PaintEventArgs e) { }
         protected override void OnPaint(PaintEventArgs e)
         {
-            using var image = Draw(Text, Size, Accent, _hover, Focused);
+            using var image = Draw(Size, Accent, Badge, _hover, Focused);
             e.Graphics.Clear(_cut ? Accent : Parent?.BackColor ?? Theme.Bg);
             e.Graphics.DrawImageUnscaled(image, 0, 0);
         }
 
-        /// <summary>The whole button with its transparency: the accent's pill and, inside it, the dark one — both edges smooth.</summary>
-        internal static Bitmap Draw(string text, Size size, Color accent, bool hover, bool focused)
+        // Epo robot colours.
+        internal static readonly Color EpoFrame = Color.FromArgb(255, 196, 73), EpoFrameLight = Color.FromArgb(255, 224, 139),
+            EpoFrameDark = Color.FromArgb(214, 150, 46), EpoScreen = Color.FromArgb(23, 36, 46), EpoEye = Color.FromArgb(133, 228, 241),
+            EpoEar = Color.FromArgb(99, 117, 130);
+
+        private static Color Mix(Color a, Color b, float t) =>
+            Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
+
+        private static GraphicsPath Box(RectangleF r, float radius)
         {
-            var (w, h) = (Math.Max(2, size.Width), Math.Max(2, size.Height));
-            var s = h / 40f;
-            // Drawn opaque first: the letters come out as sharp as in any other control.
-            using var face = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppRgb);
-            using (var g = Graphics.FromImage(face))
+            var path = new GraphicsPath();
+            var d = Math.Max(0.5f, Math.Min(radius * 2, Math.Min(r.Width, r.Height)));
+            path.AddArc(r.X, r.Y, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        /// <summary>The whole button with its transparency: a circle in the AI's colour with Epo's face (yellow frame, dark
+        /// screen, two cyan eyes, the antenna) and, when there is news, a dot at the top right. All edges smooth.</summary>
+        internal static Bitmap Draw(Size size, Color accent, Color? badge, bool hover, bool focused)
+        {
+            var d = Math.Max(2, Math.Min(size.Width, size.Height));
+            var s = d / 46f;
+            var image = new Bitmap(d, d, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using var g = Graphics.FromImage(image);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            var circle = new RectangleF(0.5f, 0.5f, d - 1f, d - 1f);
+            using (var fill = new LinearGradientBrush(new RectangleF(0, 0, d, d), Mix(accent, Color.White, hover ? .30f : .16f), Mix(accent, Color.Black, .14f), 90f))
+                g.FillEllipse(fill, circle);
+            using (var rim = new Pen(Color.FromArgb(70, 255, 255, 255), Math.Max(1f, s)))
+                g.DrawEllipse(rim, RectangleF.Inflate(circle, -0.8f * s, -0.8f * s));
+            if (focused)
+                using (var ring = new Pen(Color.FromArgb(240, 255, 255, 255), Math.Max(2f, 2.2f * s)))
+                    g.DrawEllipse(ring, RectangleF.Inflate(circle, -1.6f * s, -1.6f * s));
+
+            // Epo's face, a little below the middle so the antenna fits.
+            var (fw, fh) = (27f * s, 19.5f * s);
+            var (fx, fy) = ((d - fw) / 2f, (d - fh) / 2f + 2.6f * s);
+            using (var shadow = new SolidBrush(Color.FromArgb(70, 0, 0, 0)))
+            using (var path = Box(new RectangleF(fx, fy + 1.4f * s, fw, fh), 5f * s))
+                g.FillPath(shadow, path);
+            using (var ear = new SolidBrush(EpoEar))
             {
-                g.Clear(accent);
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                var line = Math.Max(2f, (float)Math.Round((focused ? 3f : 1.75f) * s));   // whole pixels: the straight sides stay sharp
-                using (var fill = new SolidBrush(hover ? Theme.Skin(Color.FromArgb(24, 34, 62)) : Theme.Skin(Color.FromArgb(14, 21, 42))))
-                using (var inside = Pill(new RectangleF(line, line, w - 2 * line, h - 2 * line)))
-                    g.FillPath(fill, inside);
-                // A speech bubble, then the chat's name.
-                using (var brush = new SolidBrush(accent))
-                using (var bubble = new GraphicsPath(FillMode.Winding))
-                {
-                    var (x, y, bw, bh, d) = (15 * s, 12 * s, 17 * s, 13 * s, 8 * s);
-                    bubble.AddArc(x, y, d, d, 180, 90);
-                    bubble.AddArc(x + bw - d, y, d, d, 270, 90);
-                    bubble.AddArc(x + bw - d, y + bh - d, d, d, 0, 90);
-                    bubble.AddLine(x + 8 * s, y + bh, x + 3 * s, y + bh + 4.5f * s);
-                    bubble.AddLine(x + 3 * s, y + bh + 4.5f * s, x + 3 * s, y + bh - 0.5f * s);
-                    bubble.AddArc(x, y + bh - d, d, d, 115, 65);
-                    bubble.CloseFigure();
-                    g.FillPath(brush, bubble);
-                }
-                g.PixelOffsetMode = PixelOffsetMode.Default;
-                TextRenderer.DrawText(g, text, FontFor(h), TextArea(w, h), Theme.Text, TextFlags | TextFormatFlags.EndEllipsis);
+                using (var left = Box(new RectangleF(fx - 2.6f * s, fy + fh * .28f, 3.4f * s, fh * .44f), 1.2f * s)) g.FillPath(ear, left);
+                using (var right = Box(new RectangleF(fx + fw - 0.8f * s, fy + fh * .28f, 3.4f * s, fh * .44f), 1.2f * s)) g.FillPath(ear, right);
             }
-            var image = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
-            using (var g = Graphics.FromImage(image))
+            using (var stem = new Pen(EpoEar, Math.Max(1f, 1.6f * s)))
+                g.DrawLine(stem, fx + fw * .72f, fy + 0.5f * s, fx + fw * .72f, fy - 4.2f * s);
+            using (var tip = new SolidBrush(EpoEye))
+                g.FillEllipse(tip, fx + fw * .72f - 2.1f * s, fy - 7.4f * s, 4.2f * s, 4.2f * s);
+            var frame = new RectangleF(fx, fy, fw, fh);
+            using (var brush = new LinearGradientBrush(frame, EpoFrameLight, EpoFrameDark, 90f))
+            using (var path = Box(frame, 5f * s))
             {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-                using var brush = new TextureBrush(face);
-                using var outside = Pill(new RectangleF(0, 0, w, h));
-                g.FillPath(brush, outside);
+                g.FillPath(brush, path);
+                using var edge = new Pen(Color.FromArgb(110, 60, 30, 0), Math.Max(1f, 0.9f * s));
+                g.DrawPath(edge, path);
+            }
+            var screen = RectangleF.Inflate(frame, -3.2f * s, -3.2f * s);
+            using (var dark = new SolidBrush(EpoScreen))
+            using (var path = Box(screen, 2.6f * s))
+                g.FillPath(dark, path);
+            using (var eye = new SolidBrush(EpoEye))
+            {
+                var (ew, eh, gap) = (3.2f * s, 6f * s, 5.4f * s);
+                var ey = screen.Y + (screen.Height - eh) / 2f;
+                var cx = screen.X + screen.Width / 2f;
+                using (var a = Box(new RectangleF(cx - gap / 2f - ew, ey, ew, eh), 1.4f * s)) g.FillPath(eye, a);
+                using (var b = Box(new RectangleF(cx + gap / 2f, ey, ew, eh), 1.4f * s)) g.FillPath(eye, b);
+            }
+
+            if (badge is { } dot)
+            {
+                var r = 11f * s;
+                var at = new RectangleF(d - r - 0.6f * s, 0.6f * s, r, r);
+                using (var ring = new SolidBrush(Color.FromArgb(14, 21, 32))) g.FillEllipse(ring, RectangleF.Inflate(at, 0.4f * s, 0.4f * s));
+                using (var fill = new SolidBrush(dot)) g.FillEllipse(fill, RectangleF.Inflate(at, -2f * s, -2f * s));
             }
             return image;
         }

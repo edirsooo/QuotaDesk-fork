@@ -12,8 +12,15 @@ namespace AIUsageMonitor;
 /// </summary>
 internal class DarkForm : Form
 {
-    public static readonly Color Surface = Theme.Skin(Color.FromArgb(12, 14, 24));
-    public static readonly Color Edge = Theme.Skin(Color.FromArgb(52, 62, 90));
+    public static Color Surface => Theme.Modern ? Theme.ModernBg : Color.FromArgb(12, 14, 24);
+    public static Color Edge => Theme.Modern ? Theme.ModernEdge : Color.FromArgb(52, 62, 90);
+
+    internal virtual void RefreshChrome()
+    {
+        BackColor = Surface;
+        ForeColor = Theme.Text;
+        Invalidate(true);
+    }
     protected TitleBar Bar { get; }
 
     protected DarkForm(string title)
@@ -376,11 +383,11 @@ internal sealed class DarkCheckBox : CheckBox
         var line = TextRenderer.MeasureText(g, "Ag", Font, Size.Empty, TextFormatFlags.NoPadding).Height;
         var side = Math.Max(12, (int)Math.Round(line * 0.82f));
         var box = new RectangleF(0.5f, (Height - side) / 2 + 0.5f, side - 1, side - 1);
-        var ink = Enabled ? Color.FromArgb(0, 200, 220) : Color.FromArgb(70, 78, 104);
+        var ink = Enabled ? (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220)) : Color.FromArgb(70, 78, 104);
         using (var path = Theme.Rounded(box, side * 0.18f))
         {
-            using (var fill = new SolidBrush(Checked ? ink : Color.FromArgb(22, 25, 40))) g.FillPath(fill, path);
-            using (var edge = new Pen(Checked ? ink : Focused ? Color.FromArgb(0, 200, 220) : Color.FromArgb(96, 106, 138))) g.DrawPath(edge, path);
+            using (var fill = new SolidBrush(Checked ? ink : Theme.Skin(Color.FromArgb(22, 25, 40)))) g.FillPath(fill, path);
+            using (var edge = new Pen(Checked ? ink : Focused ? (Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220)) : Color.FromArgb(96, 106, 138))) g.DrawPath(edge, path);
         }
         if (Checked)
             using (var tick = new Pen(Color.FromArgb(8, 16, 22), Math.Max(1.6f, side * 0.13f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
@@ -417,7 +424,7 @@ internal sealed class DarkComboBox : ComboBox
         using (var back = new SolidBrush(BackColor)) g.FillRectangle(back, area);
         // The flat frame of Windows is three lines, one of them in the text's colour.
         using (var inner = new Pen(BackColor)) { g.DrawRectangle(inner, 1, 1, Width - 3, Height - 3); g.DrawRectangle(inner, 2, 2, Width - 5, Height - 5); }
-        using (var edge = new Pen(Focused ? Color.FromArgb(96, 106, 138) : Color.FromArgb(44, 52, 76))) g.DrawRectangle(edge, 0, 0, Width - 1, Height - 1);
+        using (var edge = new Pen(Theme.Modern ? (Focused ? Theme.ModernAccent : Theme.ModernEdge) : Focused ? Color.FromArgb(96, 106, 138) : Color.FromArgb(44, 52, 76))) g.DrawRectangle(edge, 0, 0, Width - 1, Height - 1);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         var (cx, cy, r) = (area.X + area.Width / 2f, Height / 2f, arrow * 0.24f);
         using var ink = new SolidBrush(Enabled ? Theme.TextDim : Theme.TextFaint);

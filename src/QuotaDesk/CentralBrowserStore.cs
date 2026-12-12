@@ -43,10 +43,20 @@ internal sealed class CentralBrowserStore
         {
             _bookmarksPath = Path.Combine(directory!, "central-favoritos.json");
             _historyPath = Path.Combine(directory!, "central-historico.json");
-            LoadList(_bookmarksPath, _bookmarks, b => b is { Url: { Length: > 0 } } && NormalizeUrl(b.Url) is not null);
-            LoadList(_historyPath, _history, h => h is { Url: { Length: > 0 } } && SanitizeForHistory(h.Url) is not null);
+            _bookmarksWritable = LoadList(_bookmarksPath, _bookmarks, b => b is { Url: { Length: > 0 } } && NormalizeUrl(b.Url) is not null, out var bookmarksNote);
+            _historyWritable = LoadList(_historyPath, _history, h => h is { Url: { Length: > 0 } } && SanitizeForHistory(h.Url) is not null, out var historyNote);
+            LoadProblem = bookmarksNote is null && historyNote is null ? null
+                : string.Join(" ", new[] { bookmarksNote is null ? null : "Favoritos: " + bookmarksNote, historyNote is null ? null : "Histórico: " + historyNote }.Where(n => n is not null));
         }
     }
+
+    // a list that could not be read is never saved over (a locked or broken file used to be replaced by an
+    // empty list on the next visit). A broken file is first copied aside as "<nome>.quebrado-AAAAMMDD-HHmmss.json".
+    private readonly bool _bookmarksWritable = true;
+    private readonly bool _historyWritable = true;
+
+    /// <summary>Short note for the Favoritos e histórico window when a list could not be read; null when all is fine.</summary>
+    internal string? LoadProblem { get; }
 
     internal IReadOnlyList<BrowserBookmark> Bookmarks => _bookmarks;
     internal IReadOnlyList<BrowserHistoryEntry> History => _history;
@@ -266,20 +276,78 @@ internal sealed class CentralBrowserStore
         return Uri.TryCreate(url, UriKind.Absolute, out var u) && string.Equals(title, u.Host, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static void LoadList<T>(string path, List<T> target, Func<T, bool> valid)
+    /// <summary>
+    /// True when the file may be saved over: it was read, it does not exist, or it was broken and a copy was kept aside.
+    /// A file that could not be opened (locked by a backup or antivirus) stays untouched for the whole session.
+    /// </summary>
+    private static bool LoadList<T>(string path, List<T> target, Func<T, bool> valid, out string? note)
     {
+        note = null;
         try
         {
-            if (!File.Exists(path)) return;
+            if (!File.Exists(path)) return true;
             var items = JsonSerializer.Deserialize<List<T>>(File.ReadAllText(path));
-            if (items is null) return;
+            if (items is null) return true;
             foreach (var item in items) if (valid(item)) target.Add(item);
+            return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        catch (JsonException)
+        {
+            var aside = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + ".quebrado-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
+            try
+            {
+                File.Copy(path, aside, overwrite: false);
+                // Revisão the broken file becomes an empty list right away, or every start of the Central
+                // (with no new bookmark saved in between) kept one more ".quebrado" copy of the same file.
+                try { File.WriteAllText(path, "[]"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                note ="o arquivo estava danificado; uma cópia ficou em " + Path.GetFileName(aside) + ".";
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                note = "o arquivo está danificado e não deu para guardar uma cópia; nada será gravado por cima.";
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            note = "o arquivo está em uso por outro programa; nada será gravado por cima até reabrir a Central.";
+            return false;
+        }
     }
 
-    private void SaveBookmarks() => WriteAtomic(_bookmarksPath, _bookmarks);
-    private void SaveHistory() => WriteAtomic(_historyPath, _history);
+    private void SaveBookmarks() { if (_bookmarksWritable) WriteAtomic(_bookmarksPath, _bookmarks); }
+    private void SaveHistory() { if (_historyWritable) WriteAtomic(_historyPath, _history); }
+
+    /// <summary>--selftest-navegador: a broken or locked list is never replaced by an empty one.</summary>
+    internal static IEnumerable<(string Name, bool Ok)> SelfTestBrokenFiles(string folder)
+    {
+        var broken = Directory.CreateDirectory(Path.Combine(folder, "lista-quebrada")).FullName;
+        var bookmarks = Path.Combine(broken, "central-favoritos.json");
+        const string bad = "[{\"Url\":\"https://exemplo.com/\",\"Title\":\"Ex";
+        File.WriteAllText(bookmarks, bad);
+        var store = new CentralBrowserStore(broken, persist: true);
+        store.AddOrUpdateBookmark("https://example.org/", "Novo");
+        yield return ("favoritos danificados: cópia .quebrado guardada", Directory.GetFiles(broken, "central-favoritos.quebrado-*.json").Any(f => File.ReadAllText(f) == bad));
+        yield return ("favoritos danificados: aviso curto", store.LoadProblem?.StartsWith("Favoritos:", StringComparison.Ordinal) == true);
+        var idle = Directory.CreateDirectory(Path.Combine(folder, "lista-quebrada-sem-uso-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        File.WriteAllText(Path.Combine(idle, "central-favoritos.json"), bad);
+        _ = new CentralBrowserStore(idle, persist: true);   // opened and closed without saving anything
+        var again = new CentralBrowserStore(idle, persist: true);
+        yield return ("favoritos danificados: reabrir sem salvar não cria outra cópia", again.LoadProblem is null && Directory.GetFiles(idle, "central-favoritos.quebrado-*.json").Length == 1);
+
+        var locked = Directory.CreateDirectory(Path.Combine(folder, "lista-travada")).FullName;
+        var history = Path.Combine(locked, "central-historico.json");
+        const string good = "[{\"Url\":\"https://exemplo.com/\",\"Title\":\"Exemplo\",\"VisitedAt\":\"2026-12-01T10:00:00+00:00\",\"VisitCount\":3}]";
+        File.WriteAllText(history, good);
+        CentralBrowserStore lockedStore;
+        using (new FileStream(history, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            lockedStore = new CentralBrowserStore(locked, persist: true);
+        lockedStore.RecordVisit("https://example.org/pagina", "Página");
+        yield return ("histórico travado: arquivo original intacto depois de navegar", File.ReadAllText(history) == good);
+        yield return ("histórico travado: aviso curto", lockedStore.LoadProblem?.StartsWith("Histórico:", StringComparison.Ordinal) == true);
+        yield return ("histórico destravado volta a ser lido", new CentralBrowserStore(locked, persist: true).History.Count == 1);
+    }
 
     private void WriteAtomic<T>(string? path, T payload)
     {
@@ -324,11 +392,12 @@ internal sealed class BrowserLibraryForm : DarkForm
         _historyMode = initialHistory;
         AllowMinimize();
         KeyPreview = true;
-        Size = new Size(860, 560);
-        MinimumSize = new Size(640, 420);
         StartPosition = FormStartPosition.CenterParent;
 
         var s = _scale = DeviceDpi / 96f;
+        // the window grows with the screen scale like its columns, fonts and buttons (it stayed 860x560 at 150%).
+        Size = new Size((int)(860 * s), (int)(560 * s));
+        MinimumSize = new Size((int)(640 * s), (int)(420 * s));
         var root = new Panel { Dock = DockStyle.Fill, BackColor = Surface, Padding = new Padding((int)(14 * s)) };
         Controls.Add(root);
         root.BringToFront();
@@ -382,14 +451,14 @@ internal sealed class BrowserLibraryForm : DarkForm
         };
         _list.DrawItem += (_, e) =>
         {
-            var backColor = e.Item.Selected ? Theme.Skin(Color.FromArgb(34, 52, 78)) : _list.BackColor;
+            var backColor = e.Item.Selected ? Theme.Modern ? Theme.ModernSelected : Theme.Skin(Color.FromArgb(34, 52, 78)) : _list.BackColor;
             using var fill = new SolidBrush(backColor);
             e.Graphics.FillRectangle(fill, e.Bounds);
         };
         _list.DrawSubItem += (_, e) =>
         {
             if (e.Item is null || e.SubItem is null) return;
-            var backColor = e.Item.Selected ? Theme.Skin(Color.FromArgb(34, 52, 78)) : _list.BackColor;
+            var backColor = e.Item.Selected ? Theme.Modern ? Theme.ModernSelected : Theme.Skin(Color.FromArgb(34, 52, 78)) : _list.BackColor;
             using var fill = new SolidBrush(backColor);
             e.Graphics.FillRectangle(fill, e.Bounds);
             var foreColor = e.ColumnIndex == 0 ? Theme.Text : Theme.TextDim;
@@ -412,6 +481,12 @@ internal sealed class BrowserLibraryForm : DarkForm
         _empty.BringToFront();
 
         root.Controls.Add(listHost);
+        if (_store.LoadProblem is { } problem)
+            root.Controls.Add(new Label
+            {
+                Dock = DockStyle.Top, AutoSize = false, Height = (int)(30 * s), Text = problem, ForeColor = Theme.Amber,
+                BackColor = Surface, Font = Theme.Font("mono", 11f * s), TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true
+            });
         root.Controls.Add(topBar);
         root.Controls.Add(_bottomBar);
         listHost.BringToFront();
@@ -473,10 +548,32 @@ internal sealed class BrowserLibraryForm : DarkForm
         BeginInvoke(RefreshItems);
     }
 
+    internal override void RefreshChrome()
+    {
+        base.RefreshChrome();
+        _bottomBar.BackColor = Surface;
+        if (_bottomBar.Parent is { } root)
+        {
+            root.BackColor = Surface;
+            foreach (Control c in root.Controls) c.BackColor = Surface;
+        }
+        if (_list.Parent is { } host) host.BackColor = Theme.Skin(Color.FromArgb(14, 18, 30));
+        _search.BackColor = Theme.Skin(Color.FromArgb(18, 22, 36));
+        _list.BackColor = Theme.Skin(Color.FromArgb(15, 19, 32));
+        _list.ForeColor = _search.ForeColor = Theme.Text;
+        _list.Font = _search.Font = Theme.Font("mono", 12f * _scale);
+        _empty.Font = Theme.Font("mono", 12.5f * _scale);
+        _empty.ForeColor = Theme.TextDim;
+        _bookmarksTab.BackColor = Theme.Skin(_historyMode ? Color.FromArgb(22, 25, 40) : Color.FromArgb(30, 56, 76));
+        _historyTab.BackColor = Theme.Skin(!_historyMode ? Color.FromArgb(22, 25, 40) : Color.FromArgb(30, 56, 76));
+    }
+
     internal void SwitchMode(bool history)
     {
         _historyMode = history;
         Text = history ? "QuotaDesk · Histórico" : "QuotaDesk · Favoritos";
+        _bookmarksTab.Highlighted = !history;
+        _historyTab.Highlighted = history;
         _bookmarksTab.BackColor = !history ? Theme.Skin(Color.FromArgb(30, 56, 76)) : Theme.Skin(Color.FromArgb(22, 25, 40));
         _historyTab.BackColor = history ? Theme.Skin(Color.FromArgb(30, 56, 76)) : Theme.Skin(Color.FromArgb(22, 25, 40));
         _editBtn.Visible = !history;

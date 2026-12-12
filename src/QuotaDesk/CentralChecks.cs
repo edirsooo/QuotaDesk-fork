@@ -536,7 +536,7 @@ internal static class CentralChecks
                 await Task.Delay(1800);
                 var onSite = form.FooterBounds;
                 Save($"{tag}-{where}-2-site");
-                Check($"{tag} {where}: botão \"Falar com a IA\" inteiro", form.FloatButtonShown && form.FloatButtonTextFits);
+                Check($"{tag} {where}: botão redondo do chat inteiro na área", form.FloatButtonShown && form.FloatButtonInside);
                 if (position == "right") Check($"{tag} direita: a coluna não muda de largura entre T3 e site ({onT3.Width}/{onSite.Width})", onT3.Width == onSite.Width);
             }
             foreach (var modern in new[] { false, true })
@@ -835,6 +835,11 @@ internal static class CentralChecks
                 Check($"{shape}, embaixo: só os cartões ocupam menos que os personagens ({rooms.Size} → {only.Size})", only.Height < rooms.Height);
             }
         }
+        // "Automático" follows the shape of the monitor the window is on.
+        form.SetCardsPosition("auto");
+        await Settle();
+        var expected = CentralSettings.CardsFor(System.Windows.Forms.Screen.FromControl(form).Bounds);
+        Check($"automático: segue a tela onde a janela está ({expected})", form.EffectiveCardsPosition == expected && form.CardsOnRight == (expected == "right"));
         form.SetCardsPosition("bottom");
         form.Bounds = portrait;
         await Settle();
@@ -879,11 +884,11 @@ internal static class CentralChecks
             Check("menu Escritório: rodapé com as três opções e a de agora marcada", Find(menu, "Só os cartões")?.Checked == true &&
                 Find(menu, "Personagens e cartões")?.Checked == false && Find(menu, "Esconder o rodapé")?.Checked == false);
             Check("menu Escritório: sem elenco enquanto só os cartões aparecem", !texts.Any(t => t.StartsWith("Elenco", StringComparison.Ordinal)));
-            Check("menu: navegador, atalhos e todas as configurações", Find(menu, "A IA pode controlar este site") is not null &&
+            Check("menu: navegador, atalhos e todas as configurações", Find(menu, "Assistente")?.DropDownItems.OfType<ToolStripMenuItem>().Any(i => i.Text == "A IA pode controlar este site") == true &&
                 texts.Contains("Atalhos do teclado…") && texts.Contains("Todas as configurações…"));
             Check("menu: música num submenu", texts.Any(t => t.StartsWith("Música", StringComparison.Ordinal)));
             var places = Find(menu, "Posição dos cartões")!.DropDownItems.OfType<ToolStripMenuItem>().ToList();
-            Check("menu: posição dos cartões, embaixo marcada", places.Select(i => i.Text).SequenceEqual(["Embaixo", "À direita"]) && places[0].Checked && !places[1].Checked);
+            Check("menu: posição dos cartões, embaixo marcada", places.Select(i => i.Text).SequenceEqual(["Automático (pela tela)", "Embaixo", "À direita"]) && !places[0].Checked && places[1].Checked && !places[2].Checked);
             var visible = Find(menu, "Cartões visíveis")!;
             var checks = visible.DropDownItems.OfType<ToolStripMenuItem>().ToList();
             Check($"menu: os seis cartões e restaurar padrão ({string.Join(", ", checks.Select(i => i.Text))})", checks.Count == 7 && checks.Take(6).All(i => i.Checked) && checks[6].Text == "Restaurar padrão");
@@ -2895,8 +2900,21 @@ internal static class CentralChecks
         var report = new StringBuilder();
         var failed = 0; var total = 0;
         void Check(string name, bool ok) { total++; if (!ok) failed++; report.AppendLine((ok ? "ok   " : "FAIL ") + name); }
+        foreach (var page in new[] { "chat.html", "arsenal.html" })
+        {
+            var html = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "central", page)).ReplaceLineEndings("\n");
+            var scripts = System.Text.RegularExpressions.Regex.Matches(html, @"<script>(.*?)</script>",
+                System.Text.RegularExpressions.RegexOptions.Singleline);
+            var policy = System.Text.RegularExpressions.Regex.Match(html, @"script-src ([^;]+);").Groups[1].Value;
+            Check($"CSP de {page} autoriza apenas scripts locais e blocos identificados", scripts.Count > 0
+                && !policy.Contains("'unsafe-inline'") && policy.StartsWith("'self' ", StringComparison.Ordinal)
+                && scripts.All(script => policy.Contains("'sha256-" + Convert.ToBase64String(
+                    System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(script.Groups[1].Value))) + "'")));
+        }
 
         foreach (var (name, ok) in CentralT3Checks.Run()) Check(name, ok);   // T3 Code discovery, phase 0
+        foreach (var (name, ok) in T3Update.Checks()) Check(name, ok);   // update notice of the T3
+        foreach (var (name, ok) in CentralForm.BarToolChecks()) Check(name, ok);   // editable top bar
         foreach (var (name, ok) in CentralOrcaChecks.Run()) Check(name, ok);   // Orca's tab
         var cards = new StringBuilder();
         CardsChecks.Run(cards);   // card order, hiding, dragging, position and the corner button
@@ -3312,6 +3330,11 @@ internal static class CentralChecks
             }
             finally { CentralLibrary.FailNoteForTests = false; CentralLibrary.FailNoteAfterCallsForTests = 0; }
             var binConv = Path.Combine(library, "vai-lixeira-win.jsonl");
+            var logProbe = Path.Combine(library, "rotacao-teste.log");
+            File.WriteAllText(logProbe, new string('a', 512 * 1024));
+            BoundedLog.Append(logProbe, "novo");
+            Check("Diagnóstico: preserva a geração anterior e inicia um log pequeno",
+                File.Exists(logProbe + ".1") && File.ReadAllText(logProbe).TrimEnd() == "novo");
             File.WriteAllText(binConv, "{\"t\":\"win\"}\n");
             CentralLibrary.ForceRecycleBinForTests = true;
             try
@@ -4059,11 +4082,14 @@ internal static class CentralChecks
             Check("navegador: a aba de teste chegou ao site local", await Until(() =>
                 CentralForm.SiteOriginOf(webTab) == expectedOrigin && !webTab.Loading, 120));
             var allowedBefore = form.CurrentSiteAllowed;
-            form.ToggleSite();
+            using var quick = form.Strip.BuildQuickSettings();
+            var assistant = quick.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Assistente");
+            var permission = assistant.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == "A IA pode controlar este site");
+            permission.PerformClick();
             var allowedAfter = form.CurrentSiteAllowed;
-            form.ToggleSite();
-            Check("consentimento IA: switch visível no endereço alterna permissão do site",
-                CentralForm.IsSite(webTab) && form.Strip.HasNavPartForTests("ai") && allowedAfter != allowedBefore
+            permission.PerformClick();
+            Check("consentimento IA: permissão por site em Assistente, sem interruptor na barra",
+                CentralForm.IsSite(webTab) && !form.Strip.HasNavPartForTests("ai") && allowedAfter != allowedBefore
                 && form.CurrentSiteAllowed == allowedBefore);
 
             // 4. Tab "Fechar" context menu + outside click + WebView2 focus dismissal + KeepWhileChoosing preserved.

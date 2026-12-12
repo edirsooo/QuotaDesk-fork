@@ -14,8 +14,8 @@ internal static class AppMenu
 {
     internal sealed record Palette(Color Back, Color Border, Color Text, Color TextDim, Color Hover, Color Accent, Color OnAccent);
 
-    internal static readonly Palette Modern = new(Color.FromArgb(38, 41, 45), Color.FromArgb(77, 82, 90), Color.FromArgb(241, 240, 238),
-        Color.FromArgb(190, 194, 201), Color.FromArgb(60, 65, 72), Color.FromArgb(139, 198, 255), Color.FromArgb(20, 24, 30));
+    internal static Palette Modern => new(Theme.ModernCard, Theme.ModernEdge, Theme.ModernText,
+        Theme.ModernDim, Theme.ModernSelected, Theme.ModernAccent, Theme.ModernBg);
     internal static readonly Palette Office = new(Color.FromArgb(32, 38, 54), Color.FromArgb(66, 80, 112), Color.FromArgb(236, 240, 255),
         Color.FromArgb(178, 188, 214), Color.FromArgb(47, 58, 78), Color.FromArgb(104, 224, 235), Color.FromArgb(10, 24, 32));
 
@@ -56,6 +56,16 @@ internal static class AppMenu
         drop.ImageScalingSize = new Size(Px(18, scale), Px(18, scale));
         drop.MinimumSize = new Size(Px(220, scale), 0);
         drop.Tag = scale;
+        item.DropDownOpening += (_, _) =>
+        {
+            if (item.Owner is not { } owner) return;
+            var bounds = owner.RectangleToScreen(item.Bounds);
+            var area = Screen.FromRectangle(bounds).WorkingArea;
+            var roomRight = area.Right - bounds.Right;
+            var roomLeft = bounds.Left - area.Left;
+            item.DropDownDirection = roomRight < drop.PreferredSize.Width && roomLeft > roomRight
+                ? ToolStripDropDownDirection.Left : ToolStripDropDownDirection.Right;
+        };
         Round(drop);
         return item;
     }
@@ -108,8 +118,16 @@ internal static class AppMenu
 
     private static readonly Dictionary<(Mark, bool, int, bool), Bitmap> Glyphs = [];
 
+    private static ModernPalette? _glyphPalette;
+
     private static Bitmap Glyph(Mark mark, bool on, int size)
     {
+        if (_glyphPalette != Theme.Palette)
+        {
+            foreach (var bitmap in Glyphs.Values) bitmap.Dispose();
+            Glyphs.Clear();
+            _glyphPalette = Theme.Palette;
+        }
         var key = (mark, on, size, Theme.Modern);
         if (Glyphs.TryGetValue(key, out var cached)) return cached;
         var p = Colors;
@@ -494,6 +512,12 @@ internal static class AppMenu
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
+            if (e.Item is ToolStripMenuItem)
+            {
+                var text = e.TextRectangle;
+                text.Y = (e.Item.Height - text.Height) / 2;
+                e.TextRectangle = text;
+            }
             e.TextColor = !e.Item.Enabled ? Color.FromArgb(130, Colors.TextDim) : e.Item.Selected && e.Item is ToolStripMenuItem ? Colors.Text : e.Item.ForeColor;
             base.OnRenderItemText(e);
             // The check or round mark, in the margin, on the same line as the text (an image sat a few pixels lower).

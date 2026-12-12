@@ -220,6 +220,20 @@ internal static class ExtrasChecks
             Check("atualização: fechada, solta", AutoUpdater.InputWindow([typed]) is null);
         }
         Check("troca da versão espera o app fechar sem prazo (a limpeza pode estar devolvendo arquivos)", AutoUpdater.SwapScript.Contains("Wait-Process -Id $Wait") && !AutoUpdater.SwapScript.Contains("-Timeout"));
+        var swap = AutoUpdater.SwapStartInfo(@"C:\Teste & validação\QuotaDesk", @"C:\Teste & validação\Nova");
+        Check("atualização executa código embutido, com caminhos separados", swap.ArgumentList.Contains("-EncodedCommand")
+            && !swap.ArgumentList.Contains("-File") && swap.Environment["QD_SWAP_DEST"] == @"C:\Teste & validação\QuotaDesk");
+        var updateLocal = new System.Net.IPEndPoint(System.Net.IPAddress.Parse("192.168.1.7"), 8790);
+        bool FeedHost(params string[] hosts) => PhoneServer.UpdateHostAllowed(["GET /update/manifest.json HTTP/1.1", .. hosts], updateLocal, "EXEMPLO", "casa");
+        Check("feed aceita o IP, nome e porta locais", FeedHost("Host: 192.168.1.7:8790") && FeedHost("Host: exemplo.casa:8790"));
+        Check("feed exige um único Host local na porta certa", !FeedHost() && !FeedHost("Host: fora.casa:8790")
+            && !FeedHost("Host: EXEMPLO:8791") && !FeedHost("Host: EXEMPLO:8790", "Host: EXEMPLO:8790"));
+        bool FeedPeer(string local, string peer, string mask, bool tailnet = false) => PhoneServer.UpdatePeerAllowed(
+            System.Net.IPAddress.Parse(local), System.Net.IPAddress.Parse(peer), System.Net.IPAddress.Parse(mask), tailnet);
+        Check("feed aceita loopback, a própria sub-rede e a interface Tailscale", FeedPeer("127.0.0.1", "127.0.0.1", "255.0.0.0")
+            && FeedPeer("192.168.1.7", "192.168.1.8", "255.255.255.0") && FeedPeer("100.64.1.9", "100.111.1.7", "255.255.255.255", true));
+        Check("feed recusa outras sub-redes, link-local e CGNAT comum", !FeedPeer("192.168.1.7", "192.168.2.7", "255.255.255.0")
+            && !FeedPeer("169.254.1.5", "169.254.1.8", "255.255.0.0") && !FeedPeer("100.64.1.9", "100.111.1.7", "255.255.255.255"));
         Check("versão mais antiga que a instalada é recusada", AutoUpdater.IsOlder("20261120120000", "20261121090000") && !AutoUpdater.IsOlder("20261121100000", "20261121090000") && !AutoUpdater.IsOlder("20261121100000", null));
         Check("servidor só atende a rede de casa", PhoneServer.IsHomeNetwork(System.Net.IPAddress.Parse("192.168.0.12")) && PhoneServer.IsHomeNetwork(System.Net.IPAddress.Parse("10.1.2.3")) &&
             PhoneServer.IsHomeNetwork(System.Net.IPAddress.Parse("172.20.0.1")) && PhoneServer.IsHomeNetwork(System.Net.IPAddress.Parse("::ffff:192.168.1.5")) &&
@@ -330,6 +344,7 @@ internal static class ExtrasChecks
                 sameCount == 0 && coalesceCount == 1 && hoverDiff == 1 && targetDiff == 1 && limDiff == 1);
         }
         finally { DockForm.ClockOverrideForTests = null; }
+        DockChecks.Run(root, Check);
 
         // MonitorForm keyboard navigation uses stable IDs; Rotina opens TodoOpenRequested instead of toggling tasks;
         // tasks toggle only on their own action; focus survives resize and dialog return.

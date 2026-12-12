@@ -129,7 +129,11 @@ internal static class CentralT3Discovery
         if (r.ValueKind != JsonValueKind.Object) throw new FormatException("raiz");
         int Int(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n) ? n : throw new FormatException(name);
         string Str(string name) => r.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is { Length: > 0 and < 200 } s ? s : throw new FormatException(name);
-        return new(Int("version"), Int("pid"), Str("host"), Int("port"), Str("origin"),
+        // T3 0.1.15 no longer writes "host": the origin's own host stands for it,
+        // and CheckOrigin still demands 127.0.0.1.
+        var origin = Str("origin");
+        var host = r.TryGetProperty("host", out _) ? Str("host") : Uri.TryCreate(origin, UriKind.Absolute, out var o) ? o.Host : throw new FormatException("host");
+        return new(Int("version"), Int("pid"), host, Int("port"), origin,
             r.TryGetProperty("serverVersion", out var sv) && sv.ValueKind == JsonValueKind.String ? sv.GetString() : null);
     }
 
@@ -191,13 +195,28 @@ internal static class CentralT3Discovery
         {
             using var p = Process.GetProcessById(pid);
             var path = p.MainModule?.FileName ?? "";
-            if (!string.Equals(Path.GetFullPath(path), Path.GetFullPath(DesktopExe), StringComparison.OrdinalIgnoreCase))
+            if (!IsT3Server(path))
                 return new($"O processo {pid} não é o T3 Code instalado.", default);
             return new(null, p.StartTime);
         }
         catch (ArgumentException) { return new("O T3 Code registrado já fechou (registro antigo).", default); }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
         { return new("Não foi possível conferir o processo do T3 (sem acesso).", default); }
+    }
+
+    /// <summary>
+    /// The desktop executable, or the server it installs and keeps running on its own:
+    /// exactly ~\.t3\runtime\versions\&lt;versão&gt;\t3.exe, nothing deeper and no other name.
+    /// </summary>
+    internal static bool IsT3Server(string path, string? home = null)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        var full = Path.GetFullPath(path);
+        if (string.Equals(full, Path.GetFullPath(DesktopExe), StringComparison.OrdinalIgnoreCase)) return true;
+        var versions = Path.GetFullPath(Path.Combine(home ?? Home, "runtime", "versions"));
+        var folder = Path.GetDirectoryName(full);
+        return string.Equals(Path.GetFileName(full), "t3.exe", StringComparison.OrdinalIgnoreCase) && folder is not null
+            && string.Equals(Path.GetDirectoryName(folder), versions, StringComparison.OrdinalIgnoreCase) && IsVersion(Path.GetFileName(folder));
     }
 
     // ---------------------------------------------------------------- who listens on a port (IPv4)

@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -30,6 +31,60 @@ internal static class CentralOrcaDiscovery
     internal static string UserDataFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "orca");
     internal static string RuntimeFile => Path.Combine(UserDataFolder, "orca-runtime.json");
     internal static bool Installed => File.Exists(DesktopExe);
+
+    // the tab can show an Orca that runs on another machine (the always-on VPS, over Tailscale) instead of
+    // this computer's desktop app. Only a private/Tailscale address; the pairing link comes from that machine over SSH.
+    internal static string RemoteFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AIUsageMonitor", "orca-remoto.json");
+    internal sealed record Remote(Uri Origin, string SshHost, string Name);
+    private static readonly System.Text.RegularExpressions.Regex SafeSshHost = new("^[A-Za-z0-9._-]{1,64}$");
+
+    internal static Remote? ReadRemote() => File.Exists(RemoteFile) ? ParseRemote(SafeRead(RemoteFile)) : null;
+
+    private static string SafeRead(string path)
+    {
+        try { return new FileInfo(path).Length > 16 * 1024 ? "" : File.ReadAllText(path); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    internal static Remote? ParseRemote(string json)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(json) || JsonNode.Parse(json) is not JsonObject o) return null;
+            if (o["ativo"] is JsonValue a && a.TryGetValue<bool>(out var on) && !on) return null;
+            var url = o["origem"]?.GetValue<string>();
+            var ssh = o["ssh"]?.GetValue<string>() ?? "";
+            var name = o["nome"]?.GetValue<string>() ?? "servidor";
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttp || u.UserInfo.Length > 0 || u.Port is <= 0 or > 65535) return null;
+            if (!IPAddress.TryParse(u.Host, out var ip) || !PrivateOrTailscale(ip)) return null;
+            if (ssh.Length > 0 && !SafeSshHost.IsMatch(ssh)) return null;
+            return new(new Uri($"http://{u.Host}:{u.Port}/"), ssh, name.Length > 40 ? name[..40] : name);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException) { return null; }
+    }
+
+    internal static bool PrivateOrTailscale(IPAddress ip)
+    {
+        var b = ip.GetAddressBytes();
+        if (b.Length != 4) return false;
+        return b[0] == 10 || (b[0] == 172 && b[1] is >= 16 and <= 31) || (b[0] == 192 && b[1] == 168)
+            || (b[0] == 100 && b[1] is >= 64 and <= 127);
+    }
+
+    internal static async Task<bool> RemoteAnswersAsync(Uri origin, CancellationToken token)
+    {
+        try
+        {
+            using var answer = await Http.GetAsync(origin, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false);
+            if (!answer.IsSuccessStatusCode) return false;
+            var buffer = new byte[64 * 1024];
+            await using var body = await answer.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
+            var read = 0;
+            while (read < buffer.Length && await body.ReadAsync(buffer.AsMemory(read), token).ConfigureAwait(false) is var n and > 0) read += n;
+            return Encoding.UTF8.GetString(buffer, 0, read).Contains("<title>Orca Web</title>", StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException) { return false; }
+    }
 
     private static readonly HttpClient Http = new(new SocketsHttpHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false, ConnectTimeout = TimeSpan.FromSeconds(2) }) { Timeout = TimeSpan.FromSeconds(4) };
 
@@ -89,6 +144,10 @@ internal static class CentralOrcaDiscovery
 
     private static async Task<OrcaFound> FindCoreAsync(CancellationToken token)
     {
+        if (ReadRemote() is { } remote)
+            return await RemoteAnswersAsync(remote.Origin, token).ConfigureAwait(false)
+                ? new(OrcaState.Ready, "", remote.Origin, -1, "remoto:" + remote.Name)
+                : new(OrcaState.Stale, $"O Orca em \"{remote.Name}\" não respondeu. Confira se o Tailscale está ligado.");
         if (!Installed) return new(OrcaState.NotInstalled, "O Orca não foi encontrado neste computador.");
         if (!File.Exists(RuntimeFile)) return new(OrcaState.NotRunning, "O Orca está instalado, mas não está aberto.");
         string json;
@@ -156,9 +215,21 @@ internal static class CentralOrcaDiscovery
     /// </summary>
     internal static async Task<string?> PairingLinkAsync(Uri origin, CancellationToken token)
     {
-        if (!File.Exists(Cli)) return null;
-        var start = new ProcessStartInfo(Cli) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = InstallFolder };
-        foreach (var a in new[] { "pair", "--address", "127.0.0.1", "--json" }) start.ArgumentList.Add(a);
+        ProcessStartInfo start;
+        if (ReadRemote() is { } remote && remote.Origin == origin)
+        {
+            if (remote.SshHost.Length == 0) return null;
+            var ssh = Path.Combine(Environment.SystemDirectory, "OpenSSH", "ssh.exe");
+            if (!File.Exists(ssh)) return null;
+            start = new ProcessStartInfo(ssh) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            foreach (var a in new[] { "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", remote.SshHost, $"~/bin/orca pair --address {origin.Host} --json" }) start.ArgumentList.Add(a);
+        }
+        else
+        {
+            if (!File.Exists(Cli)) return null;
+            start = new ProcessStartInfo(Cli) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = InstallFolder };
+            foreach (var a in new[] { "pair", "--address", "127.0.0.1", "--json" }) start.ArgumentList.Add(a);
+        }
         using var process = Process.Start(start);
         if (process is null) return null;
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -223,11 +294,35 @@ internal static class CentralOrcaSync
         "editorWordWrap", "editorMinimapEnabled"
     ];
 
-    internal static readonly string[] UiKeys = ["uiZoomLevel", "editorFontZoomLevel"];
+    // besides zoom, the sidebar layout (project order, collapsed groups, filters, card and status-bar
+    // choices) follows the desktop too, so the Central's Orca looks like the app. Only visual choices: no window
+    // bounds, ids of sessions, accounts or anything private.
+    internal static readonly string[] UiNumberKeys = ["uiZoomLevel", "editorFontZoomLevel"];
+    internal static readonly string[] UiBoolKeys =
+    [
+        "hideDefaultBranchWorkspace", "hideSleepingWorkspaces", "hideDetachedHeadWorkspaces", "hideCliCreatedWorkspaces",
+        "hideBotCreatedWorkspaces", "hideAutomationGeneratedWorkspaces", "hideWorkspacesFromOtherDevices",
+        "alwaysShowDefaultBranchWorkspace", "showActiveOnly", "showSleepingWorkspaces", "sidebarProjectsFirst",
+        "showAgentModels", "statusBarVisible", "agentsCompactMode"
+    ];
+    internal static readonly string[] UiStringKeys =
+    [
+        "groupBy", "sortBy", "projectOrderBy", "agentActivityDisplayMode", "statusBarUsageMode",
+        "usagePercentageDisplay", "activityBarPosition"
+    ];
+    internal static readonly string[] UiJsonKeys =
+    [
+        "collapsedGroups", "manualRepoOrder", "filterRepoIds", "statusBarItems", "worktreeCardProperties",
+        "workspaceStatuses", "botSidebarView", "statusBarUsageFormat"
+    ];
+    internal static readonly string[] UiKeys = [.. UiNumberKeys, .. UiBoolKeys, .. UiStringKeys, .. UiJsonKeys];
     internal static readonly string[] RpcThemeKeys = ["terminalThemeDark", "terminalThemeLight", "terminalUseSeparateLightTheme"];
 
     private static readonly HashSet<string> SettingsKeySet = new(SettingsKeys, StringComparer.Ordinal);
     private static readonly HashSet<string> UiKeySet = new(UiKeys, StringComparer.Ordinal);
+    private static readonly HashSet<string> UiNumberKeySet = new(UiNumberKeys, StringComparer.Ordinal);
+    private static readonly HashSet<string> UiBoolKeySet = new(UiBoolKeys, StringComparer.Ordinal);
+    private static readonly HashSet<string> UiStringKeySet = new(UiStringKeys, StringComparer.Ordinal);
     private static readonly HashSet<string> NullableSettingsKeys = new(
         ["pluginAppTheme", "pluginAppThemeLight", "pluginAppThemeDark", "pluginIconTheme", "editorThemeLight", "editorThemeDark"],
         StringComparer.Ordinal);
@@ -369,11 +464,30 @@ internal static class CentralOrcaSync
 
         if (IsUiKey(prefixedKey))
         {
-            if (!TryFiniteNumber(node, out var n)) return false;
             var name = prefixedKey[2..];
-            if (name == "uiZoomLevel" && n is < -3 or > 5) return false;
-            if (name == "editorFontZoomLevel" && n is < -10 or > 20) return false;
-            canonical = FormatNumber(n);
+            if (UiNumberKeySet.Contains(name))
+            {
+                if (!TryFiniteNumber(node, out var n)) return false;
+                if (name == "uiZoomLevel" && n is < -3 or > 5) return false;
+                if (name == "editorFontZoomLevel" && n is < -10 or > 20) return false;
+                canonical = FormatNumber(n);
+                return true;
+            }
+            if (UiBoolKeySet.Contains(name))
+            {
+                if (node is not JsonValue ub || ub.GetValueKind() is not (JsonValueKind.True or JsonValueKind.False)) return false;
+            }
+            else if (UiStringKeySet.Contains(name))
+            {
+                if (node is not JsonValue us || us.GetValueKind() != JsonValueKind.String || us.GetValue<string>().Length > 64) return false;
+            }
+            else if (node is not (JsonObject or JsonArray))
+            {
+                return false;
+            }
+            var uiJson = CanonicalJson(node);
+            if (uiJson.Length > MaxValue) return false;
+            canonical = uiJson;
             return true;
         }
 
@@ -701,6 +815,70 @@ internal static class CentralOrcaSync
         return new ReconcileResult(newBaseline, newCentral, toWeb, centralChanged, baselineChanged);
     }
 
+    private static readonly Regex SafePluginPart = new("^[A-Za-z0-9._-]{1,128}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SafeTokenName = new("^--[a-z0-9-]{1,64}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SafeTokenValue = new(@"^[#A-Za-z0-9(),.%\s/+-]{1,96}$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Orca Web cannot load the desktop's installed theme plugins, so a "plugin:<id>/<theme>" app theme falls
+    /// back to the default there. This reads that theme's color tokens from the installed plugin (data only, size and
+    /// format checked, never leaving the plugins folder) and returns them as CSS for the Central's page.
+    /// </summary>
+    internal static string? PluginThemeCss(string? canonicalRef, string pluginsRoot)
+    {
+        try
+        {
+            if (string.IsNullOrWhiteSpace(canonicalRef) || canonicalRef == "null") return null;
+            if (JsonNode.Parse(canonicalRef) is not JsonValue rv || rv.GetValueKind() != JsonValueKind.String) return null;
+            var raw = rv.GetValue<string>();
+            if (!raw.StartsWith("plugin:", StringComparison.Ordinal)) return null;
+            var parts = raw[7..].Split('/');
+            if (parts.Length != 2 || !SafePluginPart.IsMatch(parts[0]) || !SafePluginPart.IsMatch(parts[1]) || parts[0].Contains("..")) return null;
+            var root = Path.GetFullPath(pluginsRoot);
+            var pluginDir = Path.GetFullPath(Path.Combine(root, parts[0]));
+            if (!pluginDir.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
+            var currentFile = Path.Combine(pluginDir, "current");
+            if (File.Exists(currentFile))
+            {
+                var version = File.ReadAllText(currentFile).Trim();
+                if (!SafePluginPart.IsMatch(version) || version.Contains("..")) return null;
+                pluginDir = Path.Combine(pluginDir, version);
+            }
+            var manifestPath = Path.Combine(pluginDir, "orca-plugin.json");
+            if (!File.Exists(manifestPath) || new FileInfo(manifestPath).Length > 256_000) return null;
+            if (JsonNode.Parse(File.ReadAllText(manifestPath)) is not JsonObject manifest) return null;
+            if (manifest["contributes"]?["themes"] is not JsonArray themes) return null;
+            string? rel = null;
+            foreach (var t in themes)
+                if (t?["id"]?.GetValue<string>() == parts[1]) { rel = t["path"]?.GetValue<string>(); break; }
+            if (string.IsNullOrWhiteSpace(rel) || rel.Contains("..") || Path.IsPathRooted(rel)) return null;
+            var themePath = Path.GetFullPath(Path.Combine(pluginDir, rel));
+            if (!themePath.StartsWith(Path.GetFullPath(pluginDir) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return null;
+            if (!File.Exists(themePath) || new FileInfo(themePath).Length > 256_000) return null;
+            if (JsonNode.Parse(File.ReadAllText(themePath))?["tokens"] is not JsonObject tokens) return null;
+            var css = new StringBuilder(":root,:root.dark,:root.light,html,body{");
+            var count = 0;
+            foreach (var (name, value) in tokens)
+            {
+                if (value is not JsonValue v || v.GetValueKind() != JsonValueKind.String) continue;
+                var text = v.GetValue<string>();
+                if (!SafeTokenName.IsMatch(name) || !SafeTokenValue.IsMatch(text)) continue;
+                css.Append(name).Append(':').Append(text).Append("!important;");
+                if (++count >= 200) break;
+            }
+            return count == 0 ? null : css.Append('}').ToString();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    internal static string BuildThemeScript(string? css) =>
+        "(()=>{try{const id='quotadesk-tema-orca';let s=document.getElementById(id);const css=" + JsonSerializer.Serialize(css ?? "") +
+        ";if(!css){if(s)s.remove();return}if(!s){s=document.createElement('style');s.id=id;(document.head||document.documentElement).appendChild(s)}" +
+        "else if(s.parentNode&&s!==s.parentNode.lastElementChild)s.parentNode.appendChild(s);if(s.textContent!==css)s.textContent=css}catch{}})()";
+
     internal static string BuildApplyScript(Dictionary<string, string?> patch)
     {
         var sSet = new JsonObject();
@@ -712,7 +890,7 @@ internal static class CentralOrcaSync
             var name = prefixed[2..];
             if (IsUiKey(prefixed))
             {
-                if (canon is null) uSet[name] = 0;
+                if (canon is null) { if (UiNumberKeySet.Contains(name)) uSet[name] = 0; }
                 else
                 {
                     try { uSet[name] = JsonNode.Parse(canon); }
@@ -737,6 +915,7 @@ internal static class CentralOrcaSync
         .Replace("@SYM@", JsonSerializer.Serialize(BridgeSymbol))
         .Replace("@SKEYS@", JsonSerializer.Serialize(SettingsKeys))
         .Replace("@UKEYS@", JsonSerializer.Serialize(UiKeys))
+        .Replace("@UNUM@", JsonSerializer.Serialize(UiNumberKeys))
         .Replace("@RPCTHEME@", JsonSerializer.Serialize(RpcThemeKeys));
 
     // (Orca 1.4.299): window.api methods with no web implementation are callable Proxies whose every
@@ -750,7 +929,8 @@ internal static class CentralOrcaSync
         const web=window.chrome&&window.chrome.webview;if(!web)return;
         const post=web.postMessage.bind(web),say=m=>{try{post(JSON.stringify(m))}catch{}};
         const FB=Function.prototype.bind,bindTo=(f,t)=>Reflect.apply(FB,f,[t]);
-        const S_KEYS=new Set(@SKEYS@),U_KEYS=new Set(@UKEYS@),RPC_THEME=new Set(@RPCTHEME@);
+        const S_KEYS=new Set(@SKEYS@),U_KEYS=new Set(@UKEYS@),U_NUM=new Set(@UNUM@),RPC_THEME=new Set(@RPCTHEME@);
+        const uOk=(k,v)=>U_NUM.has(k)?(typeof v==='number'&&Number.isFinite(v)):(v!==undefined&&v!==null&&(typeof v==='boolean'||typeof v==='string'||typeof v==='object'));
         const S_STORE='orca.web.settings.v1',U_STORE='orca.web.ui.v1',ENV_STORE='orca.web.runtimeEnvironment.v1';
         const L=window.localStorage,P=Storage.prototype,put=P.setItem,get=P.getItem;
         const sListeners=new Set(),uListeners=new Set();
@@ -790,7 +970,7 @@ internal static class CentralOrcaSync
         const reportUi=(api,updates)=>{if(applying||!updates||typeof updates!=='object')return;
           const uPatch={};
           for(const k of Object.keys(updates)){if(!U_KEYS.has(k))continue;const v=updates[k];
-            if(typeof v==='number'&&Number.isFinite(v)){overlayU[k]=v;uPatch[k]=v;
+            if(uOk(k,v)){overlayU[k]=v;uPatch[k]=v;
               if(k==='uiZoomLevel'){zoomLevel=v;setCssZoom(v);try{if(typeof api?.ui?.setZoomLevel==='function')api.ui.setZoomLevel(v)}catch{}}}}
           if(Object.keys(uPatch).length){if(lastUi)lastUi={...lastUi,...uPatch};if(on)say({t:'ui',u:uPatch})}};
         const emitUi=uPatch=>{const cur=lastUi||readJson(U_STORE);
@@ -840,7 +1020,7 @@ internal static class CentralOrcaSync
           if(hasS){writeSettings(sSet||{},sUnset||[]);for(const cb of[...sListeners])try{cb(sPatch)}catch{}}
           if(uSet&&typeof uSet==='object'){const uPatch={};let hasU=false;
             for(const k of Object.keys(uSet))if(U_KEYS.has(k)){const v=uSet[k];
-              if(typeof v==='number'&&Number.isFinite(v)){overlayU[k]=v;uPatch[k]=v;hasU=true;
+              if(uOk(k,v)){overlayU[k]=v;uPatch[k]=v;hasU=true;
                 if(k==='uiZoomLevel'){zoomLevel=v;setCssZoom(v);try{if(typeof rawApi?.ui?.setZoomLevel==='function')rawApi.ui.setZoomLevel(v)}catch{}}}}
             if(hasU){writeUi(uPatch);emitUi(uPatch)}}
         }finally{applying=false}};
@@ -882,6 +1062,7 @@ internal sealed class CentralOrcaHost : Panel
     private Dictionary<string, CentralOrcaSync.Entry> _central = new(StringComparer.Ordinal);
     private Dictionary<string, string?>? _baseline;
     private (long DbLen, long DbTicks, long WalLen, long WalTicks, long ShmTicks, long AppTicks) _lastStamps;
+    private string? _lastThemeCss;
     private long _lastDbPollTicks;
     private int _syncPage = -1;
     private bool _applyingZoom;
@@ -993,6 +1174,12 @@ internal sealed class CentralOrcaHost : Panel
         }
         catch (OperationCanceledException) { return; }
         if (Gone) return;
+        try
+        {
+            var diag = Path.Combine(Path.GetDirectoryName(CentralOrcaDiscovery.RemoteFile)!, "orca-conexao.txt");
+            File.WriteAllText(diag, $"{DateTime.Now:dd/MM HH:mm:ss} {found.State} {found.Origin} remoto={File.Exists(CentralOrcaDiscovery.RemoteFile)} {found.Detail}\n");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         if (found.State != CentralOrcaDiscovery.OrcaState.Ready || found.Origin is null)
         {
             DropView();
@@ -1023,7 +1210,9 @@ internal sealed class CentralOrcaHost : Panel
         {
             if (_found is { } found)
             {
-                var same = await Task.Run(() => StillAlive is { } check ? check(found) : CentralOrcaDiscovery.Alive(found.Pid) && SameRuntime(found));
+                var same = found.Pid == -1 && StillAlive is null
+                    ? CentralOrcaDiscovery.ReadRemote() is { } rm && rm.Origin == found.Origin && await CentralOrcaDiscovery.RemoteAnswersAsync(found.Origin!, _closing.Token)
+                    : await Task.Run(() => StillAlive is { } check ? check(found) : CentralOrcaDiscovery.Alive(found.Pid) && SameRuntime(found));
                 if (Gone || !ReferenceEquals(_found, found)) return;
                 if (same)
                 {
@@ -1036,7 +1225,7 @@ internal sealed class CentralOrcaHost : Panel
                 _watch.Start();
                 return;
             }
-            if (_attempt is not { IsCompleted: false } && (Finder is not null || File.Exists(CentralOrcaDiscovery.RuntimeFile))) await ConnectAsync(quiet: true);
+            if (_attempt is not { IsCompleted: false } && (Finder is not null || File.Exists(CentralOrcaDiscovery.RuntimeFile) || File.Exists(CentralOrcaDiscovery.RemoteFile))) await ConnectAsync(quiet: true);
         }
         finally { _checking = false; }
     }
@@ -1064,7 +1253,10 @@ internal sealed class CentralOrcaHost : Panel
         bool Alive() => !Gone && generation == _generation;
         try
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, ProfileRoot, new CoreWebView2EnvironmentOptions(CentralT3Policy.BrowserArguments));
+            // A remote Orca (VPS on Tailscale) is the one other address this page may reach besides this computer.
+            var args = origin.IsLoopback ? CentralT3Policy.BrowserArguments
+                : CentralT3Policy.BrowserArguments.Replace("EXCLUDE 127.0.0.1", "EXCLUDE 127.0.0.1 , EXCLUDE " + origin.Host, StringComparison.Ordinal);
+            var env = await CoreWebView2Environment.CreateAsync(null, ProfileRoot, new CoreWebView2EnvironmentOptions(args));
             if (!Alive()) return;
             await view.EnsureCoreWebView2Async(env);
             if (!Alive() || view.CoreWebView2 is not { } core) return;
@@ -1140,7 +1332,12 @@ internal sealed class CentralOrcaHost : Panel
         if (!AutoPair || _paired == generation) return;
         try
         {
-            var stored = await core.ExecuteScriptAsync("window.localStorage.getItem('orca.web.runtimeEnvironment.v1')!==null");
+            // A remote page (VPS) falls back to "this computer" (127.0.0.1) on its own; it counts as paired only when the
+            // saved environment points at the remote machine itself.
+            var remote = CentralOrcaDiscovery.ReadRemote() is { } rm && rm.Origin == origin;
+            var stored = await core.ExecuteScriptAsync(remote
+                ? $"(window.localStorage.getItem('orca.web.runtimeEnvironment.v1')||'').includes({JsonSerializer.Serialize(origin.Host)})"
+                : "window.localStorage.getItem('orca.web.runtimeEnvironment.v1')!==null");
             if (Gone || generation != _generation || stored == "true") return;
             _paired = generation;
             var link = await CentralOrcaDiscovery.PairingLinkAsync(origin, _closing.Token);
@@ -1315,6 +1512,8 @@ internal sealed class CentralOrcaHost : Panel
         if (res.BaselineChanged) WriteText(BaselineFile, CentralOrcaSync.WriteBaseline(_baseline));
         if (res.CentralChanged) WriteText(CentralSide, CentralOrcaSync.WriteEntries(_central));
         if (res.ToWeb.Count > 0) ApplyToPage(core, res.ToWeb);
+        _lastThemeCss = null;
+        ApplyPluginTheme(core);
         Tell(core, $"{Bridge}?.liga()");
         _syncPage = generation;
         _lastStamps = CaptureStamps(dbPath);
@@ -1340,6 +1539,24 @@ internal sealed class CentralOrcaHost : Panel
         if (res.BaselineChanged) WriteText(BaselineFile, CentralOrcaSync.WriteBaseline(_baseline));
         if (res.CentralChanged) WriteText(CentralSide, CentralOrcaSync.WriteEntries(_central));
         if (res.ToWeb.Count > 0) ApplyToPage(core, res.ToWeb);
+        ApplyPluginTheme(core);
+    }
+
+    /// <summary>The desktop's plugin app theme painted on the page (Orca Web cannot load plugins itself).</summary>
+    private void ApplyPluginTheme(CoreWebView2 core)
+    {
+        // Orca Web resets plugin themes it cannot load back to null, so the desktop value (baseline) leads here.
+        string? Pick(string k) =>
+            _baseline is not null && _baseline.TryGetValue(k, out var b) && b is not null && b != "null" ? b
+            : _central.TryGetValue(k, out var c) ? c.Value : null;
+        var theme = Pick("s:theme");
+        var key = theme == "\"light\"" ? "s:pluginAppThemeLight" : "s:pluginAppThemeDark";
+        var themeRef = Pick(key);
+        if (themeRef is null || themeRef == "null") themeRef = Pick("s:pluginAppTheme");
+        var css = CentralOrcaSync.PluginThemeCss(themeRef, Path.Combine(OrcaUserDataDir, "plugins")) ?? "";
+        if (css == _lastThemeCss) return;
+        _lastThemeCss = css;
+        Tell(core, CentralOrcaSync.BuildThemeScript(css));
     }
 
     private void ApplyToPage(CoreWebView2 core, Dictionary<string, string?> patch)
@@ -1362,6 +1579,10 @@ internal sealed class CentralOrcaHost : Panel
         foreach (var (key, present, node) in changes)
         {
             if (!CentralOrcaSync.TryNormalize(key, present, node, out var canon)) continue;
+            // The web page cannot load desktop plugins and clears a plugin theme on its own: not a user edit.
+            if (key.StartsWith("s:pluginAppTheme", StringComparison.Ordinal) && (canon is null || canon == "null")
+                && _central.TryGetValue(key, out var was) && was.Value is { } wv && wv.StartsWith("\"plugin:", StringComparison.Ordinal))
+                continue;
             if (applyZoom && key == "u:uiZoomLevel")
             {
                 double level = 0;
@@ -1576,6 +1797,27 @@ internal sealed partial class CentralForm
 /// <summary>What needs no window and no Orca running.</summary>
 internal static class CentralOrcaChecks
 {
+    private static bool PluginThemeCssCheck()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "qd-orca-tema-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var dir = Path.Combine(root, "local.teste", "v1");
+            Directory.CreateDirectory(Path.Combine(dir, "themes"));
+            File.WriteAllText(Path.Combine(root, "local.teste", "current"), "v1");
+            File.WriteAllText(Path.Combine(dir, "orca-plugin.json"), """{"contributes":{"themes":[{"id":"t-dark","path":"themes/dark.json"},{"id":"fora","path":"../../x.json"}]}}""");
+            File.WriteAllText(Path.Combine(dir, "themes", "dark.json"), """{"tokens":{"--background":"#0c0c0e","--primary":"#ff8a1f","--x":"url(javascript:alert(1))","bad":"#fff","--y":"red;}body{display:none"}}""");
+            var css = CentralOrcaSync.PluginThemeCss("\"plugin:local.teste/t-dark\"", root);
+            return css is not null && css.Contains("--background:#0c0c0e!important") && css.Contains("--primary:#ff8a1f!important")
+                && !css.Contains("javascript") && !css.Contains("bad") && !css.Contains("display:none")
+                && CentralOrcaSync.PluginThemeCss("\"plugin:local.teste/fora\"", root) is null
+                && CentralOrcaSync.PluginThemeCss("\"plugin:../x/t-dark\"", root) is null
+                && CentralOrcaSync.PluginThemeCss("\"Builtin Dark\"", root) is null
+                && CentralOrcaSync.PluginThemeCss("null", root) is null;
+        }
+        catch { return false; }
+    }
+
     internal static IEnumerable<(string, bool)> Run()
     {
         var o = new Uri("http://127.0.0.1:6768/");
@@ -1661,8 +1903,22 @@ internal static class CentralOrcaChecks
             && !CentralOrcaSync.TryNormalize("s:claudeManagedAccounts", true, JsonNode.Parse("[]"), out _)
             && !CentralOrcaSync.TryNormalize("s:terminalFontSize", true, JsonValue.Create(999), out _)
             && !CentralOrcaSync.TryNormalize("u:uiZoomLevel", true, JsonValue.Create(99), out _)
+            && CentralOrcaSync.TryNormalize("u:collapsedGroups", true, JsonNode.Parse("""["project:a"]"""), out var cg) && cg == """["project:a"]"""
+            && CentralOrcaSync.TryNormalize("u:groupBy", true, JsonValue.Create("repo"), out var gb) && gb == "\"repo\""
+            && CentralOrcaSync.TryNormalize("u:hideDefaultBranchWorkspace", true, JsonValue.Create(true), out var hd) && hd == "true"
+            && !CentralOrcaSync.TryNormalize("u:hideDefaultBranchWorkspace", true, JsonValue.Create("sim"), out _)
+            && !CentralOrcaSync.TryNormalize("u:windowBounds", true, JsonNode.Parse("""{"x":1}"""), out _)
+            && !CentralOrcaSync.TryNormalize("u:collapsedGroups", true, JsonValue.Create(3), out _)
             && !CentralOrcaSync.TryNormalize("s:theme", true, JsonValue.Create("hack"), out _)
             && !CentralOrcaSync.TryNormalize("s:terminalFontSize", true, null, out _));
+        yield return ("Orca: tema de plugin vira CSS seguro (só cores, sem sair da pasta)", PluginThemeCssCheck());
+        yield return ("Orca remoto: só endereço privado/Tailscale e host SSH simples",
+            CentralOrcaDiscovery.ParseRemote("""{"origem":"http://100.64.0.42:6768","ssh":"servidor-exemplo","nome":"Servidor exemplo"}""") is { } okR
+                && okR.Origin.AbsoluteUri == "http://100.64.0.42:6768/" && okR.SshHost == "servidor-exemplo"
+            && CentralOrcaDiscovery.ParseRemote("""{"origem":"http://8.8.8.8:6768","ssh":"x"}""") is null
+            && CentralOrcaDiscovery.ParseRemote("""{"origem":"http://100.64.0.42:6768","ssh":"x; rm -rf ~"}""") is null
+            && CentralOrcaDiscovery.ParseRemote("""{"origem":"https://exemplo.com/","ssh":"x"}""") is null
+            && CentralOrcaDiscovery.ParseRemote("""{"ativo":false,"origem":"http://100.64.0.42:6768","ssh":"x"}""") is null);
 
         var rawMap = new Dictionary<string, CentralOrcaSync.Entry>(StringComparer.Ordinal)
         {

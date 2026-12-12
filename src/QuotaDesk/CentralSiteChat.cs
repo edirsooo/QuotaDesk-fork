@@ -48,7 +48,7 @@ internal sealed partial class CentralForm
 
     /// <summary>An ordinary web page: the Navegador, the creative sites and the tabs of "+". Never a sign-in window.</summary>
     internal static bool IsSite(CentralTab tab) =>
-        !tab.IsChat && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && !tab.IsArsenal && !tab.IsPopup && tab.Preview is null && tab.DiffJson is null;
+        !tab.IsChat && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && !tab.IsArsenal && !tab.IsPopup && !tab.IsFilePreview && tab.DiffJson is null;
 
     /// <summary>scheme://host:port in one spelling, or null when the address is not an ordinary web page.</summary>
     internal static string? OriginOf(string? address) =>
@@ -60,15 +60,18 @@ internal sealed partial class CentralForm
         catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { return null; }
     }
 
-    internal bool SiteAllowed(string? origin) => origin is not null && (_settings.AiEverywhere ? !_settings.AiBlocked.Contains(origin, StringComparer.Ordinal) : _settings.AiSites.Contains(origin, StringComparer.Ordinal));
+    internal bool SiteAllowed(string? origin) => origin is not null && !_settings.AiBlocked.Contains(origin, StringComparer.Ordinal) && (_settings.AiEverywhere || _settings.AiSites.Contains(origin, StringComparer.Ordinal));
     internal bool CurrentSiteAllowed => SiteAllowed(SiteOriginOf(_current));
 
-    /// <summary>The address row's switch and the chat's own: only the user's click gets here, and only for the site in front.</summary>
+    /// <summary>The Assistant menu's switch and the chat's own: only the user's click gets here, and only for the site in front.</summary>
     internal void ToggleSite()
     {
         if (SiteOriginOf(_current) is not { } origin) return;
-        var list = _settings.AiEverywhere ? _settings.AiBlocked : _settings.AiSites;
-        if (!list.Remove(origin)) list.Add(origin);
+        var enabling = !SiteAllowed(origin);
+        _settings.AiSites.RemoveAll(site => site == origin);
+        _settings.AiBlocked.RemoveAll(site => site == origin);
+        if (enabling) _settings.AiSites.Add(origin);
+        else _settings.AiBlocked.Add(origin);
         if (!_settings.Volatile) _settings.Save();
         // Turned off: what was under way on that site ends at once; turned on again, only a new message gets it.
         foreach (var panel in _sitePanels) if ((panel.Turn ?? panel.Pending) is { } turn && (turn.Origin == origin || turn.Free && SiteOriginOf(turn.Tab) == origin)) EndTurn(panel);
@@ -257,7 +260,7 @@ internal sealed partial class CentralForm
             [BrowserBridge.ServerName] = new JsonObject
             {
                 ["type"] = "http", ["url"] = server.Url,
-                ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + server.Token }
+                ["headers"] = new JsonObject { ["Authorization"] = "Bearer ${" + BrowserBridge.TokenVariable + "}" }
             }
         }
     }.ToJsonString();
@@ -298,7 +301,7 @@ internal sealed partial class CentralForm
         var done = new TaskCompletionSource<BrowserToolResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         // Taken as the call arrived, before the queue: a call made under one message never acts under the next.
         if (turn is null)
-            return Task.FromResult(BrowserToolResult.Fail("Sem acesso à página: a chave \"IA pode controlar\" estava desligada neste site quando a mensagem foi enviada, ou a resposta já terminou. Peça ao usuário para ligar a chave e enviar de novo."));
+            return Task.FromResult(BrowserToolResult.Fail("Sem acesso à página: a chave \"IA pode controlar\" estava desligada neste site quando a mensagem foi enviada, ou a resposta já terminou. Peça ao usuário para verificar a permissão na engrenagem, em Assistente, e enviar de novo."));
         if (IsDisposed || !IsHandleCreated) return Task.FromResult(BrowserToolResult.Fail("A Central foi fechada."));
         BeginInvoke(async () =>
         {
@@ -318,7 +321,7 @@ internal sealed partial class CentralForm
                 if (!Granted()) { done.TrySetResult(gone); return; }
                 if (_confirming) { done.TrySetResult(BrowserToolResult.Fail("Aguardando o usuário responder uma pergunta no QuotaDesk. Tente de novo depois.")); return; }
                 Wake(turn.Tab);
-                var result = turn.Free ? await FreeToolAsync(turn.View.CoreWebView2, tool, args, token, Granted, gone, askToOpen: true) : await SiteToolAsync(turn.View.CoreWebView2, tool, args, token, Granted, gone);
+                var result = turn.Free ? await FreeToolAsync(turn.View.CoreWebView2, tool, args, token, Granted, gone) : await SiteToolAsync(turn.View.CoreWebView2, tool, args, token, Granted, gone);
                 done.TrySetResult(Granted() ? result : gone);
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ArgumentException or JsonException or ObjectDisposedException or OperationCanceledException)
@@ -343,7 +346,13 @@ internal sealed partial class CentralForm
             case "browser_read" or "browser_scroll" or "browser_screenshot":
                 return await PageToolAsync(core, tool, args, token, granted, gone);
             case "browser_click":
-                return await GuardedClickAsync(core, Arg(args, "ref"), token, granted, gone);
+            {
+                var reference = Arg(args, "ref");
+                if (await SiteProblemAsync(core, GuardEligibility.Replace("%REF%", JsonSerializer.Serialize(reference))) is { } blocked) return blocked;
+                if (!granted()) return gone;
+                if (await ConfirmSubmitAsync(core, reference, "click", granted, gone) is { } sensitive) return sensitive;
+                return await GuardedClickAsync(core, reference, token, granted, gone);
+            }
             case "browser_type":
             {
                 if (BoolArg(args, "submit", false)) return BrowserToolResult.Fail(LeftToUser);
@@ -369,7 +378,7 @@ internal sealed partial class CentralForm
                 if (!granted()) return gone;
                 if (!await KeyAsync(core, key, granted)) return gone;
                 await SettleAsync(core, token);
-                return Describe(core, "Tecla " + key + ".");
+                return granted() ? Describe(core, "Tecla " + key + ".") : gone;
             }
         }
         return BrowserToolResult.Fail("Ferramenta não disponível neste chat.");
@@ -388,9 +397,9 @@ internal sealed partial class CentralForm
     /// A real click that only lands on the very element that passed the check: a listener in front of the page's own
     /// checks the target and its label again at every step of the gesture and swallows it when anything changed.
     /// </summary>
-    private async Task<BrowserToolResult> GuardedClickAsync(CoreWebView2 core, string reference, CancellationToken token, Func<bool> granted, BrowserToolResult gone, bool free = false)
+    private async Task<BrowserToolResult> GuardedClickAsync(CoreWebView2 core, string reference, CancellationToken token, Func<bool> granted, BrowserToolResult gone)
     {
-        var json = await ScriptAsync(core, (free ? GuardFree : GuardScript).Replace("%REF%", JsonSerializer.Serialize(reference)));
+        var json = await ScriptAsync(core, GuardScript.Replace("%REF%", JsonSerializer.Serialize(reference)));
         if (json is null) return BrowserToolResult.Fail("Não foi possível conferir este elemento; nada foi clicado.");
         using var doc = JsonDocument.Parse(json);
         var r = doc.RootElement;
@@ -401,6 +410,7 @@ internal sealed partial class CentralForm
         if (blocked == "blocked") return BrowserToolResult.Fail("A página mudou no meio do clique; o gesto foi cancelado. Leia a página de novo.");
         if (blocked == "missed") return BrowserToolResult.Fail("O clique não chegou ao elemento conferido. Leia a página de novo.");
         await SettleAsync(core, token);
+        if (!granted()) return gone;
         if (blocked == "half") return Describe(core, "Pressionou, mas a página não confirmou o clique (um menu pode ter aberto). Leia a página para conferir.");
         return Describe(core, "Clicou.");
     }
@@ -458,11 +468,6 @@ internal sealed partial class CentralForm
           };
         """;
 
-    /// <summary>Free control's click: the same gesture watch, with the few limits that remain.</summary>
-    private static readonly string GuardFree = GuardScript.Replace(Rules, RulesBase + RulesFree)
-        .Replace("if (t.shadowRoot || t.tagName.includes('-') || /^(IFRAME", "if (/^(IFRAME")
-        .Replace("return t === el || c === el ||", "return t === el || c === el || [...(el.labels || [])].some(l => l.contains(t)) ||");
-
     private const string FieldScript = "(() => {" + FindElement + """
           const q = /senha|password|passwd|card|cart[aã]o|cvv|cvc|cpf|cnpj|pix|iban|c[oó]digo de|one[-_ ]?time/i;
           const type = (el.type || '').toLowerCase(), ac = (el.getAttribute('autocomplete') || '').toLowerCase();
@@ -509,11 +514,6 @@ internal sealed partial class CentralForm
         })()
         """;
 
-    /// <summary>For the classic chats on the Navegador: the same rules on the creative sites, the final actions everywhere.</summary>
-    private const string FinalScript = "(() => {" + FindElement + Rules + """
-          const b = el.closest(PRESS) || el;
-          const HARD = /\b(gerar|generate|criar|create|comprar|buy|purchase|pagar|pay|publicar|publish)\b/;
-          return JSON.stringify((%STRICT% ? blocked(el) : texts(b).some(t => HARD.test(t))) ? { error: 'left' } : { ok: true });
-        })()
-        """;
+    private const string GuardEligibility = "(() => {" + FindElement + Rules +
+        "return JSON.stringify(blocked(el) ? { error: 'left' } : { ok: true }); })()";
 }

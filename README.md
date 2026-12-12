@@ -13,7 +13,7 @@ Na pasta extraída do ZIP do Release, confira o pacote sem instalar: `powershell
 Rode o **ATUALIZAR.bat** (vem no pacote; também está em `instalador`, para quem usa `git pull`). Ele baixa o último Release, confere a soma SHA-256 e instala por cima, mantendo as preferências.
 
 ## Atualizações do T3 Code e do Habblaud
-- **T3 Code:** atualize pelo próprio T3. O visual da barra lateral na Central (emojis e bolinha) é do QuotaDesk e continua; os arquivos do T3 não são alterados.
+- O T3 Code baixa as atualizações. Quando houver uma pronta, **Atualizar T3** na Central pede confirmação antes de conferir a soma SHA-512, fechar o T3 do PC, instalar e reabrir. Salve o trabalho antes. Com o Mac configurado, clique com o botão direito para escolher o computador.
 - **Habblaud:** o ATUALIZAR.bat reconhece o que este pacote instalou, monta a versão nova com a antiga no ar, troca e volta sozinho se ela não responder.
 - O passo a passo, a volta e o que não é garantido estão em [ATUALIZACOES.md](ATUALIZACOES.md).
 
@@ -29,9 +29,17 @@ Rode o **ATUALIZAR.bat** (vem no pacote; também está em `instalador`, para que
 
 Cada pessoa entra com as próprias contas. Nenhuma chave, conta ou configuração vem no repositório.
 
+## Aparência e cartões
+Em **Configurações → Aparência → Modelo de painel**, escolha **Escritório** para ver salas e personagens ou **Moderno** para usar cartões, menus e Biblioteca com a mesma paleta. No Moderno, escolha Grafite, Meia-noite, Floresta, Ameixa ou Café. Também dá para personalizar o fundo e o destaque. As opções do Escritório ficam guardadas.
+
+Na mesma aba, ajuste a posição, a ordem e a visibilidade dos cartões da Central. Use **Ctrl+Shift+P** para alternar os cartões no Moderno ou os personagens no Escritório.
+
 ## Navegador e IA
-- O controle do navegador pela IA vem **ligado em todos os sites** e age só quando você pede algo no chat. Quando o app identifica o botão ou o campo, publicar, apagar e dar acesso perguntam antes, e pagamento e senha ficam com a pessoa. Essas travas dependem do que o app consegue ler na página (o texto do botão e o aviso em volta) e podem falhar, inclusive em janelas comuns ou em componentes fechados do site: acompanhe ações importantes. Para desligar, use o botão **IA ligada** na barra do navegador. Ao atualizar de uma versão antiga, ele é ligado uma vez; se você desligar, fica desligado.
-- API (opcional): a chave é digitada no próprio app e protegida pelo Windows.
+- Abra a engrenagem da Central com **Ctrl+vírgula** e entre em **Assistente**. O chat fica disponível por padrão. Para usá-lo, configure um provedor.
+- Em **Robô no canto**, escolha **Sempre visível**, **Só quando a IA pedir atenção** ou **Oculto**. Arraste o robô para mudar de lugar. Mesmo oculto, o chat abre em **Assistente → Abrir chat** com um site ativo.
+- Para autorizar o controle da página aberta, marque **A IA pode controlar este site**. A permissão vale para a origem atual, incluindo protocolo e porta. Volte ao menu para revogá-la. A permissão global começa desligada em perfis novos. Ocultar o robô preserva as permissões.
+- Acompanhe as ações importantes. O aplicativo tenta reservar a confirmação de ações finais para você, mas depende do conteúdo que consegue ler. Cuide pessoalmente de publicações, exclusões, pagamentos e senhas.
+- Se usar uma chave de API, digite-a no próprio app. O Windows protege a chave.
 
 ## Créditos
 O QuotaDesk reúne na mesma janela dois projetos independentes, que são instalados à parte:
@@ -42,6 +50,9 @@ O Habblaud é baixado do autor e recebe o nosso `habblaud-quotadesk.patch` (câm
 
 ## Mac remoto opcional
 Crie uma entrada `Host mac` em `~/.ssh/config`, com HostName e User do seu Mac e autenticação por chave. Teste com `ssh mac`. Para abrir arquivos compartilhados, defina QUOTADESK_MAC_EXCHANGE com o caminho local da pasta. A busca de temporários de projetos no Mac usa ~/Projects.
+
+## PC remoto opcional
+Com o RustDesk instalado, o cartão do PC mostra **Remoto**. Informe o ID do outro computador. O QuotaDesk salva apenas o ID e deixa a autenticação com o RustDesk. Use **Ctrl + clique** para trocar o ID.
 
 ## Configuração local
 Para mostrar o botão Link, defina QUOTADESK_LINK_URL com uma URL HTTP ou HTTPS e reinicie o aplicativo.

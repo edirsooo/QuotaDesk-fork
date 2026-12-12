@@ -202,7 +202,11 @@ internal static class PcPaint
     /// The card's controls under the readings, in <see cref="MacActions.Ids"/> order: Tela, Terminal, Arquivos, Processos on
     /// the first row; Atualizar, Limpar and the "Abrir no login" box (two cells wide) on the second.
     /// </summary>
-    public static readonly string[] PcLabels = ["Limpar", "Sistema", "Processos", "Otimizar"];
+    private static readonly string[] PcLabelsBase = ["Limpar", "Sistema", "Processos", "Otimizar"];
+    private static readonly string[] PcLabelsRemote = ["Limpar", "Sistema", "Remoto", "Otimizar"];
+    /// <summary>with the remote PC on its button takes the place of "Processos" (still inside Otimizar).</summary>
+    public static bool RemotePcOn { get; set; }
+    public static string[] PcLabels => RemotePcOn ? PcLabelsRemote : PcLabelsBase;
     public static (RectangleF[] Cells, Font Font) PcLayout(RectangleF card)
     {
         var r = Theme.Lifted(card);
@@ -316,19 +320,28 @@ internal static class PcPaint
         var faint = Theme.TextFaint;
         if (pc is not null)
         {
+            var step = pc.Disks.Count > 1 ? 14.5f : MacStep;   // five rows instead of four: a little closer, the buttons stay put
+            if (pc.Disks.Count > 1) y -= 3;
             var ramText = $"{PcText.Gb(pc.RamUsedGb)}/{pc.RamTotalGb:0} GB";
             var disk = pc.MainDisk;
             var diskText = disk is null ? "--" : $"{PcText.Gb(disk.FreeGb)} GB livres";
             var column = Math.Max(104f, new[] { ramText, diskText }.Max(t => Theme.TextWidth(g, t, small)) + 4);
             Row(g, x, right, y, column, "CPU", pc.CpuPercent, $"{pc.CpuPercent:0}%", PcText.Temp(pc.CpuTempC), LoadColor(pc.CpuPercent, MacAccent), TempColor(pc.CpuTempC, lim.CpuTemp));
-            y += MacStep;
+            y += step;
             if (pc.GpuPercent is { } gpu) Row(g, x, right, y, column, "GPU", gpu, $"{gpu:0}%", "", LoadColor(gpu, MacAccent), Theme.Text);
             else Row(g, x, right, y, column, "GPU", 0, "sem leitura", "", faint, faint);
-            y += MacStep;
+            y += step;
             Row(g, x, right, y, column, "RAM", pc.RamPercent, ramText, "", LoadColor(pc.RamPercent, MacAccent), Theme.Label);
-            y += MacStep;
+            y += step;
             var low = disk is { FreeGb: < 30 };
             Row(g, x, right, y, column, "SSD", disk?.UsedPercent ?? 0, diskText, "", low ? Theme.Red : MacAccent, low ? Theme.Red : Theme.Label);
+            // The external drive, when one is plugged in: one more row, the rows a little closer so the buttons keep their place.
+            if (pc.Disks.Count > 1)
+            {
+                var hd = pc.Disks[1];
+                y += step;
+                Row(g, x, right, y, column, hd.Letter, hd.UsedPercent, $"{PcText.Gb(hd.FreeGb)} GB livres", "", Theme.Mix(MacAccent, Theme.TextFaint, 0.55f), Theme.Label);
+            }
         }
         else
         {

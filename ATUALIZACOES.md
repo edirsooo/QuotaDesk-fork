@@ -3,7 +3,7 @@
 | Ferramenta | Quem instala | Quem atualiza | Onde ficam as suas opções |
 |---|---|---|---|
 | QuotaDesk | INSTALAR.bat | ATUALIZAR.bat | `%LOCALAPPDATA%\AIUsageMonitor` |
-| T3 Code | EXTRAS.bat (winget, do autor) | o próprio T3 | `%USERPROFILE%\.t3` |
+| T3 Code | EXTRAS.bat (winget, do autor) | o próprio T3 ou a Central, com confirmação | `%USERPROFILE%\.t3` |
 | Habblaud | EXTRAS.bat (código oficial + `habblaud-quotadesk.patch`) | ATUALIZAR.bat | `habblaud-docker\.env` e o volume `habblaud_habblaud-data` |
 
 ## Ligações
@@ -12,8 +12,9 @@
 - **Contas e chaves:** cada pessoa entra com as próprias, dentro de cada programa. O pacote não traz nenhuma. A chave de API digitada no QuotaDesk é protegida pelo Windows.
 
 ## T3 Code
+- O botão **Atualizar T3** usa o instalador que o T3 já baixou no PC. O QuotaDesk compara a soma SHA-512 com os metadados locais. No Mac configurado, o comando oficial de atualização usa a conexão SSH e reinicia o serviço após a confirmação. Salve seu trabalho antes de atualizar.
 - O visual da barra (emojis e bolinha) vem no QuotaDesk e vale na Central. Para mudar, crie `%USERPROFILE%\.t3\personalizacao\barra-lateral.css`: a Central aplica em poucos segundos, sem recarregar. Folha que tente carregar arquivo de fora é recusada, e vale a de fábrica.
-- O pacote não altera o programa do T3. Se uma versão nova trocar os nomes internos que a folha usa, o enfeite some e o resto funciona; a correção é só nessa folha.
+- A personalização visual da Central usa uma folha de estilo e preserva os arquivos do T3. Se uma versão nova trocar os nomes internos que a folha usa, o enfeite some e o resto funciona; a correção é só nessa folha.
 - O aviso de espera depende do formato interno do banco do T3. Se ele mudar, o aviso para; nada é gravado no T3.
 
 ## Habblaud

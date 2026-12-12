@@ -128,7 +128,7 @@ internal sealed class PcProcessesForm : Form
 
     public static void Open(PcMonitor? monitor, IWin32Window? owner)
     {
-        if (_open is { IsDisposed: false }) { _open.Activate(); _open.LoadProcesses(); return; }
+        if (_open is { IsDisposed: false }) { MonitorContext.BringWindowToFront(_open); _open.LoadProcesses(); return; }
         _open = new PcProcessesForm(monitor);
         _open.Show(owner);
     }
@@ -159,7 +159,8 @@ internal sealed class PcProcessesForm : Form
         _list.Columns.Add("Memória", 100, HorizontalAlignment.Right);
         _list.Columns.Add("Prioridade", 140);
         _list.Columns.Add("PID", 75, HorizontalAlignment.Right);
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 8, 10, 8), BackColor = MacUi.Back };
+        MacUi.StyleColumns(_list);
+        var bar = MacUi.Actions();
         bar.Controls.AddRange([_refresh, _lower, _normal, _end, _taskmgr, _status]);
         Controls.Add(_list);
         Controls.Add(bar);
@@ -272,12 +273,16 @@ internal sealed class PcOptimizeForm : Form
 
     public static void Open(PcMonitor? monitor, Func<int>? suspendTabs, Func<int>? countTabs, Action? openCleanup, Action? openProcesses, Func<string>? trashFolder, IWin32Window? owner)
     {
-        if (_open is { IsDisposed: false }) { _open.Activate(); _ = _open.ScanAsync(); return; }
+        if (_open is { IsDisposed: false }) { MonitorContext.BringWindowToFront(_open); _ = _open.ScanAsync(); return; }
         _open = new PcOptimizeForm(monitor, suspendTabs, countTabs, openCleanup, openProcesses, trashFolder);
         _open.Show(owner);
     }
 
-    private sealed record ActionItem(string Kind, string Title, string Detail, long Bytes, bool DefaultChecked, List<CleanFile>? TempFiles = null, List<int>? Pids = null, string? TrashPath = null);
+    /// <summary>
+    /// One line of the list. <paramref name="Measured"/> is what the review folder held when it was
+    /// analysed: only that is erased, never what arrived after the analysis.
+    /// </summary>
+    private sealed record ActionItem(string Kind, string Title, string Detail, long Bytes, bool DefaultChecked, List<CleanFile>? TempFiles = null, List<int>? Pids = null, string? TrashPath = null, DiskCleanup.Inventory? Measured = null);
 
     private readonly PcMonitor? _monitor;
     private readonly Func<int>? _suspendTabs;
@@ -297,7 +302,7 @@ internal sealed class PcOptimizeForm : Form
     private readonly Button _procs = MacUi.Button("Processos…", 115);
     private readonly Label _status = new() { AutoSize = true, ForeColor = MacUi.Dim, Margin = new Padding(10, 9, 0, 0) };
     private readonly CancellationTokenSource _closing = new();
-    private bool _busy;
+    private bool _busy, _running;
 
     private PcOptimizeForm(PcMonitor? monitor, Func<int>? suspendTabs, Func<int>? countTabs, Action? openCleanup, Action? openProcesses, Func<string>? trashFolder)
     {
@@ -308,11 +313,13 @@ internal sealed class PcOptimizeForm : Form
         _openProcesses = openProcesses;
         _trashFolder = trashFolder;
         MacUi.Style(this, "Otimizar", new Size(860, 480));
+        MacUi.FitIntro(_intro);
         Text = $"{PcText.MachineName()} · Otimizar computador";
         _list.Columns.Add("Otimização", 340);
         _list.Columns.Add("Impacto", 120, HorizontalAlignment.Right);
         _list.Columns.Add("Detalhes", 360);
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 8, 10, 8), BackColor = MacUi.Back };
+        MacUi.StyleColumns(_list);
+        var bar = MacUi.Actions();
         bar.Controls.AddRange([_run, _scan, _cleanup, _procs, _status]);
         Controls.Add(_list);
         Controls.Add(_intro);
@@ -355,11 +362,11 @@ internal sealed class PcOptimizeForm : Form
             _list.Items.Clear();
             foreach (var a in items)
             {
-                var impact = a.Bytes > 0 ? DiskCleanup.Size(a.Bytes) : a.Pids is { Count: > 0 } p ? $"{p.Count} proc(s)" : a.Kind == "tabs" ? $"{tabCount} aba(s)" : "RAM";
+                var impact = a.Bytes > 0 ? DiskCleanup.Size(a.Bytes) : a.Pids is { Count: > 0 } p ? Plural(p.Count, "processo", "processos") : a.Kind == "tabs" ? Plural(tabCount, "aba", "abas") : "RAM";
                 _list.Items.Add(new ListViewItem([a.Title, impact, a.Detail]) { Tag = a, Checked = a.DefaultChecked });
             }
             _list.EndUpdate();
-            _status.Text = $"{items.Count} ação(ões) prontas";
+            _status.Text = items.Count == 1 ? "1 ação pronta" : $"{items.Count} ações prontas";
         }
         catch (OperationCanceledException) { }
         finally
@@ -374,7 +381,7 @@ internal sealed class PcOptimizeForm : Form
         var list = new List<ActionItem>();
         list.Add(new ActionItem("tabs",
             "Hibernar abas em segundo plano na Central",
-            tabCount > 0 ? $"{tabCount} aba(s) ociosas (inclui Claude/ChatGPT/T3 sem turno) voltam sem recarregar" : "Nenhuma aba extra aberta fora de foco",
+            tabCount > 0 ? $"{Plural(tabCount, "aba ociosa", "abas ociosas")} (inclui Claude/ChatGPT/T3 sem turno) voltam sem recarregar" : "Nenhuma aba extra aberta fora de foco",
             0, tabCount > 0));
 
         list.Add(new ActionItem("ram",
@@ -405,21 +412,41 @@ internal sealed class PcOptimizeForm : Form
         if (tempFiles.Count > 0)
             list.Add(new ActionItem("temp",
                 "Enviar temporários antigos do C: (%TEMP%) para a Lixeira",
-                $"{tempFiles.Count:N0} arquivo(s) com mais de 12 h fora de uso",
+                $"{Plural(tempFiles.Count, "arquivo", "arquivos")} com mais de 12 h fora de uso",
                 tempFiles.Sum(f => f.Bytes), true, TempFiles: tempFiles));
 
-        if (Directory.Exists(trashPath) && DiskCleanup.FolderProblem(trashPath) is null)
-        {
-            var entries = DiskCleanup.Measure(trashPath, token);
-            var bytes = entries.Sum(e => e.Bytes);
-            var files = entries.Sum(e => e.Files);
-            if (files > 0)
-                list.Add(new ActionItem("review",
-                    "Esvaziar pasta de revisão já aprovada",
-                    $"{files:N0} arquivo(s) em {trashPath} (apaga de vez após confirmação)",
-                    bytes, false, TrashPath: trashPath));
-        }
+        if (ReviewAction(trashPath, token) is { } review) list.Add(review);
         return list;
+    }
+
+    /// <summary>The review folder, measured now; the erase later removes exactly this measure (see <see cref="EmptyReview"/>).</summary>
+    private static ActionItem? ReviewAction(string trashPath, CancellationToken token)
+    {
+        if (!Directory.Exists(trashPath) || DiskCleanup.FolderProblem(trashPath) is not null) return null;
+        var measured = DiskCleanup.Take(trashPath, token);
+        var bytes = measured.Entries.Sum(e => e.Bytes);
+        var files = measured.Entries.Sum(e => e.Files);
+        if (files == 0) return null;
+        return new ActionItem("review",
+            "Esvaziar a pasta de revisão (o que foi medido agora)",
+            $"{files:N0} {(files == 1 ? "arquivo" : "arquivos")} em {trashPath} · apaga de vez após confirmação; o que chegar depois fica",
+            bytes, false, TrashPath: trashPath, Measured: measured);
+    }
+
+    /// <summary>Erases only what the analysis measured; with no measure, nothing (never a fresh, unseen listing).</summary>
+    private static DiskCleanup.EmptyResult EmptyReview(ActionItem review) =>
+        review is { TrashPath: { } folder, Measured: { } measured } ? DiskCleanup.Empty(folder, measured) : new DiskCleanup.EmptyResult(0, 0, [], 0);
+
+    /// <summary>
+    /// For --selftest-pc: measure a review folder, drop a new file in it, run the erase as the window does.
+    /// The new file must stay and the count must match what was shown.
+    /// </summary>
+    internal static (bool NewFileKept, long Shown, long Freed, int Deleted) ReviewSelfTest(string folder, string arrivesLater)
+    {
+        var review = ReviewAction(folder, CancellationToken.None) ?? throw new InvalidOperationException("pasta de revisão não aceita: " + (DiskCleanup.FolderProblem(folder) ?? "vazia"));
+        File.WriteAllBytes(arrivesLater, new byte[777]);
+        var result = EmptyReview(review);
+        return (File.Exists(arrivesLater), review.Bytes, result.Freed, result.Deleted);
     }
 
     private static List<CleanFile> ScanOldTemp(string tempRoot, TimeSpan minAge, CancellationToken token)
@@ -471,14 +498,16 @@ internal sealed class PcOptimizeForm : Form
         if (review is not null)
         {
             var ok = MessageBox.Show(this,
-                $"Você marcou esvaziar a pasta de revisão:\n{review.TrashPath}\n\nIsso apaga de vez {DiskCleanup.Size(review.Bytes)} que já estavam lá para revisão.\nConfirmar?",
+                $"Você marcou esvaziar a pasta de revisão:\n{review.TrashPath}\n\nIsso apaga de vez {DiskCleanup.Size(review.Bytes)}: só o que estava lá na análise. O que chegou depois fica.\nConfirmar?",
                 Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
             if (!ok) return;
         }
 
         _busy = true;
+        _running = true;
         _run.Enabled = _scan.Enabled = false;
         _status.Text = "Aplicando otimizações…";
+        var owner = Handle;   // read here, on the window's thread, never inside the background task
         var beforeMem = PcMonitor.ReadMemoryGb();
         var summary = new List<string>();
         try
@@ -488,27 +517,28 @@ internal sealed class PcOptimizeForm : Form
                 if (act.Kind == "tabs")
                 {
                     var n = _suspendTabs?.Invoke() ?? 0;
-                    summary.Add(n > 0 ? $"{n} aba(s) da Central hibernadas" : "Abas da Central já descansando");
+                    summary.Add(n > 0 ? $"{Plural(n, "aba da Central hibernada", "abas da Central hibernadas")}" : "Abas da Central já descansando");
                 }
                 else if (act.Kind == "ram")
                 {
                     var trimmed = await Task.Run(() => PcProcessOps.TrimWorkingSets(PcProcessOps.ForegroundPid()), _closing.Token);
-                    summary.Add($"RAM ajustada em {trimmed} processo(s)");
+                    summary.Add($"RAM ajustada em {Plural(trimmed, "processo", "processos")}");
                 }
                 else if (act.Kind == "priority" && act.Pids is { Count: > 0 })
                 {
                     var lowered = await Task.Run(() => act.Pids.Count(pid => PcProcessOps.TrySetPriority(pid, ProcessPriorityClass.BelowNormal, out _)), _closing.Token);
-                    summary.Add($"{lowered} processo(s) em prioridade baixa");
+                    summary.Add($"{Plural(lowered, "processo", "processos")} em prioridade baixa");
                 }
                 else if (act.Kind == "temp" && act.TempFiles is { Count: > 0 })
                 {
-                    var report = await Task.Run(() => RecycleTempFiles(act.TempFiles, Handle, _closing.Token), _closing.Token);
-                    summary.Add($"{report.Recycled} temporário(s) ({DiskCleanup.Size(report.RecycledBytes)}) na Lixeira");
+                    var report = await Task.Run(() => RecycleTempFiles(act.TempFiles, owner, _closing.Token), _closing.Token);
+                    summary.Add($"{Plural(report.Recycled, "temporário", "temporários")} ({DiskCleanup.Size(report.RecycledBytes)}) na Lixeira");
                 }
-                else if (act.Kind == "review" && review?.TrashPath is { } folder)
+                else if (act.Kind == "review" && review is not null)
                 {
-                    var empty = await Task.Run(() => DiskCleanup.Empty(folder), _closing.Token);
-                    summary.Add($"Revisão esvaziada: {DiskCleanup.Size(empty.Freed)} ({empty.Deleted} arquivos)");
+                    var empty = await Task.Run(() => EmptyReview(review), _closing.Token);
+                    summary.Add($"Revisão esvaziada: {DiskCleanup.Size(empty.Freed)} ({Plural(empty.Deleted, "arquivo", "arquivos")})" +
+                        (empty.Changed > 0 ? $" · {Plural(empty.Changed, "item mudou", "itens mudaram")} depois da análise e ficou" : ""));
                 }
             }
             if (IsDisposed) return;
@@ -521,10 +551,25 @@ internal sealed class PcOptimizeForm : Form
         finally
         {
             _busy = false;
+            _running = false;
             if (!IsDisposed) _scan.Enabled = true;
         }
         await ScanAsync();
     }
+
+    /// <summary>While the optimization runs the window stays open (like the cleanup): closing would leave it half done, unreported.</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_running && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            _status.Text = "Aguarde terminar: a otimização está em andamento.";
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    internal static string Plural(int n, string one, string many) => $"{n:N0} {(n == 1 ? one : many)}";
 
     private static SendReport RecycleTempFiles(List<CleanFile> files, IntPtr owner, CancellationToken cancel)
     {
@@ -562,16 +607,27 @@ internal sealed class MacOptimizeForm : Form
 {
     private static MacOptimizeForm? _open;
 
-    public static void Open(Action? refreshMac)
+    public static void Open(Action? refreshMac, IWin32Window? owner = null)
     {
-        if (_open is { IsDisposed: false }) { _open.Activate(); _ = _open.LoadAsync(); return; }
+        if (_open is { IsDisposed: false }) { MonitorContext.BringWindowToFront(_open); _ = _open.LoadAsync(); return; }
         _open = new MacOptimizeForm(refreshMac);
-        _open.Show();
+        _open.Show(owner);
     }
 
     private static readonly string[] KeepMacNames = ["ffmpeg", "blender", "remotion", "claude", "codex", "t3", "sshd", "WindowServer", "Finder", "Dock", "launchd", "Terminal", "RustDesk", "tailscaled", "node"];
 
-    private sealed record MacOptItem(string Kind, string Title, string Impact, string Detail, bool DefaultChecked, string? Path = null, int Pid = 0);
+    /// <summary>
+    /// MacOS's own services: Spotlight (mds, mds_stores, mdworker…), Siri and the kernel come and go by
+    /// themselves, mostly run as root (renice from the user fails) and lowering them frees no memory. Never offered.
+    /// </summary>
+    private static readonly string[] MacSystemNames = ["mds", "mdworker", "mdsync", "siriactionsd", "siriknowledged", "kernel_task", "BackgroundShortcutRunner", "photoanalysisd", "mediaanalysisd", "corespotlightd", "spotlightknowledged", "backupd", "softwareupdated", "XprotectService", "syspolicyd", "trustd", "cloudd", "bird", "fileproviderd", "coreaudiod", "hidd", "opendirectoryd", "logd", "powerd", "configd"];
+
+    internal static bool MacSystemProcess(string name, string args) =>
+        MacSystemNames.Any(s => name.StartsWith(s, StringComparison.OrdinalIgnoreCase))
+        || args.StartsWith("/System/", StringComparison.Ordinal) || args.StartsWith("/usr/libexec/", StringComparison.Ordinal)
+        || args.StartsWith("/usr/sbin/", StringComparison.Ordinal) || args.StartsWith("/sbin/", StringComparison.Ordinal);
+
+    private sealed record MacOptItem(string Kind, string Title, string Impact, string Detail, bool DefaultChecked, string? Path = null, int[]? Pids = null);
 
     private readonly Action? _refreshMac;
     private readonly ListView _list = new()
@@ -586,7 +642,7 @@ internal sealed class MacOptimizeForm : Form
     private readonly Button _trash = MacUi.Button("Lixeira do Mac", 130);
     private readonly Label _status = new() { AutoSize = true, ForeColor = MacUi.Dim, Margin = new Padding(10, 9, 0, 0) };
     private readonly CancellationTokenSource _closing = new();
-    private bool _busy;
+    private bool _busy, _running;
 
     private MacOptimizeForm(Action? refreshMac)
     {
@@ -595,13 +651,15 @@ internal sealed class MacOptimizeForm : Form
         var intro = new Label
         {
             Dock = DockStyle.Top, Height = 54, Padding = new Padding(12, 10, 12, 0), ForeColor = MacUi.Dim,
-            Text = "Alivia processos pesados ociosos (renice +10) e caches rápidos do sistema (Lixeira do Mac, sem apagar de vez). " +
-                   "Renders ativos, IAs (T3/Claude/Codex) e pastas de projetos nunca são tocados."
+            Text = "Move caches que se refazem sozinhos para a Lixeira do Mac (nada é apagado de vez) e pode reduzir a prioridade (renice +10) de apps pesados. " +
+                   "Temporários de render só aparecem com mais de 2 h parados e sem ffmpeg, Blender ou Remotion rodando; IAs (T3/Claude/Codex) e projetos não são tocados."
         };
+        MacUi.FitIntro(intro);
         _list.Columns.Add("Otimização no Mac", 330);
         _list.Columns.Add("Impacto", 100, HorizontalAlignment.Right);
         _list.Columns.Add("Detalhes", 410);
-        var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 48, Padding = new Padding(10, 8, 10, 8), BackColor = MacUi.Back };
+        MacUi.StyleColumns(_list);
+        var bar = MacUi.Actions();
         bar.Controls.AddRange([_go, _reload, _clean, _procs, _trash, _status]);
         Controls.Add(_list);
         Controls.Add(intro);
@@ -635,20 +693,28 @@ internal sealed class MacOptimizeForm : Form
                 items.Add(new MacOptItem("trash", c.What, MacCleanupForm.Size(c.Kb), c.Path, true, Path: c.Path));
 
             var s = MacMonitor.Sections(output);
-            foreach (var p in (s.TryGetValue("PROCS", out var lines) ? lines : []).Select(MacMonitor.ParseProc).OfType<MacMonitor.MacProc>())
+            // One line per app: four "mdworker_shared" were four lines; system services are left alone and
+            // the line starts unticked (renice frees no memory, it only gives way to the app in front).
+            var heavy = (s.TryGetValue("PROCS", out var lines) ? lines : []).Select(MacMonitor.ParseProc).OfType<MacMonitor.MacProc>()
+                .Where(p => p.Pid > 1 && !KeepMacNames.Any(k => p.Name.Contains(k, StringComparison.OrdinalIgnoreCase)) && !MacSystemProcess(p.Name, p.Args))
+                .Where(p => p.Cpu >= 15 || p.RssKb >= 450 * 1024)
+                .GroupBy(p => p.Name, StringComparer.OrdinalIgnoreCase);
+            foreach (var g in heavy)
             {
-                if (p.Pid <= 1) continue;
-                var lowName = p.Name.ToLowerInvariant();
-                if (KeepMacNames.Any(k => lowName.Contains(k, StringComparison.OrdinalIgnoreCase))) continue;
-                if (p.Cpu < 15 && p.RssKb < 450 * 1024) continue;
-                items.Add(new MacOptItem("renice", $"Reduzir prioridade: {p.Name}", $"{p.RssKb / 1024:0} MB", $"PID {p.Pid} · renice +10 (mantém aberto)", true, Pid: p.Pid));
+                var pids = g.Select(p => p.Pid).ToArray();
+                var cpu = g.Sum(p => p.Cpu);
+                // Revisão the impact says why it is listed (an app in by its memory read "CPU 0%").
+                var impact = cpu >= 15 ? $"CPU {cpu:0}%" : MacCleanupForm.Size(g.Sum(p => (double)p.RssKb));
+                items.Add(new MacOptItem("renice", $"Reduzir prioridade: {g.Key}" + (pids.Length > 1 ? $" ×{pids.Length}" : ""), impact,
+                    (pids.Length == 1 ? $"PID {pids[0]}" : $"PIDs {string.Join(", ", pids.Take(4))}{(pids.Length > 4 ? "…" : "")}") + " · renice +10 (continua aberto; não libera memória)",
+                    false, Pids: pids));
             }
             _list.BeginUpdate();
             _list.Items.Clear();
             foreach (var it in items)
                 _list.Items.Add(new ListViewItem([it.Title, it.Impact, it.Detail]) { Tag = it, Checked = it.DefaultChecked });
             _list.EndUpdate();
-            _status.Text = items.Count == 0 ? "Mac já está leve e limpo." : $"{items.Count} otimização(ões) encontradas";
+            _status.Text = items.Count == 0 ? "Mac já está leve e limpo." : items.Count == 1 ? "1 otimização encontrada" : $"{items.Count} otimizações encontradas";
         }
         catch (OperationCanceledException) { }
         finally { _busy = false; if (!IsDisposed) { _reload.Enabled = true; _go.Enabled = _list.CheckedItems.Count > 0; } }
@@ -659,35 +725,54 @@ internal sealed class MacOptimizeForm : Form
         if (_busy) return;
         var picked = _list.CheckedItems.Cast<ListViewItem>().Select(i => (MacOptItem)i.Tag!).ToList();
         if (picked.Count == 0) return;
+        var trashPaths = picked.Where(x => x.Kind == "trash" && x.Path is not null).Select(x => x.Path!).ToList();
+        // Moving is confirmed, as in "Limpar arquivos": one click used to move everything ticked.
+        if (trashPaths.Count > 0 && MessageBox.Show(this,
+                $"Mover {PcOptimizeForm.Plural(trashPaths.Count, "item", "itens")} para a Lixeira do Mac?\n\n" +
+                string.Join("\n", trashPaths.Take(6).Select(p => "• " + System.IO.Path.GetFileName(p.TrimEnd('/')))) + (trashPaths.Count > 6 ? $"\n• … e mais {trashPaths.Count - 6}" : "") +
+                "\n\nNada é apagado de vez: dá para tirar da Lixeira.", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            return;
         _busy = true;
+        _running = true;
         _go.Enabled = _reload.Enabled = false;
         _status.Text = "Otimizando o Mac…";
         var summary = new List<string>();
         try
         {
-            var trashPaths = picked.Where(x => x.Kind == "trash" && x.Path is not null).Select(x => x.Path!).ToList();
             if (trashPaths.Count > 0)
             {
                 var (_, output, error) = await MacMonitor.RunSshAsync(MacCleanupForm.MoveScript(trashPaths, DateTime.Now), TimeSpan.FromSeconds(120), _closing.Token);
                 if (IsDisposed) return;
                 var moved = output.Replace("\r", "").Split('\n').Count(l => l.StartsWith("OK ", StringComparison.Ordinal));
-                summary.Add($"{moved} de {trashPaths.Count} item(ns) movidos para a Lixeira do Mac" + (moved == 0 && error.Length > 0 ? $" ({error})" : ""));
+                summary.Add($"{moved} de {PcOptimizeForm.Plural(trashPaths.Count, "item movido", "itens movidos")} para a Lixeira do Mac" + (moved == 0 && error.Length > 0 ? $" ({error})" : ""));
             }
-            var pids = picked.Where(x => x.Kind == "renice" && x.Pid > 1).Select(x => x.Pid).Distinct().ToList();
+            var pids = picked.Where(x => x.Kind == "renice" && x.Pids is not null).SelectMany(x => x.Pids!).Where(pid => pid > 1).Distinct().ToList();
             if (pids.Count > 0)
             {
                 var cmd = string.Join("; ", pids.Select(pid => $"renice +10 -p {pid} >/dev/null 2>&1 && echo RENICE_OK")) + "\necho @@END";
                 var (_, output, _) = await MacMonitor.RunSshAsync(cmd, TimeSpan.FromSeconds(20), _closing.Token);
                 if (IsDisposed) return;
                 var ok = output.Replace("\r", "").Split('\n').Count(l => l.Trim() == "RENICE_OK");
-                summary.Add($"{ok} processo(s) com prioridade reduzida");
+                summary.Add($"{PcOptimizeForm.Plural(ok, "processo", "processos")} com prioridade reduzida" + (ok < pids.Count ? $" (o Mac recusou {pids.Count - ok})" : ""));
             }
             _refreshMac?.Invoke();
             MessageBox.Show(this, string.Join("\n", summary) + "\n\nPara liberar o espaço dos arquivos movidos, esvazie a Lixeira no Mac quando quiser.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (OperationCanceledException) { return; }
-        finally { _busy = false; if (!IsDisposed) _reload.Enabled = true; }
+        finally { _busy = false; _running = false; if (!IsDisposed) _reload.Enabled = true; }
         await LoadAsync();
+    }
+
+    /// <summary>While the Mac is being changed the window stays open: closing would cut the ssh in the middle of the move.</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_running && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            _status.Text = "Aguarde terminar: o Mac está sendo otimizado.";
+            return;
+        }
+        base.OnFormClosing(e);
     }
 
     private async Task OpenMacTrashAsync()

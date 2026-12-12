@@ -171,7 +171,7 @@ internal sealed class InfoPopup : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
-        BackColor = Color.FromArgb(10, 13, 22);
+        BackColor = Theme.Skin(Color.FromArgb(10, 13, 22));
         AutoScaleMode = AutoScaleMode.None;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
     }
@@ -291,7 +291,7 @@ internal sealed class InfoPopup : Form
         y += 6;
         if (sheet.Rows.Count > 0)
         {
-            if (paint) using (var line = new Pen(Color.FromArgb(36, 44, 66))) gr.DrawLine(line, Pad, y, W - Pad, y);
+            if (paint) using (var line = new Pen(Theme.Skin(Color.FromArgb(36, 44, 66)))) gr.DrawLine(line, Pad, y, W - Pad, y);
             y += 10;
         }
 
@@ -315,7 +315,7 @@ internal sealed class InfoPopup : Form
         if (sheet.Notes.Count > 0)
         {
             y += 2;
-            if (paint) using (var line = new Pen(Color.FromArgb(36, 44, 66))) gr.DrawLine(line, Pad, y, W - Pad, y);
+            if (paint) using (var line = new Pen(Theme.Skin(Color.FromArgb(36, 44, 66)))) gr.DrawLine(line, Pad, y, W - Pad, y);
             y += 9;
             foreach (var note in sheet.Notes)
             {
@@ -333,7 +333,7 @@ internal sealed class InfoPopup : Form
         g.Clear(BackColor);
         g.ScaleTransform(_scale, _scale);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        using (var border = new Pen(Color.FromArgb(52, 62, 90), 1.2f))
+        using (var border = new Pen(Theme.Skin(Color.FromArgb(52, 62, 90)), 1.2f))
         using (var path = Theme.Rounded(new RectangleF(0.6f, 0.6f, W - 1.2f, _height - 1.2f), 8))
             g.DrawPath(border, path);
         Layout(g);

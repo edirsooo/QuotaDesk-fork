@@ -49,7 +49,8 @@ internal sealed class CreativeShelf : Control
         _shown = capacity >= n ? n : Math.Max(0, capacity - 1);
         var slots = _shown + (_shown < n ? 1 : 0);
         var width = slots * _tile + Math.Max(0, slots - 1) * _gap;
-        Visible = slots >= 1;
+        // with no room for even the "…" the row is hidden (it was "visible" with width 0).
+        Visible = slots >= 1 && room >= _tile;
         SetBounds(left, 0, Math.Max(0, Math.Min(width, room)), barHeight);
         // Painted again only when something changed.
         var fitted = (_tile, _gap, _shown, _s, left, room, barHeight);
@@ -185,8 +186,9 @@ internal sealed class CreativeShelf : Control
     {
         _choice?.Dispose();
         _choice = AppMenu.Create(_s);
-        _choice.Items.Add(AppMenu.Heading(_choice, "Mostrar no topo da Central"));
-        CentralForm.FillServices(_choice, _choice.Items, central: true);
+        // the whole bar is editable here, not only the creative sites.
+        _form.FillBarTools(_choice, _choice.Items);
+        CentralForm.KeepWhileChoosing(_choice);
         _choice.Show(this, at);
     }
 

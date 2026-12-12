@@ -12,7 +12,7 @@ namespace AIUsageMonitor;
 internal sealed class VolumeSlider : Control
 {
     private const int Min = 5, Max = 100, Step = 5;
-    private static readonly Color Accent = Color.FromArgb(0, 200, 220);
+    private static Color Accent => Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220);
     private readonly SoundChannel _channel;
     private bool _drag;
 
@@ -117,14 +117,14 @@ internal sealed class VolumeSlider : Control
         var thick = 6 * S;
         var track = new RectangleF(from - Knob / 2 + 2, cy - thick / 2, to - from + Knob - 4, thick);
         using (var path = Theme.Rounded(track, thick / 2))
-        using (var back = new SolidBrush(Color.FromArgb(38, 42, 62))) g.FillPath(back, path);
+        using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(38, 42, 62)))) g.FillPath(back, path);
         var filled = new RectangleF(track.X, track.Y, Math.Max(thick, x - track.X), thick);
         using (var path = Theme.Rounded(filled, thick / 2))
         using (var fill = new SolidBrush(on ? Accent : Color.FromArgb(92, 98, 124))) g.FillPath(fill, path);
         using (var knob = new SolidBrush(on ? Color.FromArgb(232, 246, 250) : Color.FromArgb(150, 156, 180)))
             g.FillEllipse(knob, x - Knob / 2, cy - Knob / 2, Knob, Knob);
         // Sized in pixels for this monitor: a point size answers for the primary screen and came out small at 150%.
-        using var font = new Font(Theme.Mono ?? FontFamily.GenericSansSerif, 12.5f * S, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var font = new Font(Theme.InterfaceFace, 12.5f * S, FontStyle.Bold, GraphicsUnit.Pixel);
         var label = !works ? "—" : on ? _channel.Level() + "%" : "mudo";
         TextRenderer.DrawText(g, label, font, new Rectangle((int)(Width - 44 * S), 0, (int)(44 * S), Height), on ? Theme.Text : Theme.TextFaint,
             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
@@ -159,7 +159,7 @@ internal sealed class VolumePopup : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
-        BackColor = Theme.Modern ? Color.FromArgb(34, 37, 41) : Color.FromArgb(18, 21, 34);
+        BackColor = Theme.Modern ? Theme.ModernCard : Theme.Skin(Color.FromArgb(18, 21, 34));
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
         foreach (var channel in SoundChannel.All(hold))
         {
@@ -319,7 +319,7 @@ internal sealed class VolumePopup : Form
         using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 10 * _s))
         using (var edge = new Pen(DarkForm.Edge)) g.DrawPath(edge, path);
         Font Face(float px, FontStyle style = FontStyle.Regular) => Theme.Modern ? new Font("Segoe UI", px * _s, style, GraphicsUnit.Pixel)
-            : new Font(Theme.Mono ?? FontFamily.GenericSansSerif, (px - 1) * _s, style, GraphicsUnit.Pixel);
+            : new Font(Theme.InterfaceFace, (px - 1) * _s, style, GraphicsUnit.Pixel);
         Rectangle Box(float x, float y, float w, float h) => new((int)(x * _s), (int)(y * _s), (int)(w * _s), (int)(h * _s));
         const TextFormatFlags Flags = TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine;
 
@@ -340,21 +340,21 @@ internal sealed class VolumePopup : Form
 
         var state = g.Save();
         g.ScaleTransform(_s, _s);
-        var accent = Color.FromArgb(0, 200, 220);
-        Color Tone(string id) => !PanelSound.Available ? Color.FromArgb(80, 86, 108) : _hover == id ? Color.White : Color.FromArgb(188, 196, 216);
-        using (var disc = new SolidBrush(!PanelSound.Available && _hover != "play" ? Color.FromArgb(70, 78, 104) : _hover == "play" ? ControlPaint.Light(accent, 0.3f) : accent)) g.FillEllipse(disc, PlayRect);
+        var accent = Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220);
+        Color Tone(string id) => !PanelSound.Available ? Theme.Skin(Color.FromArgb(80, 86, 108)) : _hover == id ? Color.White : Color.FromArgb(188, 196, 216);
+        using (var disc = new SolidBrush(!PanelSound.Available && _hover != "play" ? Theme.Skin(Color.FromArgb(70, 78, 104)) : _hover == "play" ? ControlPaint.Light(accent, 0.3f) : accent)) g.FillEllipse(disc, PlayRect);
         for (var i = 0; i < _rows.Count; i++)
         {
             var on = Works(i) && _rows[i].Channel.On();
             var sw = SwitchRect(i);
             using (var path = Theme.Rounded(sw, sw.Height / 2))
-            using (var fill = new SolidBrush(on ? accent : _hover == "switch" + i ? Color.FromArgb(54, 60, 84) : Color.FromArgb(38, 42, 62))) g.FillPath(fill, path);
+            using (var fill = new SolidBrush(on ? accent : _hover == "switch" + i ? Theme.Skin(Color.FromArgb(54, 60, 84)) : Theme.Skin(Color.FromArgb(38, 42, 62)))) g.FillPath(fill, path);
             var knob = sw.Height - 8;
-            using var dot = new SolidBrush(on ? Color.FromArgb(14, 22, 36) : Color.FromArgb(150, 156, 180));
+            using var dot = new SolidBrush(on ? Theme.Skin(Color.FromArgb(14, 22, 36)) : Color.FromArgb(150, 156, 180));
             g.FillEllipse(dot, on ? sw.Right - knob - 4 : sw.X + 4, sw.Y + 4, knob, knob);
         }
         var c = new PointF(PlayRect.X + 18, PlayRect.Y + 18);
-        using (var ink = new SolidBrush(Color.FromArgb(12, 18, 30)))
+        using (var ink = new SolidBrush(Theme.Skin(Color.FromArgb(12, 18, 30))))
             if (PanelSound.Playing) { g.FillRectangle(ink, c.X - 6.5f, c.Y - 7, 4.5f, 14); g.FillRectangle(ink, c.X + 2, c.Y - 7, 4.5f, 14); }
             else g.FillPolygon(ink, [new PointF(c.X - 5, c.Y - 8), new PointF(c.X + 9, c.Y), new PointF(c.X - 5, c.Y + 8)]);
         foreach (var (id, r) in new[] { ("next", NextRect), ("loop", LoopRect), ("list", ListRect) })

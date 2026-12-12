@@ -22,13 +22,13 @@ internal sealed class CreditsDialog : DarkForm
     private int Px(float v) => (int)Math.Round(v * F);
 
     private const float WindowWidth = 820, BodyHeight = 584, FooterHeight = 56, ListWidth = 280, Pad = 28;
-    private static readonly Color ListBack = Color.FromArgb(9, 11, 19);
-    private static readonly Color Hairline = Color.FromArgb(30, 36, 54);
-    private static readonly Color CardBack = Color.FromArgb(17, 20, 34);
-    private static readonly Color CardEdge = Color.FromArgb(38, 45, 70);
-    private static readonly Color FieldBack = Color.FromArgb(20, 24, 40);
-    private static readonly Color FieldEdge = Color.FromArgb(52, 62, 90);
-    private static readonly Color SoftGreen = Theme.Mix(Theme.Green, Theme.TextDim, 0.45f);
+    private static Color ListBack => Theme.Modern ? Theme.ModernBg : Theme.Skin(Color.FromArgb(9, 11, 19));
+    private static Color Hairline => Theme.Modern ? Theme.ModernEdge : Theme.Skin(Color.FromArgb(30, 36, 54));
+    private static Color CardBack => Theme.Modern ? Theme.ModernCard : Theme.Skin(Color.FromArgb(17, 20, 34));
+    private static Color CardEdge => Theme.Modern ? Theme.ModernEdge : Theme.Skin(Color.FromArgb(38, 45, 70));
+    private static Color FieldBack => Theme.Modern ? Theme.ModernRaised : Theme.Skin(Color.FromArgb(20, 24, 40));
+    private static Color FieldEdge => Theme.Modern ? Theme.ModernEdge : Theme.Skin(Color.FromArgb(52, 62, 90));
+    private static Color SoftGreen => Theme.Mix(Theme.Green, Theme.TextDim, 0.45f);
     private static readonly CultureInfo Pt = CultureInfo.GetCultureInfo("pt-BR");
 
     [Flags] private enum CycleUse { None = 0, Allowance = 1, Dates = 2, Repeat = 4, CycleOnly = 8, All = 15 }
@@ -58,7 +58,10 @@ internal sealed class CreditsDialog : DarkForm
     private readonly DialogButton _cycleButton = new("Ajustar ciclo", ButtonLook.Link);
     private readonly Label _cycleHint = Lbl("", Theme.TextDim);
     private readonly Label _allowLabel = Lbl("Franquia"), _startLabel = Lbl("Início do ciclo"), _endLabel = Lbl("Próxima renovação");
-    private readonly Field _allow = new(false, "ex.: 4.000"), _start = new(false, "dd/mm/aaaa hh:mm"), _end = new(false, "dd/mm/aaaa hh:mm");
+    // masked while typing; same look.
+    private readonly Field _allow = new(false, "ex.: 4.000", MaskKind.Integer, MaskOptions.Decimals),
+        _start = new(false, DatePlaceholder, MaskKind.DateTime), _end = new(false, DatePlaceholder, MaskKind.DateTime);
+    private const string DatePlaceholder = "dd/mm/aaaa hh:mm";
     private readonly ToggleSwitch _repeat = new() { AccessibleName = "Repetir o ciclo todo mês" }, _cycleOnly = new() { AccessibleName = "Saldo sem créditos extras" };
     private readonly Label _repeatLabel = Lbl("Repetir mensal", Theme.Text), _cycleOnlyLabel = Lbl("Sem extras", Theme.Text);
     private readonly DialogButton _saveCycle = new("Salvar ciclo", ButtonLook.Secondary);
@@ -254,6 +257,27 @@ internal sealed class CreditsDialog : DarkForm
     {
         try { return (IsHandleCreated ? Screen.FromHandle(Handle) : Screen.PrimaryScreen)?.WorkingArea.Height ?? int.MaxValue; }
         catch (ArgumentException) { return int.MaxValue; }
+    }
+
+    internal override void RefreshChrome()
+    {
+        base.RefreshChrome();
+        _list.BackColor = ListBack;
+        _footer.BackColor = _detail.BackColor = _view.BackColor = Surface;
+        foreach (var parent in new Control[] { _detail, _footer, _view })
+            foreach (Control control in parent.Controls)
+            {
+                control.BackColor = control is Panel and not Field ? Hairline : Surface;
+                if (control is Label) control.ForeColor = Theme.TextDim;
+            }
+        foreach (var label in new[] { _shownLabel, _repeatLabel, _cycleOnlyLabel }) label.ForeColor = Theme.Text;
+        foreach (var field in new[] { _key, _allow, _start, _end })
+        {
+            field.Box.BackColor = FieldBack;
+            field.Box.ForeColor = Theme.Text;
+        }
+        ApplyScale();
+        Render();
     }
 
     private void ApplyScale()
@@ -483,6 +507,17 @@ internal sealed class CreditsDialog : DarkForm
         _allow.Text = cycle.Allowance is { } a ? CreditFigures.N(a) : "";
         _start.Text = cycle.StartsAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm", Pt) ?? "";
         _end.Text = cycle.ResetsAt?.LocalDateTime.ToString("dd/MM/yyyy HH:mm", Pt) ?? "";
+        // an empty field shows in grey what the service gave; the hint line above says
+        // the grey dates are the service's ("(serviço)" after the date does not fit the box at 100%).
+        var service = _agent.ServiceCycle(_id, DateTimeOffset.Now);
+        string Example(DateTimeOffset? d) => d is { } v ? v.LocalDateTime.ToString("dd/MM/yyyy HH:mm", Pt) : DatePlaceholder;
+        _start.Box.PlaceholderText = Example(service.Start);
+        _end.Box.PlaceholderText = Example(service.End);
+        _allow.Box.PlaceholderText = service.Allowance is { } total ? CreditFigures.N(total) : "ex.: 4.000";
+        string Tip(string what, string? value) => value is null ? "" : $"{what} lida do serviço: {value}. Deixe vazio para usar a do serviço.";
+        _tips.SetToolTip(_start.Box, Tip("Data", service.Start is { } s0 ? Example(s0) : null));
+        _tips.SetToolTip(_end.Box, Tip("Data", service.End is { } e0 ? Example(e0) : null));
+        _tips.SetToolTip(_allow.Box, Tip("Franquia", service.Allowance is { } t0 ? CreditFigures.N(t0) : null));
         _repeat.Checked = cycle.RepeatMonthly;
         _cycleOnly.Checked = cycle.BalanceIsCycleOnly;
         _key.Text = "";
@@ -512,7 +547,14 @@ internal sealed class CreditsDialog : DarkForm
         _shown.Checked = CreditChoice.IsShown(_id);
         _loading = false;
         _cycleButton.Expanded = _cycleOpen;
-        _cycleHint.Text = _id == "flow" ? "O Flow informa saldo e renovação; digite a franquia." : "Só se o serviço não informar. Campo vazio = não informado.";
+        // an allowance saved here that the service now replaces says so (Higgsfield: 1.200 saved, 3.000 read).
+        var fromService = _agent.ServiceCycle(_id, now);
+        _cycleHint.Text = _id == "flow" ? "O Flow informa saldo e renovação; digite a franquia."
+            : fromService.Allowance is { } st && _agent.GetCycle(_id).Allowance is { } mine && mine != st
+                ? $"Franquia {CreditFigures.N(mine)} salva aqui: substituída pelo serviço ({CreditFigures.N(st)})."
+            : fromService.Start is not null || fromService.End is not null || fromService.Allowance is not null
+                ? "Em cinza, o que o serviço informa. Campo vazio = vale o do serviço."
+                : "Só se o serviço não informar. Campo vazio = não informado.";
         _tips.SetToolTip(_cycleButton, "Franquia e datas do ciclo, para quando o serviço não as informa.");
         _tips.SetToolTip(_repeat, "Repete o ciclo todo mês a partir da renovação.");
         _tips.SetToolTip(_repeatLabel, "Repete o ciclo todo mês a partir da renovação.");
@@ -782,12 +824,21 @@ internal sealed class CreditsDialog : DarkForm
     }
 
     private static readonly string[] DateFormats = ["dd/MM/yyyy HH:mm", "d/M/yyyy H:mm", "dd/MM/yyyy", "d/M/yyyy", "dd/MM/yy HH:mm", "dd/MM/yy", "d/M/yy"];
-    private static bool TryDate(string text, out DateTimeOffset? value)
+    /// <summary>
+    /// A cycle date as typed. digits alone too ("291226", "29122026", "291226 0513", "29122026 0513").
+    /// A date without a time takes <paramref name="timeIfMissing"/> or, with no service time known, 00:00.
+    /// </summary>
+    internal static bool TryDate(string text, out DateTimeOffset? value, TimeSpan? timeIfMissing = null)
     {
         value = null;
         text = text.Trim();
         if (text.Length == 0) return true;
-        if (!DateTime.TryParseExact(text, DateFormats, Pt, DateTimeStyles.AllowWhiteSpaces, out var d)) return false;
+        bool hasTime;
+        if (DateTime.TryParseExact(text, DateFormats, Pt, DateTimeStyles.AllowWhiteSpaces, out var d)) hasTime = text.Contains(':');
+        else if (!InputMask.TryParseDateTime(text, out d, out hasTime)) return false;
+        // Revisão a year the mask could not mean ("29/12/2605", "20/02/6122" from 2026-12-29) is refused.
+        if (d.Year is < 2000 or > 2100) return false;
+        if (!hasTime && timeIfMissing is { } time) d = d.Date + time;
         value = new DateTimeOffset(d);
         return true;
     }
@@ -802,12 +853,21 @@ internal sealed class CreditsDialog : DarkForm
             Render();
             field.Box.Focus();
         }
-        if (!TryNumber(_allow.Text, out var allowance)) { Fail("Franquia: use só números, como 4.000.", _allow); return; }
+        // Enter saves before the field is left: the two-digit year and the bare hour are completed first.
+        foreach (var field in new[] { _allow, _start, _end }) InputMask.Complete(field.Box);
+        if (!TryNumber(_allow.Text, out var allowance)) { Fail("Franquia: use um número maior que zero, como 4.000.", _allow); return; }
         DateTimeOffset? start = old.StartsAt, end = old.ResetsAt;
         if (uses.HasFlag(CycleUse.Dates))
         {
-            if (!TryDate(_start.Text, out start)) { Fail("Início do ciclo: use dd/mm/aaaa hh:mm.", _start); return; }
-            if (!TryDate(_end.Text, out end)) { Fail("Próxima renovação: use dd/mm/aaaa hh:mm.", _end); return; }
+            var service = _agent.ServiceCycle(_id, DateTimeOffset.Now);
+            var serviceTime = (service.End ?? service.Start) is { } st ? new TimeSpan(st.LocalDateTime.Hour, st.LocalDateTime.Minute, 0) : (TimeSpan?)null;
+            if (!TryDate(_start.Text, out start, serviceTime)) { Fail("Início do ciclo: use dd/mm/aaaa hh:mm (ou só os números).", _start); return; }
+            if (!TryDate(_end.Text, out end, serviceTime)) { Fail("Próxima renovação: use dd/mm/aaaa hh:mm (ou só os números).", _end); return; }
+            // only the renewal typed is enough when the service gave the cycle's start (and the other way round).
+            if (start is null && end is { } until && service.Start is { } from && from < until) start = from;
+            if (end is null && start is { } since && service.End is { } to && to > since) end = to;
+            if (start is null && end is not null) { Fail("Preencha também o Início do ciclo (ex.: um mês antes da renovação).", _start); return; }
+            if (start is not null && end is null) { Fail("Preencha também a Próxima renovação.", _end); return; }
         }
         try
         {
@@ -837,7 +897,7 @@ internal sealed class CreditsDialog : DarkForm
         var bmp = new Bitmap(128, 128);
         using var g = Graphics.FromImage(bmp);
         g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.Clear(Color.FromArgb(16, 24, 48));
+        g.Clear(Theme.Skin(Color.FromArgb(16, 24, 48)));
         var accent = Color.FromArgb(138, 180, 255);
         using (var frame = Theme.Rounded(new RectangleF(22, 30, 84, 68), 14))
         using (var pen = new Pen(accent, 8f)) g.DrawPath(pen, frame);
@@ -956,7 +1016,7 @@ internal sealed class CreditsDialog : DarkForm
                 {
                     var card = new RectangleF(0.5f, y + 0.5f, w - 1, h - 1);
                     using var path = Theme.Rounded(card, 8);
-                    using (var back = new SolidBrush(Color.FromArgb(14, 17, 29))) g.FillPath(back, path);
+                    using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(14, 17, 29)))) g.FillPath(back, path);
                     using (var edge = new Pen(CardEdge) { DashStyle = DashStyle.Dash }) g.DrawPath(edge, path);
                     using var ink = new SolidBrush(Theme.Text);
                     using var dim = new SolidBrush(Theme.TextDim);
@@ -1155,7 +1215,7 @@ internal sealed class CreditsDialog : DarkForm
                 if (selected || index == _hover)
                 {
                     using var path = Theme.Rounded(row, 7);
-                    using var fill = new SolidBrush(selected ? Color.FromArgb(25, 30, 50) : Color.FromArgb(17, 20, 33));
+                    using var fill = new SolidBrush(selected ? Theme.Skin(Color.FromArgb(25, 30, 50)) : Theme.Skin(Color.FromArgb(17, 20, 33)));
                     g.FillPath(fill, path);
                     if (selected && Focused && ShowFocusCues)
                         using (var ring = new Pen(Color.FromArgb(170, Theme.Cyan), 1.4f)) g.DrawPath(ring, path);
@@ -1223,18 +1283,18 @@ internal sealed class CreditsDialog : DarkForm
             switch (Look)
             {
                 case ButtonLook.Primary:
-                    fill = Enabled ? Theme.Mix(Surface, Theme.Cyan, _down ? .34f : _hover ? .27f : .19f) : Color.FromArgb(22, 26, 42);
-                    edge = Enabled ? Theme.Cyan : Color.FromArgb(44, 52, 78);
+                    fill = Enabled ? Theme.Mix(Surface, Theme.Cyan, _down ? .34f : _hover ? .27f : .19f) : Theme.Skin(Color.FromArgb(22, 26, 42));
+                    edge = Enabled ? Theme.Cyan : Theme.Skin(Color.FromArgb(44, 52, 78));
                     ink = Enabled ? Theme.Text : Theme.TextDim;
                     break;
                 case ButtonLook.Secondary:
-                    fill = _down ? Color.FromArgb(34, 40, 62) : _hover ? Color.FromArgb(28, 33, 52) : Color.FromArgb(22, 26, 42);
+                    fill = _down ? Theme.Skin(Color.FromArgb(34, 40, 62)) : _hover ? Theme.Skin(Color.FromArgb(28, 33, 52)) : Theme.Skin(Color.FromArgb(22, 26, 42));
                     edge = FieldEdge;
                     ink = Enabled ? Theme.Text : Theme.TextFaint;
                     break;
                 case ButtonLook.Ghost:
                 case ButtonLook.Link:
-                    fill = _hover || _down ? Color.FromArgb(22, 26, 42) : null;
+                    fill = _hover || _down ? Theme.Skin(Color.FromArgb(22, 26, 42)) : null;
                     ink = !Enabled ? Theme.TextFaint : _hover ? Theme.Text : Theme.Label;
                     break;
                 case ButtonLook.Danger:
@@ -1277,7 +1337,7 @@ internal sealed class CreditsDialog : DarkForm
         // Created before the base constructor runs: Text is overridden and must find it.
         public readonly TextBox Box = new() { BorderStyle = BorderStyle.None, BackColor = FieldBack, ForeColor = Theme.Text };
 
-        public Field(bool password, string placeholder)
+        public Field(bool password, string placeholder, MaskKind mask = MaskKind.None, MaskOptions options = MaskOptions.None)
         {
             Box.UseSystemPasswordChar = password;
             Box.PlaceholderText = placeholder;
@@ -1285,6 +1345,7 @@ internal sealed class CreditsDialog : DarkForm
             BackColor = Surface;
             Cursor = Cursors.IBeam;
             Controls.Add(Box);
+            InputMask.Attach(Box, mask, options);
             Box.GotFocus += (_, _) => Invalidate();
             Box.LostFocus += (_, _) => Invalidate();
             Box.FontChanged += (_, _) => Place();
@@ -1325,6 +1386,11 @@ internal sealed class CreditsDialog : DarkForm
     internal void ClickPrimary() => _primary.PerformClick();
     internal void OpenPanels(bool key, bool cycle) { _keyOpen = key; _cycleOpen = cycle; Render(); }
     internal IReadOnlyList<string> ListedIds => _list.Ids;
+    /// <summary>Self-tests: the cycle's boxes (franquia, início, renovação), to type in, and Salvar ciclo.</summary>
+    internal TextBox[] CycleBoxes => [_allow.Box, _start.Box, _end.Box];
+    internal void SaveCycleForTests() => SaveCycle();
+    internal string? NoteText => _notes.TryGetValue(_id, out var n) ? n.Text : null;
+    internal string CycleHint => _cycleHint.Text;
     internal string? StateLine => _view.Model?.State;
 
     /// <summary>The action buttons in order, whether the key box is on screen and which cycle fields are.</summary>

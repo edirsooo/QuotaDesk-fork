@@ -60,7 +60,7 @@ internal sealed class CleanupList : Control
     public CleanupList()
     {
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-        BackColor = Color.FromArgb(14, 17, 30);
+        BackColor = Theme.Skin(Color.FromArgb(14, 17, 30));
         TabStop = true;
     }
 
@@ -285,7 +285,7 @@ internal sealed class CleanupList : Control
         using var ink = new SolidBrush(Theme.Text);
         using var dim = new SolidBrush(Theme.TextDim);
         using var faint = new SolidBrush(Theme.TextFaint);
-        using var edge = new Pen(Color.FromArgb(44, 52, 80));
+        using var edge = new Pen(Theme.Skin(Color.FromArgb(44, 52, 80)));
         var cols = Columns(w);
 
         if (_flat.Count == 0)
@@ -312,7 +312,7 @@ internal sealed class CleanupList : Control
         g.ResetClip();
 
         // Column titles stay on top while the list scrolls.
-        using (var head = new SolidBrush(Color.FromArgb(18, 22, 38))) g.FillRectangle(head, 0, 0, w, HeaderH);
+        using (var head = new SolidBrush(Theme.Skin(Color.FromArgb(18, 22, 38)))) g.FillRectangle(head, 0, 0, w, HeaderH);
         var hf = Theme.Font("mono", 10.5f, FontStyle.Bold);
         using var vcenter = new StringFormat { LineAlignment = StringAlignment.Center };
         using var right = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Far };
@@ -329,13 +329,13 @@ internal sealed class CleanupList : Control
             var track = new RectangleF(w - Bar, HeaderH + 2, Bar - 3, View - 4);
             var thumbH = Math.Max(24, track.Height * View / _content);
             var thumbY = track.Y + (track.Height - thumbH) * (_scroll / Math.Max(1, _content - View));
-            using var tb = new SolidBrush(Color.FromArgb(24, 28, 46));
+            using var tb = new SolidBrush(Theme.Skin(Color.FromArgb(24, 28, 46)));
             using var th = new SolidBrush(_dragging ? Color.FromArgb(120, 130, 170) : Color.FromArgb(80, 90, 128));
             g.FillRectangle(tb, track);
             using var path = Theme.Rounded(new RectangleF(track.X, thumbY, track.Width, thumbH), 3);
             g.FillPath(th, path);
         }
-        using (var frame = new Pen(Current is not null || Current == null && ContainsFocus ? Color.FromArgb(60, 72, 104) : Color.FromArgb(44, 52, 80)))
+        using (var frame = new Pen(Current is not null || Current == null && ContainsFocus ? Theme.Skin(Color.FromArgb(60, 72, 104)) : Theme.Skin(Color.FromArgb(44, 52, 80))))
             g.DrawRectangle(frame, 0, 0, w - 1 / Zoom, LogicalHeight - 1 / Zoom);
     }
 
@@ -359,7 +359,7 @@ internal sealed class CleanupList : Control
 
     private void PaintGroup(Graphics g, Group group, float top, float w, bool focused, Font bold, Font small, Brush dim, Cols cols)
     {
-        using (var back = new SolidBrush(focused ? Color.FromArgb(30, 38, 64) : Color.FromArgb(20, 25, 42))) g.FillRectangle(back, 0, top, w - Bar, GroupH);
+        using (var back = new SolidBrush(focused ? Theme.Skin(Color.FromArgb(30, 38, 64)) : Theme.Skin(Color.FromArgb(20, 25, 42)))) g.FillRectangle(back, 0, top, w - Bar, GroupH);
         using (var stripe = new SolidBrush(group.Accent)) g.FillRectangle(stripe, 0, top + 6, 3, GroupH - 12);
         if (group.Selectable)
         {
@@ -391,9 +391,9 @@ internal sealed class CleanupList : Control
 
     private void PaintRow(Graphics g, Group group, Row row, float top, float w, bool focused, Font text, Font small, Font chipFont, Brush ink, Brush dim, Brush faint, Cols cols)
     {
-        if (focused) using (var back = new SolidBrush(Color.FromArgb(26, 34, 58))) g.FillRectangle(back, 0, top, w - Bar, RowH);
-        else if (row.Item?.Checked == true && row.Selectable) using (var back = new SolidBrush(Color.FromArgb(17, 24, 40))) g.FillRectangle(back, 0, top, w - Bar, RowH);
-        using (var sep = new Pen(Color.FromArgb(24, 29, 48))) g.DrawLine(sep, 0, top + RowH - 0.5f, w - Bar, top + RowH - 0.5f);
+        if (focused) using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(26, 34, 58)))) g.FillRectangle(back, 0, top, w - Bar, RowH);
+        else if (row.Item?.Checked == true && row.Selectable) using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(17, 24, 40)))) g.FillRectangle(back, 0, top, w - Bar, RowH);
+        using (var sep = new Pen(Theme.Skin(Color.FromArgb(24, 29, 48)))) g.DrawLine(sep, 0, top + RowH - 0.5f, w - Bar, top + RowH - 0.5f);
         if (row.Selectable) Box(g, cols.Check, top + (RowH - 14) / 2, row.Item?.Checked == true ? 2 : 0, group.Accent);
         var main = row.Selectable ? ink : dim;
         using var vcenter = new StringFormat { LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter };
@@ -439,7 +439,7 @@ internal sealed class CleanupList : Control
             return;
         }
         using (var fill = new SolidBrush(accent)) g.FillPath(fill, path);
-        using var mark = new Pen(Color.FromArgb(8, 12, 22), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        using var mark = new Pen(Theme.Skin(Color.FromArgb(8, 12, 22)), 2f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         if (state == 1) g.DrawLine(mark, x + 3.5f, y + 7, x + 10.5f, y + 7);
         else g.DrawLines(mark, [new PointF(x + 3, y + 7.5f), new PointF(x + 6, y + 10.5f), new PointF(x + 11, y + 3.8f)]);
     }

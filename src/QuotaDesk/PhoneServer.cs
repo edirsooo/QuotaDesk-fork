@@ -184,9 +184,12 @@ internal sealed class PhoneServer : IDisposable
                     if (Encoding.ASCII.GetString(buffer, 0, read).Contains("\r\n\r\n")) break;
                 }
                 var head = Encoding.ASCII.GetString(buffer, 0, read);
-                var first = head.Split("\r\n")[0].Split(' ');
+                var end = head.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                if (end < 0) { await Respond(stream, 400, "text/plain", []); return; }
+                var lines = head[..end].Split("\r\n");
+                var first = lines[0].Split(' ');
                 if (first.Length < 2 || first[0] != "GET") { await Respond(stream, 405, "text/plain", "GET only"u8.ToArray()); return; }
-                var (status, type, body, cache) = await RouteAsync(first[1]);
+                var (status, type, body, cache) = await RouteAsync(first[1], lines, (IPEndPoint)client.Client.LocalEndPoint!, (IPEndPoint)client.Client.RemoteEndPoint!);
                 await Respond(stream, status, type, body, cache);
             }
             catch (Exception ex) when (ex is IOException or SocketException or OperationCanceledException or ObjectDisposedException or UriFormatException or ArgumentException) { }
@@ -232,13 +235,58 @@ internal sealed class PhoneServer : IDisposable
     private bool KeyOk(Dictionary<string, string> q) =>
         q.TryGetValue("k", out var k) && CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(k), Encoding.UTF8.GetBytes(_key));
 
-    private async Task<(int, string, byte[], bool)> RouteAsync(string target)
+    internal static bool UpdateHostAllowed(string[] headers, IPEndPoint local, string machine, string suffix)
+    {
+        var hosts = headers.Skip(1).Where(h => h.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)).ToArray();
+        if (hosts.Length != 1) return false;
+        var authority = hosts[0][5..].Trim();
+        bool Matches(string name) => string.Equals(authority, $"{name}:{local.Port}", StringComparison.OrdinalIgnoreCase)
+            || local.Port == 80 && string.Equals(authority, name, StringComparison.OrdinalIgnoreCase);
+        return Matches(local.Address.ToString()) || Matches(machine) || Matches(machine + ".local")
+            || suffix.Length > 0 && Matches(machine + "." + suffix)
+            || IPAddress.IsLoopback(local.Address) && Matches("localhost");
+    }
+
+    internal static bool UpdatePeerAllowed(IPAddress local, IPAddress peer, IPAddress mask, bool tailnet = false)
+    {
+        if (!IsHomeNetwork(local) || !IsHomeNetwork(peer)) return false;
+        if (IPAddress.IsLoopback(local) || IPAddress.IsLoopback(peer))
+            return IPAddress.IsLoopback(local) && IPAddress.IsLoopback(peer);
+        var a = local.GetAddressBytes();
+        var b = peer.GetAddressBytes();
+        var m = mask.GetAddressBytes();
+        if (a.Length != 4 || b.Length != 4 || m.Length != 4 || a[0] == 169 || b[0] == 169) return false;
+        // Tailscale assigns /32s. Its adapter authenticates tailnet peers before these packets arrive.
+        if (a[0] == 100 && a[1] is >= 64 and <= 127) return tailnet && b[0] == 100 && b[1] is >= 64 and <= 127;
+        return m.Any(value => value != 0) && Enumerable.Range(0, 4).All(i => (a[i] & m[i]) == (b[i] & m[i]));
+    }
+
+    private static bool UpdateRequestAllowed(string[] headers, IPEndPoint local, IPEndPoint peer)
+    {
+        try
+        {
+            foreach (var nic in NetworkInterface.GetAllNetworkInterfaces().Where(n => n.OperationalStatus == OperationalStatus.Up))
+            {
+                var properties = nic.GetIPProperties();
+                var tailnet = nic.Name.Equals("Tailscale", StringComparison.OrdinalIgnoreCase)
+                    || nic.Description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase);
+                foreach (var ip in properties.UnicastAddresses)
+                    if (ip.Address.Equals(local.Address) && UpdatePeerAllowed(local.Address, peer.Address, ip.IPv4Mask, tailnet))
+                        return UpdateHostAllowed(headers, local, Environment.MachineName, properties.DnsSuffix);
+            }
+        }
+        catch (NetworkInformationException) { }
+        return false;
+    }
+
+    private async Task<(int, string, byte[], bool)> RouteAsync(string target, string[] headers, IPEndPoint local, IPEndPoint peer)
     {
         string path;
         Dictionary<string, string> q;
         try { (path, q) = Split(target); }
         catch (UriFormatException) { return (400, "text/plain; charset=utf-8", "pedido inválido"u8.ToArray(), false); }
-        if (path.StartsWith("/update/", StringComparison.Ordinal)) return UpdateFeed.Serve(path);
+        if (path.StartsWith("/update/", StringComparison.Ordinal))
+            return UpdateRequestAllowed(headers, local, peer) ? UpdateFeed.Serve(path) : (403, "text/plain", [], false);
         if (path == "/icon.png") return (200, "image/png", Icon(), true);
         if (!KeyOk(q)) return (403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes("Acesso não autorizado: chave ausente ou inválida."), false);
         switch (path)

@@ -17,6 +17,8 @@ internal sealed class CentralTab
     public required string Title { get; set; }
     public string? Url { get; init; }                 // null: a chat tab
     public CentralPath? Preview { get; init; }
+    public CentralT3Asset? T3Asset { get; set; }
+    public bool IsFilePreview => Preview is not null || T3Asset is not null;
     public string? DiffJson { get; init; }
     public bool Closable { get; init; }
     public bool SavedSite { get; init; }
@@ -168,7 +170,9 @@ internal sealed partial class CentralForm : DarkForm
     /// <summary>From the configuration (MacConfig.T3Url): nothing personal fixed in the code. Read once per Central.</summary>
     private readonly Lazy<string?> _t3MacUrl = new(() => MacConfig.T3Url);
     internal string T3MacUrl => _t3MacUrl.Value ?? "about:blank";
-    internal CentralTabChoice T3MacChoice => new(T3MacId, "T3 Mac", Color.FromArgb(236, 238, 242), T3MacUrl);
+    private readonly Lazy<string> _t3MacName = new(() => MacConfig.T3Name);
+    internal string T3MacName => _t3MacName.Value;
+    internal CentralTabChoice T3MacChoice => new(T3MacId, SingleT3 ? "T3" : T3MacName, Color.FromArgb(236, 238, 242), T3MacUrl);
     /// <summary>Only the real Central (not a check) and only where T3 is adopted.</summary>
     // Only on a PC that reaches the Mac (SSH alias "mac") and knows its T3 address; elsewhere only the local T3.
     private bool UsesT3Mac => !_settings.Volatile && _settings.T3Adopted && MacQuota.Enabled && _t3MacUrl.Value is not null;
@@ -198,12 +202,15 @@ internal sealed partial class CentralForm : DarkForm
                 : null;
         _navStore = new CentralBrowserStore(storeDir, persist: storeDir is { Length: > 0 });
         _navStore.Changed += OnNavStoreChanged;
+        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;
         KeyPreview = true;
         var startup = _settings.StartupTabs();
         _startupSites = startup.Where(tab => tab.IsExtra).Select(tab => tab.Id).ToHashSet();
-        foreach (var choice in startup) _tabs.Add(CreateTab(choice));
+        // with the single "T3" tab the PC's own tab stays out (it would come back as the "first tab" when Orca and Pc are both off).
+        var skipPc = SingleT3 && !_settings.HiddenTabs.Contains(T3MacId);
+        foreach (var choice in startup) if (!(skipPc && choice.Id == T3Id)) _tabs.Add(CreateTab(choice));
         // the T3 on the Mac is the default T3; the local one stays as "T3 (este PC)" (checks keep the old layout).
         var withMac = UsesT3Mac && !_settings.HiddenTabs.Contains(T3MacId);
         if (withMac) _tabs.Insert(Math.Max(0, _tabs.FindIndex(tab => tab.IsT3)), CreateTab(T3MacChoice));
@@ -240,7 +247,7 @@ internal sealed partial class CentralForm : DarkForm
         {
             _scene = new CentralScene(scene)
             {
-                Visible = _settings.ShowScene, CardsOnly = () => CardsOnlyGet(), Position = () => _settings.CardsPosition,
+                Visible = _settings.ShowScene, CardsOnly = () => CardsOnlyGet(), Position = () => EffectiveCardsPosition,
                 MissingHeight = () => _strip.AddressRoom, CardMenu = ShowCardMenu,
             };
             Controls.Add(_scene);
@@ -282,7 +289,9 @@ internal sealed partial class CentralForm : DarkForm
     {
         if (disposing)
         {
+            _floatTip.Dispose();
             _navStore.Changed -= OnNavStoreChanged;
+            Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             _library?.Dispose();
             _library = null;
             PanelSound.Changed -= SoundChanged;
@@ -365,28 +374,19 @@ internal sealed partial class CentralForm : DarkForm
         return button;
     }
 
-    private readonly Dictionary<Control, (Color Back, Color Fore)> _skinOriginals = [];
-
-    /// <summary>
-    /// The panel model changed while the Central is open: the pages switch by script, the native controls
-    /// get their colours through <see cref="Theme.Skin"/> (originals kept, so switching back restores them), all repaint.
-    /// </summary>
+    // Recompute from the source colours even when the window was first opened in Moderno.
+    // Do not retain disposed tabs, or repaint WebView2 pages belonging to external sites.
     internal void SkinChanged()
     {
-        void Walk(Control parent)
+        RefreshChrome();
+        _host.BackColor = Theme.Skin(Color.FromArgb(7, 11, 24));
+        if (_failure is { } failure)
         {
-            foreach (Control c in parent.Controls)
-            {
-                if (c is Microsoft.Web.WebView2.WinForms.WebView2) continue;
-                if (!_skinOriginals.TryGetValue(c, out var o)) _skinOriginals[c] = o = (c.BackColor, c.ForeColor);
-                c.BackColor = Theme.Skin(o.Back);
-                if (c is not Button) c.ForeColor = Theme.Skin(o.Fore);
-                Walk(c);
-            }
+            failure.BackColor = _host.BackColor;
+            failure.ForeColor = Theme.TextDim;
+            failure.Font = Theme.Font("mono", 14f * _s);
         }
-        if (!_skinOriginals.ContainsKey(this)) _skinOriginals[this] = (BackColor, ForeColor);
-        BackColor = Theme.Skin(_skinOriginals[this].Back);
-        Walk(this);
+        _strip.ApplySkin();
         CentralSkin.Changed();
         ArrangeTitleButtons();
         Invalidate(true);
@@ -423,12 +423,14 @@ internal sealed partial class CentralForm : DarkForm
     {
         if (Theme.Modern)
         {
-            button.BackColor = on ? Color.FromArgb(52, 56, 62) : Theme.ModernRaised;
+            button.BackColor = on ? Theme.ModernSelected : Theme.ModernRaised;
             button.ForeColor = Theme.ModernText;
-            button.FlatAppearance.BorderColor = on ? Color.FromArgb(110, 116, 124) : Theme.ModernEdge;
-            button.FlatAppearance.MouseOverBackColor = Color.FromArgb(48, 52, 58);
+            button.FlatAppearance.BorderColor = on ? Theme.ModernAccent : Theme.ModernEdge;
+            button.FlatAppearance.MouseOverBackColor = Theme.ModernSelected;
             return;
         }
+        button.ForeColor = Theme.Cyan;
+        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(51, Theme.Cyan);
         button.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(on ? 255 : 160, Theme.Cyan));
         button.BackColor = Theme.Skin(Color.FromArgb(on ? 63 : 29, Theme.Cyan));
     }
@@ -493,6 +495,32 @@ internal sealed partial class CentralForm : DarkForm
     }
 
     private void MaxChanged() { _strip.Invalidate(); Bar.Invalidate(); }
+
+    // with the cards on "Automático", a window moved to a monitor of another shape (or a monitor turned
+    // portrait) puts the cards where they fit: on the right of a landscape screen, along the bottom of a portrait one.
+    private string? _cardsShown;
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        FollowScreenShape();
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+    {
+        if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { if (!IsDisposed) FollowScreenShape(); });
+    }
+
+    private void FollowScreenShape()
+    {
+        if (!IsHandleCreated || IsDisposed) return;
+        var now = EffectiveCardsPosition;
+        if (_cardsShown is null) { _cardsShown = now; return; }
+        if (now == _cardsShown) return;
+        _cardsShown = now;
+        AfterMove();
+        _strip.Invalidate();
+    }
 
     /// <summary>
     /// The rooms along the bottom are laid out again from scratch after the window changes monitor or size (what hiding
@@ -645,7 +673,7 @@ internal sealed partial class CentralForm : DarkForm
             e.Handled = true;
             e.SuppressKeyPress = true;
         }
-        else if (e.Control && e.KeyCode == Keys.L && !_current.IsChat && !_current.IsArsenal && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud && _current.Preview is null && _current.DiffJson is null) { _strip.FocusAddress(); e.Handled = true; }
+        else if (e.Control && e.KeyCode == Keys.L && !_current.IsChat && !_current.IsArsenal && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud && !_current.IsFilePreview && _current.DiffJson is null) { _strip.FocusAddress(); e.Handled = true; }
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -936,7 +964,7 @@ internal sealed partial class CentralForm : DarkForm
         {
             // Minimized or in the tray: nothing more is loaded behind; a tab still loads when it is chosen.
             if (IsDisposed || !Visible || WindowState == FormWindowState.Minimized) return;
-            if (tab.IsT3 || tab.IsOrca || tab.IsHabblaud || tab.View is not null || tab.Preview is not null || tab.DiffJson is not null || !_tabs.Contains(tab)) continue;
+            if (tab.IsT3 || tab.IsOrca || tab.IsHabblaud || tab.View is not null || tab.IsFilePreview || tab.DiffJson is not null || !_tabs.Contains(tab)) continue;
             // Creative sites wait to be chosen: each one is a page process of hundreds of MB. Flow stays,
             // its credits are read from the page.
             if (tab.Id != "flow" && Sites.Any(site => site.Id == tab.Id)) continue;
@@ -1029,7 +1057,11 @@ internal sealed partial class CentralForm : DarkForm
         _host.Controls.Add(view);
         // The AI's browser has a sign-in store of its own: nothing signed in on the other tabs is within its reach.
         CoreWebView2Environment? usedEnvironment = null;
-        try { await view.EnsureCoreWebView2Async(usedEnvironment = await (tab.IsBrowser ? BrowserEnvironmentAsync() : EnvironmentAsync())); }
+        try
+        {
+            usedEnvironment = tab.T3Asset?.Environment ?? await (tab.IsBrowser ? BrowserEnvironmentAsync() : EnvironmentAsync());
+            await view.EnsureCoreWebView2Async(usedEnvironment);
+        }
         catch
         {
             // A failed start leaves nothing behind: the next click on the tab tries again from scratch,
@@ -1051,19 +1083,13 @@ internal sealed partial class CentralForm : DarkForm
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = true;
             // The chat page and the app's fonts are files next to the exe, served under a name of their own.
-            core.SetVirtualHostNameToFolderMapping("central.quotadesk", AppContext.BaseDirectory, CoreWebView2HostResourceAccessKind.Allow);
+            ConfigureLocalDocument(core, microphone: true);
             CentralSkin.Watch(core);
-            core.WebMessageReceived += (_, e) => { if (e.Source.Split('?')[0] == "https://central.quotadesk/central/chat.html") OnChatMessage(tab, e.WebMessageAsJson); };
-            // The chat's microphone button records in the page; only this page is given the microphone.
-            core.PermissionRequested += (_, e) =>
-            {
-                if (e.PermissionKind == CoreWebView2PermissionKind.Microphone && e.Uri.StartsWith("https://central.quotadesk/", StringComparison.Ordinal))
-                    e.State = CoreWebView2PermissionState.Allow;
-            };
+            core.WebMessageReceived += (_, e) => { if (e.Source.Split('?')[0] == "https://central.quotadesk/chat.html") OnChatMessage(tab, e.WebMessageAsJson); };
             core.NewWindowRequested += (_, e) => { e.Handled = true; if (Web(e.Uri)) AddTab(e.Uri); };
             core.NavigationStarting += (_, e) =>
             {
-                if (!e.Uri.StartsWith("https://central.quotadesk/", StringComparison.Ordinal)) { e.Cancel = true; if (Web(e.Uri)) AddTab(e.Uri); return; }
+                if (e.Uri.Split('?', '#')[0] != "https://central.quotadesk/chat.html") { e.Cancel = true; if (Web(e.Uri)) AddTab(e.Uri); return; }
                 // The page loads again (a reload, or after its process died): from here on the live events wait for its
                 // "ready", and the refill of an older load posts nothing. Before, the buffer began only at "ready".
                 if (tab.Loads > 0) StartReload(tab);
@@ -1085,7 +1111,7 @@ internal sealed partial class CentralForm : DarkForm
                 });
             };
             // The chat over the sites is narrow from its first frame: no sidebar flashing in a 360 px window.
-            core.Navigate("https://central.quotadesk/central/chat.html" + (PanelOf(tab) is null ? "" : FloatSide ? "?float=1&side=1" : "?float=1"));
+            core.Navigate("https://central.quotadesk/chat.html" + (PanelOf(tab) is null ? "" : FloatSide ? "?float=1&side=1" : "?float=1"));
             return;
         }
         // The browser process of any other page is gone: the dead view goes too, or the tab stays stuck.
@@ -1098,6 +1124,12 @@ internal sealed partial class CentralForm : DarkForm
         {
             ApplyBrowsingSecuritySettings(tab, core);
             ConfigureArsenal(tab, core);
+            return;
+        }
+        if (tab.T3Asset is { } asset)
+        {
+            ApplyBrowsingSecuritySettings(tab, core);
+            ConfigureT3Asset(tab, core, asset);
             return;
         }
         if (tab.Preview is { } preview)
@@ -1124,12 +1156,17 @@ internal sealed partial class CentralForm : DarkForm
         ApplyBrowsingSecuritySettings(tab, core);
         if (tab.Id == T3MacId)
         {
-            await DressT3MacAsync(core);   // before the first navigation: dressed like the T3 of this PC
+            await DressT3MacAsync(core, () => !IsDisposed && !view.IsDisposed && ReferenceEquals(tab.View, view));
             if (view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
         }
         core.SourceChanged += (_, _) => { tab.Address = core.Source == "about:blank" ? "" : core.Source; if (ReferenceEquals(_current, tab)) _strip.ShowAddress(); SiteMoved(tab); };
         core.HistoryChanged += (_, _) => { tab.CanBack = core.CanGoBack; tab.CanForward = core.CanGoForward; _strip.Invalidate(); };
-        core.NavigationStarting += (_, _) => { tab.Loading = true; _strip.Invalidate(); };
+        core.Settings.AreHostObjectsAllowed = false;
+        core.Settings.AreDevToolsEnabled = false;
+        core.PermissionRequested += (_, e) => e.SavesInProfile = false;
+        core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+        core.FrameNavigationStarting += (_, e) => { if (!OpensWindow(e.Uri) && e.Uri != "about:srcdoc") e.Cancel = true; };
+        core.NavigationStarting += (_, e) => { if (!OpensWindow(e.Uri)) { e.Cancel = true; return; } tab.Loading = true; _strip.Invalidate(); };
         core.NavigationCompleted += (_, e) =>
         {
             tab.Loading = false;
@@ -1146,7 +1183,7 @@ internal sealed partial class CentralForm : DarkForm
         };
         core.FaviconChanged += async (_, _) =>
         {
-            if (!tab.Closable && tab.Id is not ("claudeai" or "chatgpt")) return;
+            if (!tab.Closable && tab.Id is not ("claudeai" or "chatgpt" or OpenBotId)) return;
             try
             {
                 using var stream = await core.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
@@ -1321,13 +1358,13 @@ internal sealed partial class CentralForm : DarkForm
     private static bool Web(string? url) => url is not null && (url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("http://", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>What a site may open as a tab of its own: anything but a browser extension page.</summary>
-    internal static bool OpensWindow(string? url) => url?.StartsWith("chrome-extension:", StringComparison.OrdinalIgnoreCase) != true;
+    internal static bool OpensWindow(string? url) => url == "about:blank" || AllowedUrl(url);
 
     // ---------------------------------------------------------------- browser commands (from the strip)
 
     internal void Navigate(string text)
     {
-        if (_current.IsChat || _current.IsArsenal || _current.IsT3 || _current.IsOrca || _current.IsHabblaud || _current.Preview is not null || _current.DiffJson is not null || CoreOf(_current) is not { } core) return;
+        if (_current.IsChat || _current.IsArsenal || _current.IsT3 || _current.IsOrca || _current.IsHabblaud || _current.IsFilePreview || _current.DiffJson is not null || CoreOf(_current) is not { } core) return;
         text = text.Trim();
         if (text.Length == 0) return;
         var url = Web(text) ? text
@@ -1356,8 +1393,27 @@ internal sealed partial class CentralForm : DarkForm
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
+    private static void ConfigureLocalDocument(CoreWebView2 core, bool microphone)
+    {
+        core.Settings.AreHostObjectsAllowed = false;
+        core.SetVirtualHostNameToFolderMapping("central.quotadesk", Path.Combine(AppContext.BaseDirectory, "central"), CoreWebView2HostResourceAccessKind.Deny);
+        if (microphone)
+            core.SetVirtualHostNameToFolderMapping("fonts.quotadesk", Path.Combine(AppContext.BaseDirectory, "fonts"), CoreWebView2HostResourceAccessKind.Allow);
+        core.PermissionRequested += (_, e) =>
+        {
+            e.SavesInProfile = false;
+            e.State = microphone && e.PermissionKind == CoreWebView2PermissionKind.Microphone &&
+                Uri.TryCreate(e.Uri, UriKind.Absolute, out var origin) && origin.GetLeftPart(UriPartial.Authority) == "https://central.quotadesk"
+                ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
+            e.Handled = true;
+        };
+        core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+        core.FrameNavigationStarting += (_, e) => e.Cancel = true;
+        core.DownloadStarting += (_, e) => e.Cancel = true;
+    }
+
     internal static bool IsRegularBrowsingTab(CentralTab tab) =>
-        !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && tab.Preview is null && tab.DiffJson is null;
+        !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && !tab.IsFilePreview && tab.DiffJson is null;
 
     private void ApplyBrowsingSecuritySettings(CentralTab tab, CoreWebView2 core)
     {
@@ -2436,7 +2492,7 @@ internal sealed partial class CentralForm : DarkForm
                     BeginInvoke(VoiceTranscriber.WindowsDictation);
                     break;
                 case "voiceLog":
-                    VoiceLog($"{Text("note")} · {Text("device")} · pico {(m.TryGetProperty("peak", out var lp) && lp.ValueKind == JsonValueKind.Number ? lp.GetDouble() : -1):0.###}");
+                    VoiceLog($"microfone · pico {(m.TryGetProperty("peak", out var lp) && lp.ValueKind == JsonValueKind.Number ? lp.GetDouble() : -1):0.###}");
                     break;
                 case "reveal":
                     if (Directory.Exists(chat.Cwd))
@@ -2646,7 +2702,7 @@ internal sealed partial class CentralForm : DarkForm
     /// <summary>One line per use of the microphone (device, level, time, how much text): what to look at when it "does not work".</summary>
     private static void VoiceLog(string line)
     {
-        try { File.AppendAllText(Path.Combine(ClaudeIntegration.DataDirectory, "central-voz.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {line}{Environment.NewLine}"); }
+        try { BoundedLog.Append(Path.Combine(ClaudeIntegration.DataDirectory, "central-voz.log"), $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] {line}"); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
@@ -2663,8 +2719,8 @@ internal sealed partial class CentralForm : DarkForm
         var extension = mime.Contains("wav", StringComparison.OrdinalIgnoreCase) ? ".wav" : mime.Contains("ogg", StringComparison.OrdinalIgnoreCase) ? ".ogg" : ".webm";
         var fast = device == "conversa por voz";   // the conversation wants speed over the last word of accuracy
         var (text, error, slow) = await Task.Run(() => _voice.TranscribeAsync(audio, extension, fast: fast));
-        VoiceLog($"{device} · pico {peak:0.###} · {audio.Length / 1024} KB · {clock.Elapsed.TotalSeconds:0.0} s · " +
-            (error is not null ? "erro: " + error : text is { Length: > 0 } ? $"{text.Length} letras: {(text.Length > 60 ? text[..60] + "…" : text)}" : "nenhuma fala"));
+        VoiceLog($"pico {peak:0.###} · {audio.Length / 1024} KB · {clock.Elapsed.TotalSeconds:0.0} s · " +
+            (error is not null ? "erro de transcrição" : $"{text?.Length ?? 0} caracteres"));
         if (IsDisposed) return;
         // No local transcription on this computer: from now on the button opens Windows' voice typing.
         Post(tab, new { t = "voice", vid, text, error, slow, fallback = _voice.Available == false });
@@ -4004,6 +4060,7 @@ internal sealed partial class CentralStrip : Control
             }));
             menu.Items.Add(app);
         }
+        menu.Items.Add(_form.BarToolsMenu(menu));
         var creative = AppMenu.Submenu(menu, "Criativos");
         var top = AppMenu.Submenu(creative.DropDown, "Mostrar no topo da Central");
         CentralForm.FillServices(top.DropDown, top.DropDownItems, central: true);
@@ -4025,11 +4082,28 @@ internal sealed partial class CentralStrip : Control
             () => { _form.ToggleBrowserSavePasswords(); Invalidate(); },
             "Usa o cofre criptografado da WebView2 só nas abas normais; a IA nunca tem acesso e abas da IA ficam bloqueadas"));
         menu.Items.Add(navLib);
-        menu.Items.Add(AppMenu.Check(menu, "A IA pode controlar este site", _form.CurrentSiteAllowed, () => { _form.ToggleSite(); Invalidate(); },
-            CentralForm.SiteOriginOf(_form.Current) is { } at ? "Vale só para " + new Uri(at).Host + (_form.AiFree ? ": a IA lê, escreve e clica; pagamento e senha são seus" : ": a IA lê e preenche; quem clica em Gerar é você") : "Abra um site para ligar a chave dele"));
-        menu.Items.Add(AppMenu.Check(menu, "Controle livre (menos pagamento)", _form.AiFree, () => { _form.ToggleFree(); Invalidate(); }, "A IA também clica em Gerar, Enviar e nos links. Publicar, apagar e dar acesso perguntam; pagar e senha são seus"));
-        menu.Items.Add(AppMenu.Check(menu, "Em todos os sites, sem perguntar", _form.AiEverywhere, () => { _form.ToggleEverywhere(); Invalidate(); }, "Ligado de fábrica. Ela só age quando você pede no chat. Desligado, cada site novo pergunta uma vez"));
-        menu.Items.Add(AppMenu.Check(menu, "Chat lado a lado com a página", _form.FloatSide, _form.ToggleFloatSide, "Desligado, o chat flutua no canto, sobre a página"));
+        var assistant = AppMenu.Submenu(menu, "Assistente");
+        var actions = assistant.DropDown;
+        var chatItem = AppMenu.Item(actions, _form.FloatedChat is null ? "Abrir chat" : "Minimizar chat", _form.ToggleSiteChat);
+        chatItem.Enabled = CentralForm.IsSite(_form.Current);
+        actions.Items.Add(chatItem);
+        actions.Items.Add(AppMenu.Check(actions, "Chat lado a lado com a página", _form.FloatSide, _form.ToggleFloatSide));
+        actions.Items.Add(AppMenu.Heading(actions, "Robô no canto"));
+        foreach (var (mode, label) in new[] { ("always", "Sempre visível"), ("requests", "Só quando a IA pedir atenção"), ("hidden", "Oculto") })
+            actions.Items.Add(AppMenu.Radio(actions, label, _form.RobotMode == mode, () => _form.SetRobotMode(mode)));
+        actions.Items.Add(AppMenu.Separator());
+        var origin = CentralForm.SiteOriginOf(_form.Current);
+        var permission = AppMenu.Check(actions, "A IA pode controlar este site", _form.CurrentSiteAllowed, () =>
+        {
+            if (origin is not null && origin == CentralForm.SiteOriginOf(_form.Current)) _form.ToggleSite();
+        }, origin is null ? "Abra um site para alterar a permissão" : "Vale só para " + new Uri(origin).Host);
+        permission.Enabled = origin is not null;
+        actions.Items.Add(permission);
+        actions.Items.Add(AppMenu.Check(actions, "Permitir navegação entre sites", _form.AiFree, _form.ToggleFree,
+            "A IA pode abrir endereços autorizados e preencher campos. Você confirma as ações finais."));
+        actions.Items.Add(AppMenu.Check(actions, "Em todos os sites, sem perguntar", _form.AiEverywhere, _form.ToggleEverywhere,
+            "Desligado por padrão. Autorize cada site separadamente ou ligue para permitir todos"));
+        menu.Items.Add(assistant);
         menu.Items.Add(AppMenu.Separator());
         menu.Items.Add(AppMenu.Check(menu, "Modo acessível", _form.AccessibilityOn, () => { _form.ToggleAccessibility(); Invalidate(); },
             "Teclado na fileira de abas (F6, Tab, setas, Enter) com contorno de foco; desligado, nada muda na tela"));
@@ -4088,10 +4162,17 @@ internal sealed partial class CentralStrip : Control
     private float S => _form.UiScale;
     /// <summary>How much taller this row would be with the address under the tabs (0 while it is showing).</summary>
     internal int AddressRoom => Math.Max(0, (int)Math.Round((TabsH + AddressH) * S) - Height);
-    private bool Browsing => !_form.Current.IsChat && !_form.Current.IsArsenal && !_form.Current.IsT3 && !_form.Current.IsOrca && !_form.Current.IsHabblaud && _form.Current.Preview is null && _form.Current.DiffJson is null;
+    private bool Browsing => !_form.Current.IsChat && !_form.Current.IsArsenal && !_form.Current.IsT3 && !_form.Current.IsOrca && !_form.Current.IsHabblaud && !_form.Current.IsFilePreview && _form.Current.DiffJson is null;
     public bool AddressFocused => _address.Focused;
     public void FocusAddress() { if (Browsing) { _address.Focus(); _address.SelectAll(); } }
     public void ShowAddress() { if (!_address.Focused || _address.Text.Length == 0) _address.Text = _form.Current.Address; Invalidate(); }
+
+    internal void ApplySkin()
+    {
+        _address.BackColor = Theme.Skin(Color.FromArgb(16, 20, 34));
+        _address.ForeColor = Theme.Text;
+        Arrange();
+    }
 
     public void Arrange()
     {
@@ -4101,7 +4182,7 @@ internal sealed partial class CentralStrip : Control
         var box = AddressBox;
         var h = _address.PreferredHeight;
         _address.SetBounds((int)((box.X + 12) * S), (int)((box.Y + box.Height / 2) * S - h / 2f), Math.Max(16, (int)((box.Width - 24) * S)), h);
-        if (Browsing) _address.Text = _form.Current.Address;
+        if (Browsing && !_address.Focused) _address.Text = _form.Current.Address;
         Invalidate();
     }
 
@@ -4269,10 +4350,7 @@ internal sealed partial class CentralStrip : Control
     private RectangleF HistoryRect => new(OutRect.Left - 34, TabsH + 5, 30, 28);
     private RectangleF BookmarksRect => new(HistoryRect.Left - 34, TabsH + 5, 30, 28);
     private RectangleF FavRect => new(BookmarksRect.Left - 34, TabsH + 5, 30, 28);
-    private RectangleF AddressBox => new(12 + 3 * 34 + 6, TabsH + 5, Math.Max(80, (AiRect.IsEmpty ? FavRect.Left : AiRect.Left) - 8 - (12 + 3 * 34 + 6)), 28);
-    // The AI's browser: the switch that lets Claude and Codex drive it, next to the bookmark star.
-    private RectangleF AiRect => CentralForm.IsSite(_form.Current) ? new(FavRect.Left - 8 - 196, TabsH + 5, 196, 28) : RectangleF.Empty;
-
+    private RectangleF AddressBox => new(12 + 3 * 34 + 6, TabsH + 5, Math.Max(80, FavRect.Left - 8 - (12 + 3 * 34 + 6)), 28);
     internal bool HasNavPartForTests(string id) => Parts().Any(p => p.Id == id && !p.Rect.IsEmpty);
     internal ContextMenuStrip BuildBookmarksMenuForTests() => BuildBookmarksMenu();
     internal ContextMenuStrip BuildHistoryMenuForTests() => BuildHistoryMenu();
@@ -4304,7 +4382,6 @@ internal sealed partial class CentralStrip : Control
         if (BookmarksRect.Contains(p)) return "bookmarks";
         if (HistoryRect.Contains(p)) return "history";
         if (OutRect.Contains(p)) return "out";
-        if (AiRect.Contains(p)) return "ai";
         return null;
     }
 
@@ -4333,8 +4410,9 @@ internal sealed partial class CentralStrip : Control
                 : !PanelSound.Available ? "A música não tocou · clique para tentar de novo"
                 : PanelSound.Playing ? $"Música tocando{(PanelSound.NowPlaying is { } now ? ": " + now : "")}, volume {PanelSound.Volume}% · clique para a mesa de som"
                 : "Música em pausa enquanto a Central está aberta · clique para tocar, escolher e nivelar os sons",
-            "gear" => CentralForm.HasCharacters ? "Ajustes rápidos da Central: cartões, personagens, música, navegador e atalhos (Ctrl+vírgula)"
-                : "Ajustes rápidos da Central: cartões, música, navegador e atalhos (Ctrl+vírgula)",
+            "gear" when _form.AiActionHere is { } action => $"IA {action}… · Permissões em Assistente",
+            "gear" => CentralForm.HasCharacters ? "Ajustes rápidos da Central: cartões, personagens, música, assistente e navegador (Ctrl+vírgula)"
+                : "Ajustes rápidos da Central: cartões, música, assistente e navegador (Ctrl+vírgula)",
             "scene" when !CentralForm.HasCharacters => _form.Footer == FooterMode.Hidden ? $"Cartões escondidos · clique para mostrar os cartões {_form.CardsPlace} (Ctrl+Shift+P)"
                 : $"Cartões {_form.CardsPlace} · clique para esconder e ganhar espaço (Ctrl+Shift+P)",
             "scene" => _form.Footer switch
@@ -4350,9 +4428,6 @@ internal sealed partial class CentralStrip : Control
             "bookmarks" => "Favoritos (Ctrl+Shift+B)",
             "history" => "Histórico recente (Ctrl+H)",
             "out" => "Abrir esta página no seu navegador padrão",
-            "ai" => CentralForm.SiteOriginOf(_form.Current) is not { } site ? "Abra um site para ligar a chave dele"
-                : _form.SiteAllowed(site) ? $"A IA só age quando você pede no chat, com o seu login daqui. " + (_form.AiFree ? "Pagamento e senha são seus." : "Quem clica em Gerar ou Enviar é você.") + $" Clique para desligar em {new Uri(site).Host}."
-                : $"Deixar a IA usar {new Uri(site).Host} quando você pedir no chat, com o seu login daqui. Vale só para este site.",
             _ when hit is not null && hit.StartsWith("close", StringComparison.Ordinal) => "Fechar a aba (Ctrl+W)",
             _ when hit is not null && hit.StartsWith("tab", StringComparison.Ordinal) && int.TryParse(hit.AsSpan(3), out var i) && i < _form.Tabs.Count =>
                 _form.Tabs[i].Mesa is not null ? "Mesa: o Claude e o Codex na mesma pasta e na mesma conversa; você passa o trabalho de um para o outro"
@@ -4408,7 +4483,7 @@ internal sealed partial class CentralStrip : Control
     private void Act(string hit)
     {
         // These change what is on screen: the tip still open (or waiting) goes away; the next move shows the new one.
-        if (hit is "scene" or "ai" or "sound" or "gear" or "refresh" or "fav" or "bookmarks" or "history") DropTip();
+        if (hit is "scene" or "sound" or "gear" or "refresh" or "fav" or "bookmarks" or "history") DropTip();
         switch (hit)
         {
             case "plus": ShowAddTabs(); break;
@@ -4424,7 +4499,6 @@ internal sealed partial class CentralStrip : Control
             case "bookmarks": ShowBookmarksMenu(); break;
             case "history": ShowHistoryMenu(); break;
             case "out": _form.OpenOutside(); break;
-            case "ai": _form.ToggleSite(); break;
             default:
                 if (hit.StartsWith("close", StringComparison.Ordinal) && int.TryParse(hit.AsSpan(5), out var c) && c < _form.Tabs.Count) _form.CloseTab(_form.Tabs[c]);
                 else if (hit.StartsWith("tab", StringComparison.Ordinal) && int.TryParse(hit.AsSpan(3), out var t) && t < _form.Tabs.Count)
@@ -4463,8 +4537,8 @@ internal sealed partial class CentralStrip : Control
                 // capsule ringed in its own colour.
                 var capsule = new RectangleF(r.X + 1.5f, r.Y + 3, r.Width - 3, r.Height - 6);
                 using var path = Theme.Rounded(capsule, capsule.Height / 2);
-                using (var fill = new SolidBrush(current ? Color.FromArgb(50, 53, 59) : hot ? Color.FromArgb(40, 43, 48) : Color.FromArgb(27, 29, 33))) g.FillPath(fill, path);
-                using var edge = new Pen(current ? Color.FromArgb(220, tab.Accent) : Color.FromArgb(hot ? 90 : 55, 255, 255, 255), current ? 1.4f : 1f);
+                using (var fill = new SolidBrush(current ? Theme.ModernSelected : hot ? Theme.ModernRaised : Theme.ModernCard)) g.FillPath(fill, path);
+                using var edge = new Pen(current ? Theme.ModernAccent : hot ? Theme.ModernEdge : Theme.ModernCard, current ? 1.4f : 1f);
                 g.DrawPath(edge, path);
             }
             else
@@ -4616,37 +4690,12 @@ internal sealed partial class CentralStrip : Control
             using var edge = new Pen(_address.Focused ? current2.Accent : Theme.Skin(Color.FromArgb(44, 52, 78)), 1.2f);
             g.DrawPath(edge, box);
         }
-        if (!AiRect.IsEmpty) PaintAiSwitch(g, AiRect);
+        if (_form.AiActionHere is not null)
+        {
+            using var active = new Pen(Theme.Amber, 2);
+            g.DrawLine(active, AddressBox.Left + 8, AddressBox.Bottom, AddressBox.Right - 8, AddressBox.Bottom);
+        }
         PaintFocus(g);
-    }
-
-    /// <summary>A switch with its state in words; while the agent acts, it says what it is doing.</summary>
-    private void PaintAiSwitch(Graphics g, RectangleF r)
-    {
-        var on = _form.CurrentSiteAllowed;
-        var acting = _form.AiActionHere;
-        var hot = _hover == "ai";
-        var tone = acting is not null ? Theme.Amber : on ? Theme.Green : Theme.Label;
-        using (var path = Theme.Rounded(r, 8))
-        {
-            using var fill = new SolidBrush(on ? Theme.Skin(Color.FromArgb(hot ? 60 : 38, tone)) : Theme.Skin(Color.FromArgb(hot ? 34 : 22, 40, 62)));
-            g.FillPath(fill, path);
-            using var edge = new Pen(on ? Theme.Skin(Color.FromArgb(200, tone)) : Theme.Skin(Color.FromArgb(hot ? 110 : 70, 90, 130)), 1.2f);
-            g.DrawPath(edge, path);
-        }
-        // The switch itself: a pill with its knob left (off) or right (on).
-        var track = new RectangleF(r.X + 9, r.Y + 7, 26, 14);
-        using (var t = Theme.Rounded(track, 7))
-        {
-            using var fill = new SolidBrush(on ? tone : Theme.Skin(Color.FromArgb(52, 60, 88)));
-            g.FillPath(fill, t);
-        }
-        using (var knob = new SolidBrush(on ? Theme.Skin(Color.FromArgb(10, 14, 24)) : Theme.Skin(Color.FromArgb(200, 208, 228))))
-            g.FillEllipse(knob, on ? track.Right - 12 : track.X + 2, track.Y + 2, 10, 10);
-        var text = acting is not null ? "IA " + acting + "…" : on ? "IA ligada" : "IA desligada";
-        using var brush = new SolidBrush(on || hot ? Theme.Text : Theme.Skin(Color.FromArgb(200, 208, 228)));
-        using var format = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-        g.DrawString(text, Theme.Font("mono", 12.5f, FontStyle.Bold), brush, new RectangleF(track.Right + 8, r.Y, r.Right - track.Right - 12, r.Height), format);
     }
 
     private readonly HashSet<string> _busy = [];
@@ -4681,9 +4730,15 @@ internal sealed partial class CentralStrip : Control
                 break;
             case "reload":
                 if (_form.Current.Loading) { g.DrawLine(pen, c.X - 4.5f, c.Y - 4.5f, c.X + 4.5f, c.Y + 4.5f); g.DrawLine(pen, c.X + 4.5f, c.Y - 4.5f, c.X - 4.5f, c.Y + 4.5f); break; }
-                g.DrawArc(pen, c.X - 6, c.Y - 6, 12, 12, -50, 300);
-                g.DrawLines(pen, [new PointF(c.X + 1.5f, c.Y - 7.5f), new PointF(c.X + 5.5f, c.Y - 5), new PointF(c.X + 2.5f, c.Y - 1.5f)]);
+            {
+                // the usual reload mark — a ring open at the top right, ending at the top in a solid
+                // arrowhead that points into the gap (the old loose chevron read as a "0" with a tick).
+                const float ring = 5.5f;
+                g.DrawArc(pen, c.X - ring, c.Y - ring, ring * 2, ring * 2, -30, 300);
+                using var head = new SolidBrush(pen.Color);
+                g.FillPolygon(head, [new PointF(c.X + 3.4f, c.Y - ring), new PointF(c.X - 0.6f, c.Y - ring - 3.4f), new PointF(c.X - 0.6f, c.Y - ring + 3.4f)]);
                 break;
+            }
             case "out":
                 g.DrawLines(pen, [new PointF(c.X - 1, c.Y - 5.5f), new PointF(c.X - 6, c.Y - 5.5f), new PointF(c.X - 6, c.Y + 6), new PointF(c.X + 5.5f, c.Y + 6), new PointF(c.X + 5.5f, c.Y + 1)]);
                 g.DrawLine(pen, c.X, c.Y, c.X + 6.5f, c.Y - 6.5f);
@@ -4832,6 +4887,7 @@ internal sealed partial class CentralStrip : Control
             case CentralForm.T3Id: case CentralForm.T3MacId: CentralT3Host.PaintIcon(g, box); return;
             case CentralForm.ClaudeWebId: MonitorForm.PaintLogoTile(g, "claude", box, 5, 2.5f); return;
             case CentralForm.ChatGptId: MonitorForm.PaintLogoTile(g, "codex", box, 5, 2.5f); return;
+            case CentralForm.OpenBotId: CentralForm.PaintOpenBot(g, box, null, 5); return;
             case CentralForm.OrcaId: CentralOrcaHost.PaintIcon(g, box); return;
             case CentralForm.HabblaudId: HabblaudButton.PaintTab(g, box); return;
             case CentralForm.BrowserId:

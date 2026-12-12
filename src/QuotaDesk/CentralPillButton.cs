@@ -31,7 +31,7 @@ internal sealed class PillButton : Button
         g.TextRenderingHint = TextRenderingHint.AntiAlias;
         var box = new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
         using var pill = Theme.Rounded(box, box.Height / 2);
-        var fill = _down ? Color.FromArgb(36, 39, 44) : _hot ? FlatAppearance.MouseOverBackColor : BackColor;
+        var fill = _down ? Theme.ModernCard : _hot ? FlatAppearance.MouseOverBackColor : BackColor;
         using (var brush = new SolidBrush(fill)) g.FillPath(brush, pill);
         // A faint highlight on the upper half: the "glass".
         using (var shine = new LinearGradientBrush(new RectangleF(box.X, box.Y, box.Width, box.Height), Color.FromArgb(22, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))

@@ -57,6 +57,7 @@ internal static class CreditProjectionChecks
         try { CreditChoice.Selected = "magnific"; CreditChoice.Step(1); Check("wheel selects Higgsfield", CreditChoice.Selected == "higgsfield"); CreditChoice.Step(1); Check("wheel goes on to Flow", CreditChoice.Selected == "flow"); CreditChoice.Step(1); Check("wheel wraps to Magnific", CreditChoice.Selected == "magnific"); CreditChoice.Step(-1); Check("negative wheel wraps", CreditChoice.Selected == "flow"); }
         finally { CreditChoice.LoadShown(savedShown); CreditChoice.Selected = saved; }
         PageReaderChecks(Check);
+        RenewalChecks(Check);
         HistoryWindowChecks(Check, temporaryRoot);
         var scratch = Path.Combine(temporaryRoot ?? Path.GetTempPath(), "credit-cache-check-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(scratch);
@@ -76,6 +77,58 @@ internal static class CreditProjectionChecks
             Directory.Delete(scratch);
         }
         return string.Join(Environment.NewLine, log);
+    }
+
+    /// <summary>
+    /// The card's renewal after the Higgsfield plan change. It never vanishes: estimated one month after the
+    /// refill, moved on a month when it passes without a new refill, and a renewal typed by hand beats the estimate.
+    /// </summary>
+    private static void RenewalChecks(Action<string, bool> Check)
+    {
+        var refill = DateTimeOffset.Parse("2026-11-18T12:00:00Z");
+        var now = refill.AddDays(12);
+        var reset = DateTimeOffset.Parse("2026-12-18T12:00:00Z");
+        ProviderSnapshot Snap(CreditBalanceFacts f, CreditCycleSettings? c = null, DateTimeOffset? at = null) =>
+            CreditProjection.Snapshot("higgsfield", new CreditReading(f, at ?? now), c ?? new CreditCycleSettings(), at ?? now);
+        var history = new List<CreditHistoryItem>
+        {
+            new("Video A Cashback", 5, "grant", refill.AddDays(8).AddMinutes(1)),
+            new("Video A", -200, "spend", refill.AddDays(8)),
+            new("Video B Cashback", 10, "grant", refill.AddDays(7)),
+            new("Video B", -400.50, "spend", refill.AddDays(4)),
+            new("Image C", -12, "spend", refill.AddDays(3)),
+            new("Connection Bonus", 25, "grant", refill.AddHours(1)),
+            new("Subscription Credits", 3000, "grant", refill),
+            new("Subscription Cancelled", -10, "deduct", refill.AddHours(-1)),
+            new("Subscription Credits", 1000, "grant", refill.AddDays(-5)),
+        };
+        var facts = CreditHistory.Apply(new CreditBalanceFacts(2427.50, Plan: "ultra"), history, now)!;
+        // Synthetic legacy settings with an allowance and no dates.
+        var saved = new CreditCycleSettings { Allowance = 1200 };
+        var card = Snap(facts, saved);
+        Check("renewal: RenewsAt is never null after a plan change (18/12 12:00 UTC, 3.000 from the service)",
+            card.RenewsAt == reset && card.Credits is { Allowance: 3000 } && card.Windows is [{ ResetsAt: { } r }] && r == reset &&
+            card.RenewsAt!.Value.LocalDateTime.ToString("dd/MM") == reset.LocalDateTime.ToString("dd/MM") && !card.Note!.Contains("Sem início e renovação"));
+        Check("renewal: the details say it is an estimate after the refill", card.Note!.Contains("estimativa: um mês depois da última recarga do plano"));
+        // The reading saved  before the fix: the cycle start from the history, the renewal empty.
+        var savedBefore = new CreditBalanceFacts(2427.50, 3000, 612.50, "ultra", true, refill, null) { CycleSource = "histórico de transações" };
+        Check("renewal: a reading saved without the renewal gets one month after its start", Snap(savedBefore, saved).RenewsAt == reset);
+        var late = DateTimeOffset.Parse("2026-12-30T12:00:00Z");
+        var rolled = Snap(facts, saved, late);
+        Check("renewal: an ended cycle with no new refill moves on a month, not 'Sem início e renovação'",
+            rolled.RenewsAt == DateTimeOffset.Parse("2027-01-18T12:00:00Z") && rolled.Windows is [{ Waiting: true }] && rolled.Credits is { UsedUnconfirmed: true } &&
+            rolled.Note!.Contains("aguardando a nova recarga") && !rolled.Note.Contains("Sem início e renovação") && !rolled.Note.Contains("Ciclo encerrado"));
+        var serviceStart = new CreditBalanceFacts(700, 1000, 300) { StartsAt = refill };
+        var typed = DateTimeOffset.Parse("2026-12-30T03:00:00Z");
+        var onlyRenewal = Snap(serviceStart, new CreditCycleSettings { ResetsAt = typed });
+        Check("renewal: the service's start and only the renewal typed by hand make a valid cycle",
+            onlyRenewal.RenewsAt == typed && onlyRenewal.Windows is [{ StartsAt: { } s }] && s == refill && onlyRenewal.Note!.Contains("configuração sua"));
+        var mine = Snap(facts, new CreditCycleSettings { StartsAt = refill, ResetsAt = typed });
+        Check("renewal: a renewal typed by hand (still ahead) beats the estimate", mine.RenewsAt == typed);
+        Check("renewal: a past renewal typed by hand does not hide the estimate", Snap(facts, new CreditCycleSettings { StartsAt = refill.AddMonths(-2), ResetsAt = refill.AddMonths(-1) }).RenewsAt == reset);
+        var planFar = facts with { PlanRenewsAt = DateTimeOffset.Parse("2027-11-18T12:00:00Z") };
+        var withPlan = Snap(planFar, saved);
+        Check("renewal: the annual plan's date is a line apart, never the card's renewal", withPlan.RenewsAt == reset && withPlan.Note!.Contains("Plano renova em 18/11/2027"));
     }
 
     /// <summary>Lines like the ones the service pages send (samples written from their usual wording, not captured).</summary>

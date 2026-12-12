@@ -205,8 +205,12 @@ internal static class FlowCredits
     public static DateTimeOffset? ParseReset(string text, DateTimeOffset now)
     {
         int day, month, hour, minute; int? year = null;
-        var pt = Regex.Match(text, @"(\d{1,2})\s+de\s+([A-Za-zçÇ]{3,})\.?(?:\s+de\s+(\d{4}))?[,\s]*(?:às\s+)?(\d{1,2})[:h](\d{2})", RegexOptions.IgnoreCase);
-        var en = Regex.Match(text, @"([A-Za-z]{3,})\.?\s+(\d{1,2})(?:,\s*(\d{4}))?[,\s]*(?:at\s+)?(\d{1,2}):(\d{2})\s*(AM|PM)?", RegexOptions.IgnoreCase);
+        // "December 29, 2026 at 5:13 AM UTC" (Higgsfield) is in UTC, not in this computer's zone; revisão:
+        // "GMT-3" / "UTC+1" carry their own offset, and a date without a year or in Portuguese reads the zone too.
+        const string zone = @"(?:\s*(UTC|GMT)(?:\s*([+-])(\d{1,2})(?::?(\d{2}))?)?(?![\w]))?";
+        var pt = Regex.Match(text, @"(\d{1,2})\s+de\s+([A-Za-zçÇ]{3,})\.?(?:\s+de\s+(\d{4}))?[,\s]*(?:às\s+)?(\d{1,2})[:h](\d{2})" + zone, RegexOptions.IgnoreCase);
+        var en = Regex.Match(text, @"([A-Za-z]{3,})\.?\s+(\d{1,2})(?:,\s*(\d{4}))?[,\s]*(?:at\s+)?(\d{1,2}):(\d{2})\s*(AM|PM)?" + zone, RegexOptions.IgnoreCase);
+        Group zoneName, sign, zoneHours, zoneMinutes;
         if (pt.Success)
         {
             month = Array.IndexOf(Months, pt.Groups[2].Value.ToLowerInvariant()[..3]) + 1;
@@ -214,6 +218,7 @@ internal static class FlowCredits
             if (pt.Groups[3].Success) year = int.Parse(pt.Groups[3].Value, CultureInfo.InvariantCulture);
             hour = int.Parse(pt.Groups[4].Value, CultureInfo.InvariantCulture);
             minute = int.Parse(pt.Groups[5].Value, CultureInfo.InvariantCulture);
+            (zoneName, sign, zoneHours, zoneMinutes) = (pt.Groups[6], pt.Groups[7], pt.Groups[8], pt.Groups[9]);
         }
         else if (en.Success)
         {
@@ -223,15 +228,36 @@ internal static class FlowCredits
             hour = int.Parse(en.Groups[4].Value, CultureInfo.InvariantCulture);
             minute = int.Parse(en.Groups[5].Value, CultureInfo.InvariantCulture);
             if (en.Groups[6].Success) hour = hour % 12 + (en.Groups[6].Value.Equals("PM", StringComparison.OrdinalIgnoreCase) ? 12 : 0);
+            (zoneName, sign, zoneHours, zoneMinutes) = (en.Groups[7], en.Groups[8], en.Groups[9], en.Groups[10]);
         }
         else return null;
         if (month < 1 || day is < 1 or > 31 || hour > 23 || minute > 59) return null;
+        TimeSpan? offset = null;
+        if (zoneName.Success)
+        {
+            offset = TimeSpan.Zero;
+            if (sign.Success)
+            {
+                var h = int.Parse(zoneHours.Value, CultureInfo.InvariantCulture);
+                var m = zoneMinutes.Success ? int.Parse(zoneMinutes.Value, CultureInfo.InvariantCulture) : 0;
+                if (h > 14 || m > 59) return null;
+                offset = new TimeSpan(h, m, 0) * (sign.Value == "-" ? -1 : 1);
+            }
+        }
         try
         {
+            if (offset is { } off)
+            {
+                var y0 = year ?? now.ToOffset(off).Year;
+                var fixedZone = new DateTimeOffset(y0, month, Math.Min(day, DateTime.DaysInMonth(y0, month)), hour, minute, 0, off);
+                if (year is null && fixedZone < now.AddDays(-2))
+                    fixedZone = new DateTimeOffset(y0 + 1, month, Math.Min(day, DateTime.DaysInMonth(y0 + 1, month)), hour, minute, 0, off);
+                return fixedZone;
+            }
             var local = new DateTime(year ?? now.LocalDateTime.Year, month, Math.Min(day, DateTime.DaysInMonth(year ?? now.LocalDateTime.Year, month)), hour, minute, 0, DateTimeKind.Local);
             if (year is null && local < now.LocalDateTime.AddDays(-2)) local = local.AddYears(1);
             return new DateTimeOffset(local);
         }
-        catch (ArgumentOutOfRangeException) { return null; }
+        catch (ArgumentException) { return null; }
     }
 }

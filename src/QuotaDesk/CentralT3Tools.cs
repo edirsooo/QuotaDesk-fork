@@ -10,6 +10,10 @@ internal sealed partial class CentralT3Host
 {
     /// <summary>Opens a link in the system browser; a check records it instead.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal Action<string> OpenLink { get; init; } = OpenOutsideByClick;
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action<CentralPath, bool> OpenLocalFile { get; init; } = (_, _) => { };
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Action<CentralT3Asset> OpenAssetTab { get; init; } = _ => { };
     /// <summary>Asks where to save (null = cancel); a check answers without a window.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)] internal Func<IWin32Window?, string, string?> AskWhere { get; init; } = AskWhereDialog;
     /// <summary>Finding and re-checking the server; a check points both at a server of its own.</summary>
@@ -168,7 +172,7 @@ internal sealed partial class CentralT3Host
         };
     }
 
-    private static string? AskWhereDialog(IWin32Window? owner, string name)
+    internal static string? AskWhereDialog(IWin32Window? owner, string name)
     {
         using var dialog = new SaveFileDialog { Title = "Salvar arquivo do T3", FileName = name, OverwritePrompt = true, AddExtension = false, RestoreDirectory = true, Filter = "Todos os arquivos (*.*)|*.*" };
         return dialog.ShowDialog(owner) == DialogResult.OK ? dialog.FileName : null;

@@ -30,8 +30,21 @@ internal static class CentralT3PolicyChecks
         yield return ("T3 regra: o app pode ir sozinho para o pareamento, sem código", CentralT3Policy.MayNavigate(o, at + "/pair", false) && !CentralT3Policy.MayNavigate(o, at + "/pair#x", false));
         yield return ("T3 regra: só a Central abre a tela de pareamento por cima da sessão", CentralT3Policy.MayNavigate(o, at + CentralT3Policy.PairingPath, true) && !CentralT3Policy.MayNavigate(o, at + CentralT3Policy.PairingPath, false) && !CentralT3Policy.MayNavigate(o, "https://x.com/", true));
         yield return ("T3 regra: arquivo do servidor abre em janela própria", By(at + "/api/assets/tok.sig/foto.png") == CentralT3Policy.Popup.File && By(at + "/api/assets/../auth/session") != CentralT3Policy.Popup.File && By(at + "/api/assets/%2e%2e/auth") != CentralT3Policy.Popup.File && !CentralT3Policy.MayNavigate(o, at + "/api/assets/t/x.png", false));
+        const string mac = "mac-mini.exemplo.ts.net";
+        Uri? Asset(string url) => CentralT3FileLinks.AssetAddress(o, mac, url);
+        yield return ("T3 arquivo em aba: só ativos da própria origem ou do Mac configurado",
+            Asset(at + "/api/assets/claim.sig/painel%20local.html") is not null &&
+            Asset($"https://{mac}/api/assets/claim.sig/painel.html") is not null &&
+            new[] { "https://outro.ts.net/api/assets/claim.sig/a.html", $"http://{mac}/api/assets/claim.sig/a.html",
+                at + "/api/assets/claim.sig/a%2fb.html", at + "/api/assets/claim.sig/a.html?token=abc",
+                at + "/api/auth/session", "file:///C:/painel.html" }.All(url => Asset(url) is null));
         yield return ("T3 regra: pedidos e quadros só da própria origem", CentralT3Policy.MayRequest(o, at + "/x") && CentralT3Policy.MayRequest(o, "data:image/png;base64,x") && CentralT3Policy.MayRequest(o, "blob:" + at + "/1") && !CentralT3Policy.MayRequest(o, "blob:null/1") && !CentralT3Policy.MayRequest(o, "https://x.com/a.png") && !CentralT3Policy.MayRequest(o, "http://127.0.0.1:3774/")
             && CentralT3Policy.MayFrame(o, "blob:" + at + "/1") && CentralT3Policy.MayFrame(o, "about:srcdoc") && !CentralT3Policy.MayFrame(o, "blob:null/1") && !CentralT3Policy.MayFrame(o, "http://localhost:3773/") && !CentralT3Policy.MayFrame(o, "https://x.com/"));
+        yield return ("T3 regra: ambiente remoto só o nome do Mac no Tailscale, https, sem navegar", CentralT3Policy.EnvironmentHostOf("https://mac-mini.exemplo.ts.net/") == "mac-mini.exemplo.ts.net"
+            && new[] { "http://mac.exemplo.ts.net/", "https://exemplo.com/", "https://x.ts.net.evil.com/", "https://a:b@mac.exemplo.ts.net/", "https://mac.exemplo.ts.net:8443/", "https://-a.ts.net/", null, "" }.All(a => CentralT3Policy.EnvironmentHostOf(a) is null)
+            && CentralT3Policy.ToEnvironment("mac.exemplo.ts.net", "https://mac.exemplo.ts.net/.well-known/t3/environment") && CentralT3Policy.ToEnvironment("mac.exemplo.ts.net", "https://MAC.exemplo.ts.net/api/x")
+            && !new[] { "http://mac.exemplo.ts.net/", "https://outro.exemplo.ts.net/", "https://mac.exemplo.ts.net.evil.com/", "https://mac.exemplo.ts.net:8443/", "https://u@mac.exemplo.ts.net/" }.Any(a => CentralT3Policy.ToEnvironment("mac.exemplo.ts.net", a))
+            && !CentralT3Policy.MayNavigate(o, "https://mac.exemplo.ts.net/", false) && CentralT3Policy.ForPopup(o, "https://mac.exemplo.ts.net/", true, at + "/") is not CentralT3Policy.Popup.App);
         yield return ("T3 regra: microfone e colar só para o T3; câmera, local e avisos não", CentralT3Policy.MayUse(o, at, CoreWebView2PermissionKind.Microphone) && CentralT3Policy.MayUse(o, at + "/", CoreWebView2PermissionKind.ClipboardRead) && !CentralT3Policy.MayUse(o, "https://x.com", CoreWebView2PermissionKind.Microphone)
             && !new[] { CoreWebView2PermissionKind.Camera, CoreWebView2PermissionKind.Geolocation, CoreWebView2PermissionKind.Notifications, CoreWebView2PermissionKind.FileReadWrite }.Any(k => CentralT3Policy.MayUse(o, at, k)));
         yield return ("T3 regra: nome de arquivo seguro para salvar", CentralT3Policy.SafeName(@"C:\x\..\a<b>:c.png") is var n && n.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && n.EndsWith(".png", StringComparison.Ordinal) && CentralT3Policy.SafeName("..") == "arquivo" && CentralT3Policy.SafeName(null) == "arquivo" && CentralT3Policy.SafeName(new string('a', 400) + ".md") is { Length: <= 120 } l && l.EndsWith(".md", StringComparison.Ordinal));
@@ -61,18 +74,54 @@ internal static class CentralT3LiveChecks
         <a id=file href="/api/assets/tok/foto.svg" target=_blank>f</a><a id=att href="/api/assets/tok/anexo.bin" target=_blank>g</a>
         <a id=blob>h</a><a id=alias href="" target=_blank>i</a><a id=app href="/outra" target=_blank>j</a><button id=mic>k</button><button id=login>l</button><button data-testid=sidebar-working-shelf-toggle><span>Trabalhando</span></button><div data-sidebar-row><span id=bola class="inline-flex font-medium text-info-foreground"><svg width=9 height=9></svg>3min</span></div><a id=sumiu href="/api/assets/tok/sumiu.png" target=_blank>m</a>
         <div role=dialog><div><input data-slot=autocomplete-input id=campo aria-describedby=enviar><button id=enviar onclick="enviados++"><span id=rotulo>Adicionar</span></button></div><div id=rodape data-slot=command-footer>x</div></div>
+        <a id=localChip class=chat-markdown-file-link data-markdown-copy=test><span>painel local</span></a>
+        <button id=remoteChip class=chat-markdown-file-link data-markdown-copy=test><span>painel remoto</span></button>
+        <script type=module src="/assets/diffRendering-DymrpUg7.js"></script>
         <script>
         window.enviados=0;document.documentElement.lang='pt-BR';
         blob.href=URL.createObjectURL(new Blob(['ola'],{type:'text/plain'}));blob.download='nota.txt';
         alias.href='http://localhost:'+location.port+'/api/assets/tok/foto.svg';
         login.onclick=async()=>{const t=window.open('','_blank');await fetch('/vazio');t?t.location.href='https://example.com/entrar':window.open('https://example.com/entrar','_blank','noopener,noreferrer')};
         mic.onclick=()=>navigator.mediaDevices.getUserMedia({audio:true}).then(s=>{s.getTracks().forEach(t=>t.stop());window.micOk='sim'},e=>window.micOk='nao:'+e.name);
+        let localPath = __LOCAL_TEST_PATH__;
+        localChip.setAttribute("href", localPath);
+        window.panelOpens = 0;
+        function fileChip(chip, path) {
+            chip["__reactFiber$test"]={ memoizedProps: {
+                targetPath: path, iconPath: path, workspaceRelativePath: "painel.html",
+                threadRef: { environmentId: "fixture", threadId: "thread" },
+                resolveCopyPaths: async () => ({fullPath:path})
+            }};
+            chip.onclick = event => { event.preventDefault(); panelOpens++; };
+            chip.oncontextmenu = event => {
+                event.preventDefault();
+                document.querySelector('[data-context-menu]')?.remove();
+                const menu = document.createElement('div');
+                menu.setAttribute('role','menu');
+                menu.dataset.contextMenu='true'; menu.dataset.level='0';
+                menu.style.cssText='position:fixed; top:120px; left:400px; width:260px; z-index:10; background:white';
+                const list = document.createElement('div');
+                for (const label of ['Abrir no navegador integrado','Baixar','Copiar caminho relativo','Copiar caminho completo']) {
+                    const button = document.createElement('button');
+                    button.type='button'; button.tabIndex=-1; button.setAttribute('role','menuitem');
+                    button.className='t3-menu-item';
+                    const text = document.createElement('span'); text.className='truncate'; text.textContent=label;
+                    button.append(text); list.append(button);
+                }
+                menu.append(list); document.body.append(menu);
+                menu.onkeydown = e => { if(e.key==='Escape') menu.remove(); };
+            };
+        }
+        fileChip(localChip, localPath);
+        fileChip(remoteChip, '/Users/fixture/Projeto/painel.html');
         </script>
         """;
 
     internal static int Run(string folder)
     {
         Directory.CreateDirectory(folder);
+        var localPath = Path.GetFullPath(Path.Combine(folder, "painel ç # local.html"));
+        File.WriteAllText(localPath, "<title>Painel local</title>");
         Environment.SetEnvironmentVariable("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--use-fake-device-for-media-stream --mute-audio");
         var log = new StringBuilder();
         var failed = 0;
@@ -98,7 +147,15 @@ internal static class CentralT3LiveChecks
                     "/api/assets/tok/previa.html" => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("<body style='margin:0;background:#ddd'><a id=x href='/outra' target=_blank style='display:block;height:40px'>app</a><a href='/api/assets/tok/foto.svg' target=_blank style='display:block;height:40px'>arquivo</a><a href='https://example.com/da-previa' target=_blank style='display:block;height:40px'>web</a><script>function b(u){const a=document.createElement('a');a.href=u;a.download='Setup.exe';document.body.append(a);a.click()}b('data:application/octet-stream;base64,TVqQ');b('data:image/png;base64,TVqQ');b(URL.createObjectURL(new Blob(['x'])));</script>")),
                     "/mic" => ("text/html", Encoding.UTF8.GetBytes("<body onload=\"navigator.mediaDevices.getUserMedia({audio:true}).then(()=>parent.frameMic='sim',e=>parent.frameMic='nao')\">")),
                     "/fala" => ("text/html", Encoding.UTF8.GetBytes("<script>try{chrome.webview.postMessage(JSON.stringify({t:'pasta',id:1,v:'~/'}))}catch{}</script>")),
-                    "/" or "/outra" => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes(Page)),
+                    "/assets/diffRendering-DymrpUg7.js" => ("text/javascript", Encoding.UTF8.GetBytes("""
+                        export const AC = {};
+                        export const Li = () => ({httpBaseUrl: location.origin});
+                        export const Xr = {createUrl: input => input};
+                        export const sT = async (_, input) => input.input.resource.path === "/Users/fixture/Projeto/painel.html" &&
+                            input.input.resource._tag === "workspace-file" ? {_tag:"Success",value:{relativeUrl:"/api/assets/tok/painel.html"}} : {_tag:"Failure"};
+                        """)),
+                    "/" or "/outra" => ("text/html; charset=utf-8",
+                        Encoding.UTF8.GetBytes(Page.Replace("__LOCAL_TEST_PATH__", JsonSerializer.Serialize(localPath), StringComparison.Ordinal))),
                     _ => ("text/html; charset=utf-8", Encoding.UTF8.GetBytes("<title>tela:" + path + "</title>"))
                 };
                 try
@@ -119,6 +176,8 @@ internal static class CentralT3LiveChecks
         var rawPort = ((IPEndPoint)raw.LocalEndpoint).Port;
         var origin = new Uri($"http://127.0.0.1:{port}");
         var opened = new List<string>();
+        var localActions = new List<(CentralPath File, bool Outside)>();
+        var assetTabs = new List<CentralT3Asset>();
         var asked = new List<string>();
         var told = new List<string>();
         string? answer = null;
@@ -139,6 +198,8 @@ internal static class CentralT3LiveChecks
             Dock = DockStyle.Fill,
             ProfileRoot = Path.Combine(folder, "perfil-" + Guid.NewGuid().ToString("N")[..8]),
             OpenLink = opened.Add,
+            OpenLocalFile = (file, outside) => localActions.Add((file, outside)),
+            OpenAssetTab = assetTabs.Add,
             AskWhere = (_, name) => { asked.Add(name); return answer; },
             Tell = (_, text, ok) => told.Add((ok ? "ok " : "erro ") + text),
             Find = _ => Task.FromResult(alive ? found : found with { State = CentralT3Discovery.T3State.Stale, Origin = null }),
@@ -171,12 +232,12 @@ internal static class CentralT3LiveChecks
         async Task<string> Js(string code) => View()?.CoreWebView2 is { } c ? await c.ExecuteScriptAsync(code) : "";
 
         // A click like the user's: through the browser's input, so it counts as a gesture.
-        async Task Click(string id)
+        async Task Click(string id, string button = "left", int modifiers = 0)
         {
             var rect = JsonDocument.Parse(await Js($"(()=>{{const r=document.getElementById('{id}').getBoundingClientRect();return [r.left+4,r.top+8]}})()")).RootElement;
             string N(int i) => rect[i].GetDouble().ToString(System.Globalization.CultureInfo.InvariantCulture);
             foreach (var kind in new[] { "mousePressed", "mouseReleased" })
-                await View()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"{kind}\",\"x\":{N(0)},\"y\":{N(1)},\"button\":\"left\",\"clickCount\":1}}");
+                await View()!.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent", $"{{\"type\":\"{kind}\",\"x\":{N(0)},\"y\":{N(1)},\"button\":\"{button}\",\"modifiers\":{modifiers},\"clickCount\":1}}");
             await Task.Delay(700);
         }
 
@@ -200,6 +261,39 @@ internal static class CentralT3LiveChecks
 
             async Task<string> Emoji() => await Js("getComputedStyle(document.querySelector('[data-testid=sidebar-working-shelf-toggle]>span'),'::before').content");
             async Task<bool> Soon(Func<Task<bool>> ok) { for (var i = 0; i < 80; i++) { if (await ok()) return true; await Task.Delay(100); } return false; }
+            await Click("localChip");
+            Check("links do chat: clique normal mantém a ação do painel do T3", await Js("panelOpens") == "1" && localActions.Count == 0);
+            await Click("localChip", modifiers: 2);
+            await Click("localChip", button: "middle");
+            Check("links do chat: Ctrl+clique e botão do meio pedem aba local",
+                localActions.Count == 2 && localActions.All(action => action.File.Path == localPath && !action.Outside)
+                && await Js("panelOpens") == "1");
+            await Click("localChip", button: "right");
+            Check("links do chat: dois itens com o estilo do menu do T3", await Soon(async () => await Js("""
+                [...document.querySelectorAll('[data-quotadesk-file-action]')].map(b=>b.className+':'+b.textContent).join('|')
+                """) == "\"t3-menu-item:Abrir em nova aba da Central|t3-menu-item:Abrir fora do QuotaDesk\""));
+            await Js("""
+                let outsideOption = document.querySelector('[data-quotadesk-file-action="outside"]');
+                if(outsideOption) { outsideOption.id = 'outsideOption'; outsideOption.click(); }
+                localChip.dispatchEvent(new MouseEvent('click',{bubbles:true,ctrlKey:true}));
+                chrome.webview.postMessage(JSON.stringify([7,'asset',location.origin+'/api/assets/tok/painel.html']));
+                """);
+            await Task.Delay(250);
+            Check("links do chat: clique sintético e mensagem direta não abrem nada", localActions.Count == 2 && assetTabs.Count == 0);
+            if (await Js("!!document.getElementById('outsideOption')") == "true") await Click("outsideOption");
+            Check("links do chat: item Abrir fora envia o arquivo local escolhido", localActions.Count == 3 && localActions[2].Outside);
+            await Click("remoteChip", button: "right");
+            Check("links do chat: fora do QuotaDesk fica oculto no arquivo remoto", await Soon(async () => await Js("""
+                !!document.querySelector('[data-quotadesk-file-action="tab"]')?.title &&
+                !document.querySelector('[data-quotadesk-file-action="outside"]')
+                """) == "true"));
+            await Js("""
+                const remoteOption = document.querySelector('[data-quotadesk-file-action="tab"]');
+                if(remoteOption) remoteOption.id = 'remoteOption';
+                """);
+            if (await Js("!!document.getElementById('remoteOption')") == "true") await Click("remoteOption");
+            Check("links do chat: URL assinada do T3 vai para a aba da Central",
+                await Until(() => assetTabs.Count == 1, 2500) && assetTabs[0].Address.AbsolutePath == "/api/assets/tok/painel.html");
             Check("barra do T3: emoji na página da Central", (await Emoji()).Contains("🤖", StringComparison.Ordinal));
             Check("barra do T3: bolinha piscando no lugar do ícone", await Js("getComputedStyle(bola,'::before').animationName+'|'+getComputedStyle(bola.querySelector('svg')).display") == "\"barra-t3-pisca|none\"");
             await Js("window.antes=1");
@@ -437,7 +531,7 @@ internal static class CentralT3SyncChecks
         var mine = new Dictionary<string, CentralT3Sync.Entry> { ["t3code:theme"] = new("grove", 5), ["t3code:themes:v1"] = new(null, 1) };
         yield return ("T3 sincronia: vale o mais recente e o próprio eco não volta", CentralT3Sync.Newer(mine, entries).Select(n => n.Key).ToHashSet().SetEquals(["t3code:themes:v1", "t3code:typography-advanced"]));
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        yield return ("T3 pasta: começa no que está no campo, ou na pasta da pessoa", CentralT3Sync.StartFolder("~/") == home + "\\" && CentralT3Sync.StartFolder("") == home && CentralT3Sync.StartFolder(null) == home
+        yield return ("T3 pasta: começa no que está no campo, ou na pasta da pessoa", CentralT3Sync.StartFolder("~/") == (OperatingSystem.IsWindows() ? home + "\\" : home) && CentralT3Sync.StartFolder("") == home && CentralT3Sync.StartFolder(null) == home
             && CentralT3Sync.StartFolder(home.Replace('\\', '/') + "/nao-existe-" + Guid.NewGuid().ToString("N") + "/x") == home);
         yield return ("T3 pasta: caminho de rede nunca é tocado", new[] { @"\\servidor\pasta", "//servidor/pasta", @"\\?\C:\", "file:///c:/", "relativo" }.All(p => CentralT3Sync.StartFolder(p) == home));
     }

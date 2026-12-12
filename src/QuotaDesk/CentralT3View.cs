@@ -307,7 +307,11 @@ internal sealed partial class CentralT3Host : Panel
         bool Alive() => !Gone && generation == _generation;
         try
         {
-            var env = await CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions(CentralT3Policy.BrowserArguments));
+            // The Mac's Tailscale name may be read from "tailscale status" (slow): off the UI thread.
+            var macUrl = await Task.Run(() => MacConfig.T3Url);
+            var browserArgs = CentralT3Policy.BrowserArgumentsFor(macUrl);
+            if (!Alive()) return;
+            var env = await CoreWebView2Environment.CreateAsync(null, profile, new CoreWebView2EnvironmentOptions(browserArgs));
             if (!Alive()) return;
             await view.EnsureCoreWebView2Async(env);
             if (!Alive() || view.CoreWebView2 is not { } core) return;
@@ -325,6 +329,10 @@ internal sealed partial class CentralT3Host : Panel
             await DressAsync(core, origin, Alive);
             if (!Alive()) return;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Sync.Script(origin));
+            if (!Alive()) return;
+            await CentralT3FileLinks.InstallAsync(core, origin, CentralT3Policy.EnvironmentHostOf(macUrl),
+                () => Alive() && view.Visible, OpenLocalFile, OpenAssetTab,
+                text => BeginInvoke(() => { if (Alive() && view.Visible) Tell(FindForm(), text, false); }));
             if (!Alive()) return;
             // The owner is checked again after the slow start: no await may come between this and the first navigation.
             if (!await Task.Run(() => Owned(found)) || !Alive())
@@ -525,8 +533,8 @@ internal sealed partial class CentralForm
         if (_t3Host is null)
         {
             _t3Host = T3ProfileRoot is { } root
-                ? new CentralT3Host { Dock = DockStyle.Fill, Visible = false, ProfileRoot = root }
-                : new CentralT3Host { Dock = DockStyle.Fill, Visible = false, SyncFolder = Path.GetDirectoryName(CentralT3Look.UserFile) };
+                ? new CentralT3Host { Dock = DockStyle.Fill, Visible = false, ProfileRoot = root, OpenLocalFile = OpenLocalT3File, OpenAssetTab = OpenT3Asset }
+                : new CentralT3Host { Dock = DockStyle.Fill, Visible = false, SyncFolder = Path.GetDirectoryName(CentralT3Look.UserFile), OpenLocalFile = OpenLocalT3File, OpenAssetTab = OpenT3Asset };
             _host.Controls.Add(_t3Host);
             FormClosed += (_, _) => _t3Host?.Dispose();
         }

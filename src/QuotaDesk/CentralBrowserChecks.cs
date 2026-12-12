@@ -20,7 +20,7 @@ internal static class CentralBrowserChecks
         <body style="font-family:sans-serif;background:#fff">
           <h1>Página de teste do QuotaDesk</h1>
           <p id="count">Cliques: 0</p>
-          <button id="add" onclick="n++;document.getElementById('count').textContent='Cliques: '+n">Somar</button>
+          <button id="add" aria-expanded="false" onclick="n++;document.getElementById('count').textContent='Cliques: '+n">Somar</button>
           <form onsubmit="event.preventDefault();document.getElementById('sent').textContent='Enviado: '+document.getElementById('nome').value">
             <input id="nome" placeholder="Seu nome"> <input type="password" placeholder="Senha" value="segredo123"> <button type="submit">Enviar</button>
           </form>
@@ -49,6 +49,7 @@ internal static class CentralBrowserChecks
         File.WriteAllText(Path.Combine(site, "index.html"), Page, new UTF8Encoding(false));
         var log = new StringBuilder();
         void Check(string name, bool ok, string? detail = null) => log.AppendLine((ok ? "ok   " : "FAIL ") + name + (ok || detail is null ? "" : "  → " + detail));
+        foreach (var (name, ok) in CentralBrowserStore.SelfTestBrokenFiles(folder)) Check(name, ok);
         var settings = new CentralSettings { Volatile = true, Maximized = false, LastTab = "claude", AiFree = false, AiEverywhere = false, AiSites = ["https://teste.quotadesk:443", "https://example.com:443", "http://www.iana.org:80", "https://www.iana.org:443", "https://iana.org:443", "https://www.wikipedia.org:443"] };
         using var form = new CentralForm(settings, Path.Combine(folder, "perfil"), "--disable-features=CalculateNativeWinOcclusion") { BrowserTestFolder = site };
         form.Shown += async (_, _) =>
@@ -77,7 +78,7 @@ internal static class CentralBrowserChecks
         if (grant is null) return;
         Check("Claude recebe --mcp-config e a ferramenta liberada", BrowserBridge.ClaudeArgs(grant).SequenceEqual(["--mcp-config", grant.ClaudeConfig, "--allowedTools", "mcp__qd_browser"]));
         var config = File.ReadAllText(grant.ClaudeConfig);
-        Check("arquivo do Claude aponta para a porta e a chave", config.Contains(grant.Url) && config.Contains(grant.Token));
+        Check("arquivo do Claude aponta para a porta e referencia a variável", config.Contains(grant.Url) && config.Contains("${" + BrowserBridge.TokenVariable + "}") && !config.Contains(grant.Token));
         Check("Codex recebe o endereço, e a chave só pelo ambiente", BrowserBridge.CodexArgs(grant).Any(a => a.Contains(grant.Url)) && !BrowserBridge.CodexArgs(grant).Any(a => a.Contains(grant.Token)));
 
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(90) };
@@ -130,90 +131,21 @@ internal static class CentralBrowserChecks
         // A custom field (role=textbox) is listed as filled, never with its value, in the list or the page text.
         var memo = read.Text.Split('\n').FirstOrDefault(l => l.StartsWith('[') && l.Contains("\"Recado", StringComparison.Ordinal));
         Check("campo role=textbox listado sem o valor", memo is not null && memo.Contains("(preenchido)") && !read.Text.Contains("valorsecreto456"), memo ?? read.Text);
-        // The sensitive-submit question is answered by the test instead of the native box.
-        var asked = new List<string>();
-        var answer = false;
-        CentralForm.ConfirmSensitiveHook = site => { asked.Add(site); return answer; };
+        CentralForm.ConfirmSensitiveHook = _ => true;
         var button = Ref(read.Text, "\"Somar\"");
+        var clicked = await Tool("browser_click", new { @ref = button });
+        Check("controle de expansão responde ao clique", !clicked.Error && (await Tool("browser_read", new { })).Text.Contains("Cliques: 1"));
         var field = Ref(read.Text, "Seu nome");
-        var submitButton = Ref(read.Text, "\"Enviar\"");
-        var click = await Tool("browser_click", new { @ref = button });
-        var after = await Tool("browser_read", new { });
-        Check("browser_click: clique real muda a página", !click.Error && after.Text.Contains("Cliques: 1"), click.Text + "\n" + after.Text[..Math.Min(400, after.Text.Length)]);
-        Check("clique comum não pede confirmação", asked.Count == 0, string.Join(",", asked));
-        var refusedEnter = await Tool("browser_type", new { @ref = field, text = "recusado", submit = true });
-        var notSent = await Tool("browser_read", new { });
-        Check("Enter em formulário com senha pede confirmação; Não = nada enviado",
-            refusedEnter.Error && refusedEnter.Text.Contains("recusou") && asked.Count == 1 && asked[0] == "teste.quotadesk" && notSent.Text.Contains("Nada enviado") && !notSent.Text.Contains("Enviado: recusado"),
-            refusedEnter.Text + " | perguntas=" + string.Join(",", asked) + "\n" + notSent.Text[..Math.Min(600, notSent.Text.Length)]);
-        var refusedClick = await Tool("browser_click", new { @ref = submitButton });
-        var stillNotSent = await Tool("browser_read", new { });
-        Check("clique em Enviar com senha pede confirmação; Não = nada enviado",
-            submitButton is not null && refusedClick.Error && refusedClick.Text.Contains("recusou") && asked.Count == 2 && stillNotSent.Text.Contains("Nada enviado"),
-            refusedClick.Text + " | perguntas=" + asked.Count);
-        // A verification code (one-time-code / 2FA) counts as sensitive too.
-        var otpField = Ref(read.Text, "Código de acesso");
-        var refusedCode = await Tool("browser_type", new { @ref = otpField, text = "123456", submit = true });
-        var codeNotSent = await Tool("browser_read", new { });
-        Check("Enter em campo de código (OTP/2FA) pede confirmação; Não = nada enviado",
-            otpField is not null && refusedCode.Error && refusedCode.Text.Contains("recusou") && asked.Count == 3 && codeNotSent.Text.Contains("Nenhum código enviado") && !codeNotSent.Text.Contains("Código enviado"),
-            refusedCode.Text + " | perguntas=" + asked.Count + "\n" + codeNotSent.Text[..Math.Min(600, codeNotSent.Text.Length)]);
-        answer = true;
-        var typed = await Tool("browser_type", new { @ref = field, text = "olá mundo", submit = true });
-        var sent = await Tool("browser_read", new { });
-        Check("browser_type + Enter envia o formulário", !typed.Error && sent.Text.Contains("Enviado: olá mundo"), typed.Text + "\n" + sent.Text[..Math.Min(600, sent.Text.Length)]);
-        Check("com Sim, o envio sensível segue (uma pergunta a mais)", asked.Count == 4, "perguntas=" + asked.Count);
-        Check("browser_type não ecoa o texto digitado", !typed.Text.Contains("olá mundo"));
-
-        // External form.elements + aria-labelledby, custom Verificar role=button + Space/Enter, and mid-dialog context change refusal.
-        var freshSens = await Tool("browser_read", new { maxChars = 6000 });
-        var extBtn = Ref(freshSens.Text, "\"Continuar\"");
-        var customVer = Ref(freshSens.Text, "\"Verificar\"");
-        answer = false;
-        var extRefused = await Tool("browser_click", new { @ref = extBtn });
-        var extAfterNo = await Tool("browser_read", new { maxChars = 4000 });
-        Check("Campo externo (form.elements + aria-labelledby) pede confirmação; Não = nada enviado",
-            extBtn is not null && extRefused.Error && extRefused.Text.Contains("recusou") && extAfterNo.Text.Contains("Ext parado"),
-            extRefused.Text);
-        // Focus Verificar role=button and trigger with Space (No then Yes).
-        var customClickNo = await Tool("browser_click", new { @ref = customVer });
-        Check("Botão customizado Verificar em contexto sensível pede confirmação",
-            customVer is not null && customClickNo.Error && customClickNo.Text.Contains("recusou"),
-            customClickNo.Text);
-        var bCore = form.FindPage(CentralForm.BrowserId)?.View?.CoreWebView2;
-        if (bCore is not null)
-            await bCore.ExecuteScriptAsync("document.getElementById('custom_ver').focus()");
-        answer = false;
-        var spaceNo = await Tool("browser_key", new { key = "Space" });
-        var afterSpaceNo = await Tool("browser_read", new { maxChars = 4000 });
-        Check("Espaço em botão Verificar sensível recusa sem ativar",
-            spaceNo.Error && spaceNo.Text.Contains("recusou") && afterSpaceNo.Text.Contains("Custom parado"),
-            spaceNo.Text);
-        answer = true;
-        if (bCore is not null)
-            await bCore.ExecuteScriptAsync("document.getElementById('custom_ver').focus()");
-        var spaceYes = await Tool("browser_key", new { key = "Space" });
-        var afterSpaceYes = await Tool("browser_read", new { maxChars = 4000 });
-        Check("Sim no botão Verificar com Espaço envia normalmente",
-            !spaceYes.Error && afterSpaceYes.Text.Contains("Verificado custom"),
-            spaceYes.Text);
-        // Context change mid-dialog: swap target element while user confirms -> must abort without sending!
-        CentralForm.ConfirmSensitiveHook = site =>
-        {
-            asked.Add(site);
-            if (bCore is not null)
-                _ = bCore.ExecuteScriptAsync("(() => { const b = document.getElementById('ext_btn'); if (b) { const clone = b.cloneNode(true); b.replaceWith(clone); } })()");
-            return true;
-        };
-        var freshExt = await Tool("browser_read", new { maxChars = 6000 });
-        var extBtn2 = Ref(freshExt.Text, "\"Continuar\"");
-        var swapped = await Tool("browser_click", new { @ref = extBtn2 });
-        var afterSwap = await Tool("browser_read", new { maxChars = 4000 });
-        Check("Troca de alvo/formulário durante diálogo cancela envio mesmo com Sim",
-            extBtn2 is not null && swapped.Error && (swapped.Text.Contains("mudou") || swapped.Text.Contains("Referência antiga")) && afterSwap.Text.Contains("Ext parado"),
-            swapped.Text);
-        CentralForm.ConfirmSensitiveHook = site => { asked.Add(site); return answer; };
-        var key = await Tool("browser_key", new { key = "Tab" });
+        var typed = await Tool("browser_type", new { @ref = field, text = "olá mundo" });
+        Check("preenche sem ecoar o texto", !typed.Error && !typed.Text.Contains("olá mundo"), typed.Text);
+        foreach (var (name, args) in new (string, object)[] {
+            ("browser_click", new { @ref = Ref(read.Text, "\"Enviar\"") }),
+            ("browser_type", new { @ref = field, text = "teste", submit = true }),
+            ("browser_key", new { key = "Enter" }), ("browser_key", new { key = "Space" }),
+            ("browser_type", new { @ref = Ref(read.Text, "Código de acesso"), text = "123456" }) })
+            Check("ação final ou campo protegido fica com o usuário: " + name, (await Tool(name, args)).Error);
+        Check("formulário continua aguardando o usuário", (await Tool("browser_read", new { })).Text.Contains("Nada enviado"));
+        var key = await Tool("browser_key", new { key = "Escape" });
         Check("browser_key", !key.Error, key.Text);
         var scroll = await Tool("browser_scroll", new { deltaY = 800 });
         Check("browser_scroll desce a página", !scroll.Error && scroll.Text.Contains("para 800"), scroll.Text);
@@ -250,6 +182,14 @@ internal static class CentralBrowserChecks
         Check("aba Navegador logo depois do Codex", codexAt >= 0 && form.Tabs.ToList().FindIndex(t => t.IsBrowser) == codexAt + 1, string.Join(",", form.Tabs.Select(t => t.Id)));
         async Task<bool> Until(Func<Task<bool>> test, int seconds) { for (var i = 0; i < seconds * 4; i++) { if (await test()) return true; await Task.Delay(250); } return false; }
         Check("começa minimizado, sem criar a conversa", form.FloatButtonShown && form.SitePanels.Count == 0);
+        var allowed = form.CurrentSiteAllowed;
+        form.SetRobotMode("hidden");
+        await form.ArrangeFloatAsync();
+        Check("robô oculto não reaparece nem altera permissões", !form.FloatButtonShown && allowed == form.CurrentSiteAllowed);
+        form.SetRobotMode("requests");
+        Check("robô sob demanda fica oculto em repouso", !form.FloatButtonShown);
+        form.SetRobotMode("always");
+        Check("restaurar robô não cria conversa", form.FloatButtonShown && form.SitePanels.Count == 0);
         form.OpenFloat();
         var floated = await Until(async () => form.FloatedChat is { PageReady: true, View.Visible: true } f
             && (await CentralForm.EvalInAsync(f, "document.body.classList.contains('float')")) == "true", 25);
@@ -357,8 +297,11 @@ internal static class CentralBrowserChecks
         Check("página real: browser_read lista o link de example.com", !read.Error && read.Text.Contains("Título: Example Domain") && linkLine is not null, Cut(read.Text, 800));
         Check("página real: leitura sem valores de campos (nenhum value= no texto)", !read.Text.Contains("value=", StringComparison.OrdinalIgnoreCase), null);
         var click = await Tool("browser_click", new { @ref = RefOf(linkLine) });
+        Check("página real: link de outra origem exige abertura explícita", click.Error, click.Text);
+        var target = linkLine?.Split(" -> ").LastOrDefault();
+        var navigation = await Tool("browser_open", new { url = target });
         var landed = await Tool("browser_read", new { maxChars = 400 });
-        Check("página real: browser_click no link leva para iana.org", !click.Error && landed.Text.Contains("iana.org"), click.Text + "\n" + Cut(landed.Text, 300));
+        Check("página real: browser_open abre o destino autorizado", !navigation.Error && landed.Text.Contains("iana.org"), navigation.Text + "\n" + Cut(landed.Text, 300));
 
         // wikipedia.org: type a search without sending it; the read must say "(preenchido)", never the text.
         var wiki = await Tool("browser_open", new { url = "https://www.wikipedia.org/" });

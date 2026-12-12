@@ -16,7 +16,7 @@ internal sealed class PcFlyout : Form
     private PcSnapshot? _pc;
     private IReadOnlyList<PcSample> _history = [];
     private PcLimits _limits = new(85, 97, 90, 50);
-    private Rectangle _anchor;
+    private DockFlyoutAnchor _anchor;
 
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public string PcName { get; set; } = "Computador";
@@ -29,7 +29,7 @@ internal sealed class PcFlyout : Form
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
-        BackColor = Color.FromArgb(5, 10, 16);
+        BackColor = Theme.Skin(Color.FromArgb(5, 10, 16));
         AutoScaleMode = AutoScaleMode.None;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
         Cursor = Cursors.Hand;
@@ -67,9 +67,11 @@ internal sealed class PcFlyout : Form
 
     private RectangleF CloseRect => new(W - 40, 14, 26, 26);
 
-    public void ShowFor(PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, Rectangle anchor, float scale)
+    protected override void OnDpiChanged(DpiChangedEventArgs e) { e.Cancel = true; base.OnDpiChanged(e); }
+
+    public void ShowFor(PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, DockFlyoutAnchor anchor)
     {
-        (_pc, _history, _limits, _anchor, _scale) = (pc, history, limits, anchor, scale);
+        (_pc, _history, _limits, _anchor) = (pc, history, limits, anchor);
         Place();
         if (!Visible) Show();
         Invalidate();
@@ -83,16 +85,20 @@ internal sealed class PcFlyout : Form
         Invalidate();
     }
 
-    internal Bitmap Snapshot(PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits)
+    internal Bitmap Snapshot(PcSnapshot? pc, IReadOnlyList<PcSample> history, PcLimits limits, DockFlyoutAnchor? anchor = null)
     {
-        (_pc, _history, _limits, _scale) = (pc, history, limits, 1);
-        var bmp = new Bitmap(W, LogicalHeight);
+        (_pc, _history, _limits) = (pc, history, limits);
+        var (bounds, scale) = anchor?.Place(ContentSize) ?? (new Rectangle(Point.Empty, ContentSize), 1f);
+        _scale = scale;
+        var bmp = new Bitmap(bounds.Width, bounds.Height);
         using var g = Graphics.FromImage(bmp);
-        OnPaint(new PaintEventArgs(g, new Rectangle(0, 0, W, LogicalHeight)));
+        g.Clear(BackColor);
+        OnPaint(new PaintEventArgs(g, new Rectangle(Point.Empty, bmp.Size)));
         return bmp;
     }
 
     public void HideNow() => Hide();
+    internal Size ContentSize => new(W, LogicalHeight);
 
     private int LogicalHeight
     {
@@ -107,12 +113,9 @@ internal sealed class PcFlyout : Form
 
     private void Place()
     {
-        var area = Screen.FromRectangle(_anchor).WorkingArea;
-        var width = (int)Math.Ceiling(W * _scale);
-        var height = (int)Math.Ceiling(LogicalHeight * _scale);
-        var x = _anchor.Left - width - (int)(2 * _scale);
-        var y = Math.Clamp(_anchor.Top + _anchor.Height / 2 - height / 2, area.Top + 8, Math.Max(area.Top + 8, area.Bottom - height - 8));
-        SetBounds(Math.Max(area.Left + 8, x), y, width, height);
+        var (bounds, scale) = _anchor.Place(ContentSize);
+        _scale = scale;
+        if (Bounds != bounds) Bounds = bounds;
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -122,8 +125,8 @@ internal sealed class PcFlyout : Form
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
         var h = LogicalHeight;
-        using (var bg = new SolidBrush(Color.FromArgb(10, 13, 22))) g.FillRectangle(bg, 0, 0, W, h);
-        using (var edge = new Pen(Color.FromArgb(48, 58, 84), 2f)) g.DrawRectangle(edge, 1, 1, W - 2, h - 2);
+        using (var bg = new SolidBrush(Theme.Skin(Color.FromArgb(10, 13, 22)))) g.FillRectangle(bg, 0, 0, W, h);
+        using (var edge = new Pen(Theme.Skin(Color.FromArgb(48, 58, 84)), 2f)) g.DrawRectangle(edge, 1, 1, W - 2, h - 2);
 
         PcPaint.Glyph(g, new RectangleF(Pad, 14, 32, 32), PcPaint.Accent, 7);
         PcPaint.Text(g, PcName, Theme.Font("mono", 17f, FontStyle.Bold), Theme.Text, Pad + 44, 15);
@@ -255,7 +258,7 @@ internal sealed class PcDetailsForm : DarkForm
     {
         StartPosition = FormStartPosition.CenterScreen;
         AllowMinimize();
-        BackColor = Color.FromArgb(10, 13, 22);
+        BackColor = Theme.Skin(Color.FromArgb(10, 13, 22));
         AutoScaleMode = AutoScaleMode.None;
         KeyPreview = true;
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) Close(); };
@@ -344,7 +347,7 @@ internal sealed class PcDetailsForm : DarkForm
             PcPaint.RightText(g, value, Theme.Font("mono", 12.5f, FontStyle.Bold), valueColor, pad + graphW, y);
             var r = new RectangleF(pad, y + 22, graphW, graphH);
             draw(r);
-            using var edge = new Pen(Color.FromArgb(38, 46, 68), 1f);
+            using var edge = new Pen(Theme.Skin(Color.FromArgb(38, 46, 68)), 1f);
             g.DrawRectangle(edge, r.X, r.Y, r.Width, r.Height);
             y += block;
         }
@@ -388,7 +391,7 @@ internal sealed class PcDetailsForm : DarkForm
         void Listing(string title, IReadOnlyList<ProcUse> items, Func<ProcUse, string> value, string empty)
         {
             PcPaint.Text(g, title, Theme.Font("mono", 12.5f, FontStyle.Bold), Theme.Text, x, ry);
-            using (var line = new Pen(Color.FromArgb(38, 46, 68), 1f)) g.DrawLine(line, x, ry + 21, right, ry + 21);
+            using (var line = new Pen(Theme.Skin(Color.FromArgb(38, 46, 68)), 1f)) g.DrawLine(line, x, ry + 21, right, ry + 21);
             ry += 27;
             if (items.Count == 0) { PcPaint.Text(g, empty, Theme.Font("mono", 11.5f), Theme.TextFaint, x, ry); ry += 18; }
             foreach (var p in items)
@@ -406,7 +409,7 @@ internal sealed class PcDetailsForm : DarkForm
         // Task and alerts.
         var now = DateTimeOffset.Now;
         PcPaint.Text(g, "Tarefa pesada", Theme.Font("mono", 12.5f, FontStyle.Bold), Theme.Text, x, ry);
-        using (var line = new Pen(Color.FromArgb(38, 46, 68), 1f)) g.DrawLine(line, x, ry + 21, right, ry + 21);
+        using (var line = new Pen(Theme.Skin(Color.FromArgb(38, 46, 68)), 1f)) g.DrawLine(line, x, ry + 21, right, ry + 21);
         ry += 27;
         if (pc.Task is { } task)
         {

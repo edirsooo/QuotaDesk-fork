@@ -49,6 +49,11 @@ internal sealed partial class CentralForm
 
     private void SetUpBrowser()
     {
+        foreach (var path in new[] { ClaudeConfigPath, BrowserProfile + "-site-claude-mcp.json", BrowserProfile + "-site-codex-mcp.json" })
+        {
+            try { if (File.Exists(path)) File.WriteAllText(path, "{\"mcpServers\":{}}"); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { System.Diagnostics.Trace.WriteLine("MCP: " + ex.GetType().Name); }
+        }
         BrowserBridge.SiteFree = AiFree;
         FormClosed += (_, _) => { ClosePanels(); SetAiBrowser(false); };
         SetUpFloat();
@@ -104,6 +109,8 @@ internal sealed partial class CentralForm
 
     private void ConfigureBrowser(CentralTab tab, CoreWebView2 core)
     {
+        core.Settings.AreDevToolsEnabled = false;
+        core.PermissionRequested += (_, e) => { e.State = CoreWebView2PermissionState.Deny; e.SavesInProfile = false; e.Handled = true; };
         core.Settings.IsWebMessageEnabled = false;
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.IsGeneralAutofillEnabled = false;
@@ -115,7 +122,7 @@ internal sealed partial class CentralForm
             if (e.Uri == "about:blank" || AllowedUrl(e.Uri)) { tab.Loading = true; _strip.Invalidate(); return; }
             e.Cancel = true;
         };
-        core.FrameNavigationStarting += (_, e) => { if (e.Uri != "about:blank" && !e.Uri.StartsWith("about:", StringComparison.Ordinal) && !AllowedUrl(e.Uri)) e.Cancel = true; };
+        core.FrameNavigationStarting += (_, e) => { if (e.Uri != "about:blank" && e.Uri != "about:srcdoc" && !AllowedUrl(e.Uri)) e.Cancel = true; };
         core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
         core.DownloadStarting += (_, e) => e.Cancel = true;
         // A link that wants a new window opens here, in the same tab.
@@ -164,18 +171,7 @@ internal sealed partial class CentralForm
             {
                 server.Start();
                 Directory.CreateDirectory(Path.GetDirectoryName(ClaudeConfigPath)!);
-                var config = new JsonObject
-                {
-                    ["mcpServers"] = new JsonObject
-                    {
-                        [BrowserBridge.ServerName] = new JsonObject
-                        {
-                            ["type"] = "http", ["url"] = server.Url,
-                            ["headers"] = new JsonObject { ["Authorization"] = "Bearer " + server.Token }
-                        }
-                    }
-                };
-                File.WriteAllText(ClaudeConfigPath, config.ToJsonString());
+                File.WriteAllText(ClaudeConfigPath, ClaudeConfigFor(server));
             }
             catch (Exception ex) when (ex is System.Net.Sockets.SocketException or IOException or UnauthorizedAccessException)
             {
@@ -266,19 +262,12 @@ internal sealed partial class CentralForm
         var off = BrowserToolResult.Fail("O usuário desligou o controle do navegador pela IA.");
         var core = await BrowserCoreAsync();
         if (!granted()) return off;
-        if (tool != "browser_open")
-        {
-            // The switch is per site: opening a page shows it to the user; reading or acting needs the site on.
-            if (AiFree) return await FreeToolAsync(core, tool, args, token, granted, off, askToOpen: false);
-            var origin = OriginOf(core.Source);
-            if (!SiteAllowed(origin)) return BrowserToolResult.Fail("A chave \"IA pode controlar\" está desligada neste site. Peça ao usuário para ligá-la ao lado do endereço, na aba Navegador.");
-            var before = granted;
-            granted = () => before() && SiteAllowed(origin) && (tool is "browser_click" or "browser_type" or "browser_key" or "browser_back" || OriginOf(core.Source) == origin);
-            if (tool is "browser_click" && await SiteProblemAsync(core, FinalScript.Replace("%REF%", JsonSerializer.Serialize(Arg(args, "ref"))).Replace("%STRICT%", IsCreativeUrl(core.Source) ? "true" : "false")) is { } final) return final;
-            // On the creative sites Enter and Space can generate: there the classic chats fill in too, and the user sends.
-            if (IsCreativeUrl(core.Source) && (tool is "browser_type" && BoolArg(args, "submit", false) || tool is "browser_key" && Arg(args, "key") is "Enter" or "Space")) return BrowserToolResult.Fail(LeftToUser);
-        }
-        return await PageToolAsync(core, tool, args, token, granted, off);
+        if (AiFree) return await FreeToolAsync(core, tool, args, token, granted, off);
+        var origin = OriginOf(tool == "browser_open" ? Arg(args, "url").Trim() : core.Source);
+        if (!SiteAllowed(origin)) return BrowserToolResult.Fail("Autorize o controle deste site na Central.");
+        bool Granted() => granted() && SiteAllowed(origin) && (tool == "browser_open" || OriginOf(core.Source) == origin);
+        if (tool is "browser_open" or "browser_back") return await PageToolAsync(core, tool, args, token, Granted, off);
+        return await SiteToolAsync(core, tool, args, token, Granted, off);
     }
 
     private async Task<BrowserToolResult> PageToolAsync(CoreWebView2 core, string tool, JsonObject args, CancellationToken token, Func<bool> granted, BrowserToolResult off)
@@ -291,6 +280,7 @@ internal sealed partial class CentralForm
                 if (!AllowedUrl(url)) return BrowserToolResult.Fail("Só endereços http:// ou https:// podem ser abertos.");
                 if (!granted()) return off;
                 var ok = await NavigateAndWaitAsync(core, () => core.Navigate(url), token);
+                if (!SiteAllowed(OriginOf(core.Source))) return BrowserToolResult.Fail("O destino precisa de autorização.");
                 return Describe(core, ok ? "Página aberta." : "A página não terminou de carregar (ou foi bloqueada).", !ok && core.Source == "about:blank");
             }
             case "browser_back":
@@ -298,7 +288,7 @@ internal sealed partial class CentralForm
                 if (!core.CanGoBack) return BrowserToolResult.Fail("Não há página anterior.");
                 if (!granted()) return off;
                 await NavigateAndWaitAsync(core, core.GoBack, token);
-                return Describe(core, "Voltou.");
+                return SiteAllowed(OriginOf(core.Source)) ? Describe(core, "Voltou.") : BrowserToolResult.Fail("O destino precisa de autorização.");
             }
             case "browser_read":
             {
@@ -323,52 +313,6 @@ internal sealed partial class CentralForm
                 text.Append(r.GetProperty("text").GetString());
                 if (r.GetProperty("truncated").GetBoolean()) text.Append("\n[… texto cortado; use maxChars maior ou role a página]");
                 return new BrowserToolResult(text.ToString());
-            }
-            case "browser_click":
-            {
-                // A click that sends a form with passwords, card or CPF asks the user first.
-                if (await ConfirmSubmitAsync(core, Arg(args, "ref"), "click", granted, off) is { } refused) return refused;
-                // On the creative sites the gesture itself is watched too, as in the site chat.
-                if (IsCreativeUrl(core.Source)) return await GuardedClickAsync(core, Arg(args, "ref"), token, granted, off);
-                var spot = await LocateAsync(core, Arg(args, "ref"));
-                if (spot.Error is { } problem) return BrowserToolResult.Fail(problem);
-                if (!granted()) return off;
-                if (!await MouseClickAsync(core, spot.X, spot.Y, granted)) return off;
-                await SettleAsync(core, token);
-                return Describe(core, "Clicou.");
-            }
-            case "browser_type":
-            {
-                var reference = Arg(args, "ref");
-                var replace = BoolArg(args, "replace", true);
-                var text = Arg(args, "text");
-                if (!granted()) return off;
-                var focus = await ScriptAsync(core, FocusScript.Replace("%REF%", JsonSerializer.Serialize(reference)).Replace("%REPLACE%", replace ? "true" : "false"));
-                if (focus is null) return BrowserToolResult.Fail("Não foi possível achar o campo.");
-                using (var doc = JsonDocument.Parse(focus))
-                    if (doc.RootElement.TryGetProperty("error", out var error)) return BrowserToolResult.Fail(Problem(error.GetString()));
-                if (!granted()) return off;
-                if (text.Length > 0) await core.CallDevToolsProtocolMethodAsync("Input.insertText", JsonSerializer.Serialize(new { text }));
-                else if (replace && !await KeyAsync(core, "Backspace", granted)) return off;
-                if (BoolArg(args, "submit", false))
-                {
-                    if (await ConfirmSubmitAsync(core, reference, "enter", granted, off, requireFocus: true) is { } refused) return refused;
-                    if (!granted()) return off;
-                    if (!await KeyAsync(core, "Enter", granted)) return off;
-                    await SettleAsync(core, token);
-                }
-                return Describe(core, $"Digitou {text.Length} caractere(s).");
-            }
-            case "browser_key":
-            {
-                var key = Arg(args, "key");
-                if (!KeyCodes.ContainsKey(key)) return BrowserToolResult.Fail("Tecla não suportada: " + key);
-                // Enter (or Space on a button) on the focused element can send a form too.
-                if (key is "Enter" or "Space" && await ConfirmSubmitAsync(core, null, key == "Enter" ? "enter" : "space", granted, off) is { } refused) return refused;
-                if (!granted()) return off;
-                if (!await KeyAsync(core, key, granted)) return off;
-                await SettleAsync(core, token);
-                return Describe(core, "Tecla " + key + ".");
             }
             case "browser_scroll":
             {

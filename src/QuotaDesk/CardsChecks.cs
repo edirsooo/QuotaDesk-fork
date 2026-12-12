@@ -25,6 +25,7 @@ internal static class CardsChecks
             CardCatalog.Load(null, null);
             CardCatalog.SetAvailable(true, true);
             Theme.Modern = false;
+            CheckAppearance(Check);
             Catalog(Check);
             Saved(Check);
             Recovery(Check);
@@ -65,6 +66,29 @@ internal static class CardsChecks
         check("e o último visível continua travado", CardCatalog.Visible().SequenceEqual(["pc"]) && !CardCatalog.CanHide("pc") && !CardCatalog.SetHidden("pc", true));
         CardCatalog.SetAvailable(true, true);
         CardCatalog.Load(null, null);
+    }
+
+    private static void CheckAppearance(Action<string, bool> check)
+    {
+        var defaults = ModernPalette.Create(null, null);
+        check("tema ausente ou inválido volta ao grafite", ModernPalette.Create("#GGGGGG", "xyz") == defaults);
+        foreach (var preset in ModernPalette.Presets)
+        {
+            var p = ModernPalette.Create(preset.Background, preset.Accent);
+            check("tema " + preset.Name + " preserva suas cores", ModernPalette.Hex(p.Background) == preset.Background &&
+                ModernPalette.Hex(p.Accent) == preset.Accent);
+        }
+        var extreme = ModernPalette.Create("#FFFFFF", "#000000");
+        check("cores extremas mantêm contraste", (ModernPalette.Luminance(extreme.Accent) + .05) /
+            (ModernPalette.Luminance(extreme.Raised) + .05) >= 4.5);
+#if WITH_CENTRAL
+        var legacy = CentralSettings.FromJson("{}");
+        check("perfil antigo mantém o chat sem consentimento global", legacy.AiBrowser && !legacy.AiEverywhere && legacy.ShowRobot(false));
+        var requests = CentralSettings.FromJson("""{"FloatButtonMode":"requests"}""");
+        check("robô aparece só quando a IA pede atenção", !requests.ShowRobot(false) && requests.ShowRobot(true));
+        var hidden = CentralSettings.FromJson("""{"FloatButtonMode":"hidden"}""");
+        check("robô oculto inclusive durante pedidos", !hidden.ShowRobot(false) && !hidden.ShowRobot(true));
+#endif
     }
 
     private static void SaveFailures(Action<string, bool> check)
@@ -112,7 +136,8 @@ internal static class CardsChecks
         try
         {
             CentralSettings.SaveOverrideForTests = _ => false;
-            check("posição: falha ao gravar mantém a anterior", !central.Save() && !central.TrySetCardsPosition("right") && central.CardsPosition == "bottom");
+            check("robô: falha ao gravar mantém a escolha", !central.TrySetRobot("hidden") && central.FloatButtonMode == "always");
+            check("posição: falha ao gravar mantém a anterior", !central.Save() && !central.TrySetCardsPosition("right") && central.CardsPosition == "auto");
             CentralSettings.SaveOverrideForTests = null;
             check("posição: gravação que funciona aplica a nova", central.TrySetCardsPosition("right") && central.CardsPosition == "right");
         }
@@ -159,10 +184,15 @@ internal static class CardsChecks
         var back = AppSettings.Load(path);
         check("a ordem e os escondidos ficam salvos", saved && back.CardOrder?.SequenceEqual(["claude", "codex"]) == true && back.HiddenCards?.SequenceEqual(["creative"]) == true);
 #if WITH_CENTRAL
-        check("posição: embaixo é o padrão", new CentralSettings().CardsPosition == "bottom" && CentralSettings.FromJson("{}").CardsPosition == "bottom");
-        check("posição: à direita fica salva", CentralSettings.FromJson("{\"CardsPosition\":\"right\"}").CardsPosition == "right");
-        check("posição: valor desconhecido volta para embaixo", CentralSettings.FromJson("{\"CardsPosition\":\"left\"}").CardsPosition == "bottom"
-            && CentralSettings.FromJson("{\"CardsPosition\":null}").CardsPosition == "bottom");
+        check("posição: automático é o padrão", new CentralSettings().CardsPosition == "auto" && CentralSettings.FromJson("{}").CardsPosition == "auto");
+        check("posição: escolha antiga vira automático uma vez", CentralSettings.FromJson("{\"CardsPosition\":\"bottom\"}") is { CardsPosition: "auto", CardsAutoAdopted: true });
+        check("posição: à direita escolhida depois fica salva", CentralSettings.FromJson("{\"CardsPosition\":\"right\",\"CardsAutoAdopted\":true}").CardsPosition == "right"
+            && CentralSettings.FromJson("{\"CardsPosition\":\"bottom\",\"CardsAutoAdopted\":true}").CardsPosition == "bottom");
+        check("posição: valor desconhecido volta para automático", CentralSettings.FromJson("{\"CardsPosition\":\"left\",\"CardsAutoAdopted\":true}").CardsPosition == "auto"
+            && CentralSettings.FromJson("{\"CardsPosition\":null,\"CardsAutoAdopted\":true}").CardsPosition == "auto");
+        check("posição automática: tela deitada à direita, em pé embaixo, quadrada à direita",
+            CentralSettings.CardsFor(new Rectangle(0, 0, 2560, 1440)) == "right" && CentralSettings.CardsFor(new Rectangle(2560, 0, 1440, 2560)) == "bottom"
+            && CentralSettings.CardsFor(new Rectangle(0, 0, 1200, 1200)) == "right");
 #endif
     }
 
@@ -298,18 +328,25 @@ internal static class CardsChecks
 #if WITH_CENTRAL
     private static void Central(Action<string, bool> check, StringBuilder log)
     {
-        foreach (var scale in new[] { 1f, 1.25f, 1.5f, 2f })
-            check($"botão \"Falar com a IA\" inteiro a {scale * 100:0}%", CentralForm.FloatNameFits("Falar com a IA", scale));
-        foreach (var height in new[] { 40, 50, 60, 80 })
+        foreach (var size in new[] { 46, 58, 69, 92 })   // 100%, 125%, 150%, 200%
         {
-            using var b = CentralForm.FloatButtonImage("Falar com a IA", height, Theme.Orange, false, false);
+            using var b = CentralForm.FloatButtonImage(size, Theme.Orange, null, false, false);
             var partial = 0;
             for (var y = 0; y < b.Height; y++) for (var x = 0; x < b.Width; x++) if (b.GetPixel(x, y).A is > 0 and < 255) partial++;
-            check($"borda do botão suave, {height} px: cantos vazios, curva com meios-tons, meio cheio", b.GetPixel(0, 0).A == 0 && b.GetPixel(b.Width - 1, b.Height - 1).A == 0 &&
-                partial >= height && b.GetPixel(b.Width / 2, b.Height / 2).A == 255 && b.GetPixel(b.Width / 2, 0).A == 255 && b.GetPixel(0, b.Height / 2).A > 200);
+            check($"botão redondo, {size} px: cantos vazios, curva com meios-tons, cheio por dentro", b.Width == size && b.Height == size && b.GetPixel(0, 0).A == 0 && b.GetPixel(size - 1, size - 1).A == 0 &&
+                partial >= size && b.GetPixel(size / 2, size / 2).A == 255 && b.GetPixel(size / 2, 2).A > 200 && b.GetPixel(2, size / 2).A > 200);
+            // Epo's face in the middle: the dark screen between the eyes, an eye beside it, the circle's colour around.
+            var mid = b.GetPixel(size / 2, size / 2 + (int)(2.6f * size / 46f));
+            var eye = b.GetPixel(size / 2 - (int)((2.7f + 1.6f) * size / 46f), size / 2 + (int)(2.6f * size / 46f));
+            check($"botão redondo, {size} px: rosto do Epo (tela escura, olho ciano, círculo laranja)", mid.R < 60 && mid.G < 70 && mid.B < 80
+                && eye.B > 180 && eye.G > 170 && eye.R < 190 && b.GetPixel(size / 2, size - 4).R > 180 && b.GetPixel(size / 2, size - 4).B < 90);
         }
+        using (var blue = CentralForm.FloatButtonImage(46, Theme.Blue, Theme.Amber, false, false))
+            check("botão do ChatGPT é azul e o aviso é um ponto âmbar no alto à direita", blue.GetPixel(23, 42).B > 180 && blue.GetPixel(23, 42).R < 90
+                && blue.GetPixel(46 - 6, 6) is { R: > 200, G: > 140, B: < 120 });
         check("99,6% usado ainda não é esgotado; 100% é", !new LimitWindow("x", 99.6, null).UsedUp && new LimitWindow("x", 100, null).UsedUp && new LimitWindow("x", 99.95, null).UsedUp && !new LimitWindow("x", 99.94, null).UsedUp);
-        check("botão com os outros textos também inteiro", new[] { "A IA precisa de você", "IA trabalhando…" }.All(t => CentralForm.FloatNameFits(t, 1f) && CentralForm.FloatNameFits(t, 1.5f)));
+        var agent = CentralSettings.FromJson("{\"FloatAgent\":\"codex\"}");
+        check("o chat sobre os sites lembra a última IA (e vem no Claude)", agent.FloatAgent == "codex" && new CentralSettings().FloatAgent == "claude");
 
         using var panel = NewPanel();
         var position = "bottom";

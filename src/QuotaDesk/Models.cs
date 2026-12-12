@@ -349,9 +349,15 @@ internal static class ReadingLine
 
     internal static bool FromPage(ProviderSnapshot q) => q.Source is { } s && s.StartsWith("Central ·", StringComparison.Ordinal);
 
+    /// <summary>
+    /// No reading yet AND an error (Codex CLI não encontrado…) is not "still loading". The card says the
+    /// reading failed and points to the "?", where the reason is.
+    /// </summary>
+    internal static bool Failed(ProviderSnapshot q) => q.UpdatedAt is null && !string.IsNullOrWhiteSpace(q.Error);
+
     internal static (string Text, bool Old) Of(string agentId, ProviderSnapshot q, DateTimeOffset now, bool? stale = null)
     {
-        if (q.UpdatedAt is not { } at) return ("AGUARDANDO LEITURA", true);
+        if (q.UpdatedAt is not { } at) return (Failed(q) ? "LEITURA FALHOU · VEJA O ?" : "AGUARDANDO LEITURA", true);
         var age = now - at;
         var old = (stale ?? q.Stale) || agentId == "claude" && age > ClaudeFresh || agentId == "creative" && FromPage(q) && age > PageFresh;
         var (day, today) = (at.LocalDateTime.Date, now.LocalDateTime.Date);

@@ -90,7 +90,36 @@ internal static class CentralT3Policy
         address is "about:blank" or "about:srcdoc" || CentralT3Discovery.SameOrigin(origin, address) || (address is not null && OwnBlob(origin, address));
 
     internal static bool MayRequest(Uri origin, string? address) =>
-        address is not null && (CentralT3Discovery.SameOrigin(origin, address) || address.StartsWith("data:", StringComparison.Ordinal) || OwnBlob(origin, address));
+        address is not null && (CentralT3Discovery.SameOrigin(origin, address) || address.StartsWith("data:", StringComparison.Ordinal) || OwnBlob(origin, address)
+            || (EnvironmentHost is { } host && ToEnvironment(host, address)));
+
+    /// <summary>
+    /// T3's "Adicionar ambiente" (Settings → Connections) makes the page read the other computer's T3 itself
+    /// (https://&lt;name&gt;.ts.net/.well-known/t3/environment, then its API). Under the rule above that failed with "Transport
+    /// error" (no name resolves but 127.0.0.1, and every other address was answered 403). The one exception: the Mac's own
+    /// Tailscale name (MacConfig.T3Url), https only, nothing else, and never for navigation, windows or frames.
+    /// </summary>
+    internal static string? EnvironmentHost { get; private set; }
+
+    /// <summary>A Tailscale (MagicDNS) name, lowercase letters/digits/hyphens, as the Mac's T3 address gives it; anything else → null.</summary>
+    internal static string? EnvironmentHostOf(string? t3Url)
+    {
+        if (!Uri.TryCreate(t3Url, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps || u.UserInfo.Length > 0 || !u.IsDefaultPort) return null;
+        var h = u.IdnHost.ToLowerInvariant();
+        if (!h.EndsWith(".ts.net", StringComparison.Ordinal) || h.Length is < 12 or > 120 || h.Split('.').Any(l => l.Length == 0 || l[0] == '-' || l[^1] == '-' || !l.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))) return null;
+        return h;
+    }
+
+    internal static bool ToEnvironment(string host, string? address) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort && u.UserInfo.Length == 0
+        && string.Equals(u.IdnHost, host, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The browser arguments of a T3 page: <see cref="BrowserArguments"/> plus the Mac's name, when it has one; also fixes <see cref="EnvironmentHost"/>.</summary>
+    internal static string BrowserArgumentsFor(string? macT3Url)
+    {
+        EnvironmentHost = EnvironmentHostOf(macT3Url);
+        return EnvironmentHost is { } h ? BrowserArguments.Replace("EXCLUDE 127.0.0.1", "EXCLUDE 127.0.0.1 , EXCLUDE " + h, StringComparison.Ordinal) : BrowserArguments;
+    }
 
     /// <summary>
     /// What may be saved, always asking where: this server's files and what T3's page itself made. Never data: nor

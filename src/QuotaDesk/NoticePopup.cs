@@ -292,7 +292,7 @@ internal sealed class NoticePopupForm : Form
     }
 
     private static Color Back => Theme.Modern ? Theme.ModernRaised : Color.FromArgb(16, 20, 34);
-    private static Color Edge => Theme.Modern ? Color.FromArgb(77, 82, 90) : Color.FromArgb(66, 80, 112);
+    private static Color Edge => Theme.Modern ? Theme.ModernEdge : Color.FromArgb(66, 80, 112);
 
     protected override bool ShowWithoutActivation => true;
     protected override CreateParams CreateParams
@@ -475,7 +475,7 @@ internal sealed class NoticePopupForm : Form
             ? Color.FromArgb(36, 40, 46)
             : _downTarget == HitTarget.Deny ? Color.FromArgb(44, 48, 56)
             : _hoverTarget == HitTarget.Deny ? Color.FromArgb(62, 67, 75)
-            : (Theme.Modern ? Color.FromArgb(50, 54, 60) : Color.FromArgb(28, 34, 56));
+            : (Theme.Modern ? Theme.ModernSelected : Color.FromArgb(28, 34, 56));
         var denyEdge = armed ? Edge : Color.FromArgb(60, 64, 72);
         var denyInk = armed ? Color.FromArgb(232, 234, 238) : Color.FromArgb(120, 125, 134);
         DrawAskButton(g, _denyRect, "Recusar", btnFont, center, denyFill, denyEdge, denyInk);

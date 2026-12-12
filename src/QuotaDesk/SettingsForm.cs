@@ -15,7 +15,7 @@ internal sealed class SettingsHost
 #endif
     public required Func<bool> GetTopMost { get; init; }
     public required Action<bool> SetTopMost { get; init; }
-    public required Action<bool> SetSideDock { get; init; }
+    public Action<bool, DockPreferences>? ChangeDock { get; init; }
     public required Action<bool> SetCloseOnClickOutside { get; init; }
     public Action<bool> SetCardsOnly { get; init; } = _ => { };
     public Action<bool> SetModern { get; init; } = _ => { };
@@ -43,13 +43,16 @@ internal sealed class SettingsHost
 /// </summary>
 internal sealed class SettingsForm : DarkForm
 {
-    private static readonly Color Back = Color.FromArgb(12, 14, 24);
-    private static readonly Color Row = Color.FromArgb(22, 25, 40);
-    private static readonly Color Accent = Color.FromArgb(0, 200, 220);
+    private static Color Back => Theme.Modern ? Theme.ModernBg : Color.FromArgb(12, 14, 24);
+    private static Color Row => Theme.Modern ? Theme.ModernRaised : Color.FromArgb(22, 25, 40);
+    private static Color Accent => Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220);
     private readonly SettingsHost _host;
+    private static bool _previewingNotices;   // "Ouvir os sons dos avisos" is playing
     private readonly Panel _body = new() { Dock = DockStyle.Fill, BackColor = Back, AutoScroll = true, Padding = new Padding(24, 8, 22, 16) };
     // Side menu: nine tabs no longer fit in one line; a column reads better and takes the keyboard.
     private readonly Panel _nav = new() { Dock = DockStyle.Left, Width = 178, BackColor = Color.FromArgb(10, 12, 21), Padding = new Padding(0, 14, 0, 0) };
+    private readonly Panel _divider = new() { Dock = DockStyle.Left, Width = 1 };
+    private readonly Dictionary<(bool Modern, float Size, FontStyle Style), Font> _fonts = [];
     private string _tab = "Geral";
     internal static readonly string[] Tabs = { "Geral", "Aparência", "Som", "Avisos", "Dados", "Provedores", "PC", "Conexões", "Central" };
 
@@ -58,7 +61,7 @@ internal sealed class SettingsForm : DarkForm
         _host = host;
         StartPosition = FormStartPosition.CenterScreen;
         AllowMinimize();
-        Font =new Font(Theme.Mono ?? FontFamily.GenericSansSerif, 10f);
+        Font = RowFont(10f);
         AutoScaleMode = AutoScaleMode.Dpi;
         ClientSize = new Size(860, 600 + TitleBar.LogicalHeight);
         KeyPreview = true;
@@ -67,13 +70,13 @@ internal sealed class SettingsForm : DarkForm
         // Dark scroll bar for the list of rows (the default one is a white strip on this window).
         _body.HandleCreated += (_, _) => SetWindowTheme(_body.Handle, "DarkMode_Explorer", null);
         Controls.Add(_body);
-        Controls.Add(new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Color.FromArgb(30, 34, 54) });   // the menu's edge
+        Controls.Add(_divider);   // the menu's edge
         Controls.Add(_nav);
         Bar.SendToBack(); // last in z-order = docked first = on top of everything
         foreach (var name in Tabs.Reverse())
         {
-            var item = new NavItem(name) { Dock = DockStyle.Top, Height = 40, Font = new Font(Font.FontFamily, 10.5f, FontStyle.Bold), Tag = name };
-            item.Click += (_, _) => { if (_tab == name) return; _tab = name; Build(); };
+            var item = new NavItem(name) { Dock = DockStyle.Top, Height = 40, TabIndex = Array.IndexOf(Tabs, name), Tag = name };
+            item.Click += (_, _) => { if (_tab == name) return; _tab = name; Build(); item.Focus(); };
             _nav.Controls.Add(item);
         }
         Build();
@@ -91,6 +94,9 @@ internal sealed class SettingsForm : DarkForm
     }
 
     private bool _creditsRebuildQueued, _appearanceRebuildQueued, _changingCards;
+    private Action? _refreshDockOptions;
+
+    internal void RefreshDockOptions() => _refreshDockOptions?.Invoke();
 
     /// <summary>Rebuilds the Provedores tab once, after the event that changed the services (never inside it).</summary>
     private void CreditsChangedElsewhere()
@@ -184,8 +190,8 @@ internal sealed class SettingsForm : DarkForm
     /// <summary>The style or "only the cards" changed: the open tab is rebuilt after the click that changed it.</summary>
     internal void PanelStyleChanged()
     {
-        if (IsDisposed || !IsHandleCreated || _tab is not ("Aparência" or "Som" or "Dados")) return;
-        try { BeginInvoke(() => { if (!IsDisposed) Build(); }); } catch (InvalidOperationException) { }
+        if (IsDisposed || !IsHandleCreated) return;
+        try { BeginInvoke(() => { if (!IsDisposed) Rebuild(() => { }); }); } catch (InvalidOperationException) { }
     }
 
     // The rows are measured in the monitor's scale as they are built: born or moved to another scale, they are built again.
@@ -196,17 +202,31 @@ internal sealed class SettingsForm : DarkForm
         // After the message: Windows applies its own size first.
         try { BeginInvoke(() => { if (!IsDisposed && _builtDpi != DeviceDpi) Rebuild(() => { }); }); } catch (InvalidOperationException) { }
     }
-    protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); RebuildForDpi(); }
+    protected override void OnDpiChanged(DpiChangedEventArgs e) { base.OnDpiChanged(e); FitWorkingArea(); RebuildForDpi(); }
 
     private void Build()
     {
         _builtDpi = DeviceDpi;
-        foreach (var item in _nav.Controls.OfType<NavItem>()) item.Selected = (string)item.Tag! == _tab;
+        _refreshDockOptions = null;
+        Font = RowFont(10f);
+        _body.BackColor = Back;
+        _nav.BackColor = Theme.Modern ? Theme.ModernCard : Color.FromArgb(10, 12, 21);
+        _nav.AutoScroll = true;
+        _divider.BackColor = Theme.Modern ? Theme.ModernEdge : Color.FromArgb(30, 34, 54);
+        foreach (var item in _nav.Controls.OfType<NavItem>())
+        {
+            item.Selected = (string)item.Tag! == _tab;
+            item.Font = RowFont(10.5f, item.Selected || !Theme.Modern ? FontStyle.Bold : FontStyle.Regular);
+            item.Invalidate();
+        }
         _body.SuspendLayout();
         foreach (Control c in _body.Controls.Cast<Control>().ToList()) c.Dispose();
         _body.Controls.Clear();
         var s = _host.Settings;
         var rows = new List<Control>();
+        if (Theme.Modern)
+            rows.Add(new Label { Text = _tab, Font = RowFont(17f, FontStyle.Bold), Height = Px(56),
+                ForeColor = Theme.Text, TextAlign = ContentAlignment.MiddleLeft });
         switch (_tab)
         {
             case "Geral":
@@ -214,8 +234,7 @@ internal sealed class SettingsForm : DarkForm
                 rows.Add(ToggleRow("Fechar ao clicar fora", "Um clique em outra janela esconde o painel. Em tela cheia (F11) ele nunca fecha sozinho",
                     s.CloseOnClickOutside, on => { s.CloseOnClickOutside = on; s.Save(); _host.SetCloseOnClickOutside(on); }));
                 rows.Add(ToggleRow("Iniciar com o Windows", "Abre o QuotaDesk na bandeja ao entrar no Windows", Startup.IsEnabled, Startup.Set));
-                rows.Add(ToggleRow("Barra lateral na borda", "Anéis de cota na borda direita; passe o mouse para ver cada ferramenta",
-                    s.SideDock, on => { s.SideDock = on; s.Save(); _host.SetSideDock(on); }));
+                AddDockRows(rows);
                 rows.Add(ToggleRow("Rotina", "Tarefas do dia, lembretes e metas: o cartão Rotina, o personagem da organização e o medidor na barra lateral",
                     s.TodoEnabled, on => { s.TodoEnabled = on; s.Save(); _host.TodoChanged(); }));
                 rows.Add(ActionRow("Abrir a rotina", "Criar, editar e marcar tarefas; agendar lembretes", "Abrir", _host.OpenTodo));
@@ -231,12 +250,12 @@ internal sealed class SettingsForm : DarkForm
             case "Aparência":
                 rows.Add(ChoiceRow("Modelo de painel", "Escritório: salas voxel com os personagens. Moderno: cartões limpos e minimalistas, sem personagens",
                     ["Escritório", "Moderno"], s.PanelStyle == "modern" ? 1 : 0,
-                    i => { s.PanelStyle = i == 1 ? "modern" : null; s.Save(); _host.SetModern(i == 1); }));
+                    i => SaveAppearance(i == 1, s.ModernBackground, s.ModernAccent)));
                 // each style shows only what it has. The Moderno has no rooms, characters, pixel signs nor
                 // the mono font; what was chosen for the Escritório stays saved for when it comes back.
                 if (s.PanelStyle == "modern")
                 {
-                    rows.Add(Info("Moderno", "Cartões limpos com a fonte do Windows. Salas, personagens, elenco e letreiros pixel ficam no Escritório"));
+                    AddThemeRows(rows);
                     AddCardRows(rows);
                     break;
                 }
@@ -308,10 +327,20 @@ internal sealed class SettingsForm : DarkForm
                 }
                 rows.Add(ActionRow("Ouvir os sons dos avisos", string.Join(" · ", Enum.GetValues<NoticeSound.Kind>().Select(NoticeSound.Describe)), "Ouvir", async () =>
                 {
-                    var was = NoticeSound.Enabled;
-                    NoticeSound.Enabled = true;
-                    foreach (var k in Enum.GetValues<NoticeSound.Kind>()) { NoticeSound.Play(k); await Task.Delay(1500); }
-                    NoticeSound.Enabled = was;
+                    // a second click while playing took "on" as the value to restore, leaving the notice
+                    // sounds on with the switch off. One preview at a time, and the saved setting is restored.
+                    if (_previewingNotices) return;
+                    _previewingNotices = true;
+                    try
+                    {
+                        NoticeSound.Enabled = true;
+                        foreach (var k in Enum.GetValues<NoticeSound.Kind>()) { NoticeSound.Play(k); await Task.Delay(1500); }
+                    }
+                    finally
+                    {
+                        NoticeSound.Enabled = s.NoticeSounds;
+                        _previewingNotices = false;
+                    }
                 }));
                 rows.Add(Info("Som do Windows junto", "Para ouvir só o som do QuotaDesk: Configurações do Windows → Sistema → Notificações → QuotaDesk → desligue \"Reproduzir um som\""));
                 rows.Add(ToggleRow("Avisar créditos vencendo", "Créditos da assinatura que vão sobrar na renovação e leitura de saldo que parou de funcionar: no cartão Criativos e um aviso por ciclo",
@@ -489,6 +518,7 @@ internal sealed class SettingsForm : DarkForm
         }
         // Breathing room under the last row, so its button never sits on the window's edge when scrolled to the end.
         rows.Add(new Panel { Height = Px(16), BackColor = Back });
+        for (var index = 0; index < rows.Count; index++) rows[index].TabIndex = index;
         rows.Reverse();
         foreach (var row in rows) { row.Dock = DockStyle.Top; _body.Controls.Add(row); }
         _body.ResumeLayout();
@@ -503,7 +533,18 @@ internal sealed class SettingsForm : DarkForm
         base.OnShown(e);
         ActiveControl = null;
         _body.AutoScrollPosition = Point.Empty;
+        FitWorkingArea();
         RebuildForDpi();
+    }
+
+    private void FitWorkingArea()
+    {
+        if (WindowState != FormWindowState.Normal || !IsHandleCreated) return;
+        var area = Screen.FromControl(this).WorkingArea;
+        var w = Math.Min(Width, Math.Max(1, area.Width - Px(16)));
+        var h = Math.Min(Height, Math.Max(1, area.Height - Px(16)));
+        if (Width != w || Height != h)
+            Bounds = new Rectangle(area.X + (area.Width - w) / 2, area.Y + (area.Height - h) / 2, w, h);
     }
 
     // Rows are built after the window's own scaling ran, so they scale themselves: every measure below is in logical
@@ -512,8 +553,70 @@ internal sealed class SettingsForm : DarkForm
     private float S => DeviceDpi / 96f;
     private int Px(float value) => (int)Math.Round(value * S);
     // Fonts stay in points: Windows already sizes a point font for the monitor. Only boxes and gaps need the factor.
-    private static Font RowFont(float points, FontStyle style = FontStyle.Regular) =>
-        new(Theme.Mono ?? FontFamily.GenericSansSerif, points, style);
+    private Font RowFont(float points, FontStyle style = FontStyle.Regular)
+    {
+        var key = (Theme.Modern, points, style);
+        if (!_fonts.TryGetValue(key, out var font))
+            _fonts[key] = font = Theme.Modern
+                ? new Font(style == FontStyle.Bold ? "Segoe UI Semibold" : "Segoe UI", Math.Max(9.5f, points))
+                : new Font(Theme.Mono ?? FontFamily.GenericSansSerif, points, style);
+        return font;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (!disposing) return;
+        foreach (var font in _fonts.Values) font.Dispose();
+        _fonts.Clear();
+    }
+
+    private void SaveAppearance(bool modern, string? background, string? accent)
+    {
+        var s = _host.Settings;
+        var before = (s.PanelStyle, s.ModernBackground, s.ModernAccent);
+        (s.PanelStyle, s.ModernBackground, s.ModernAccent) = (modern ? "modern" : null, background, accent);
+        if (s.Save()) { _host.SetModern(modern); return; }
+        (s.PanelStyle, s.ModernBackground, s.ModernAccent) = before;
+        PanelStyleChanged();
+        MessageBox.Show(this, "Não foi possível salvar a aparência. Mantivemos o tema anterior.", "QuotaDesk");
+    }
+
+    private void AddThemeRows(List<Control> rows)
+    {
+        var s = _host.Settings;
+        var themes = ModernPalette.Presets;
+        var index = Array.FindIndex(themes, t => ModernPalette.Create(t.Background, t.Accent) == Theme.Palette);
+        var names = themes.Select(t => t.Name).ToList();
+        if (index < 0) { index = names.Count; names.Add("Personalizado"); }
+        rows.Add(ChoiceRow("Tema", "Escolha uma combinação ou ajuste as duas cores abaixo. Grafite restaura o padrão.",
+            names.ToArray(), index, i =>
+            {
+                if (i == 0) SaveAppearance(true, null, null);
+                else if (i < themes.Length) SaveAppearance(true, themes[i].Background, themes[i].Accent);
+            }));
+        rows.Add(Picker("Cor de destaque", "Seleção, botões e menus. Tons escuros são clareados para manter a leitura.", true));
+        rows.Add(Picker("Cor de fundo", "O painel mantém o modo escuro e ajusta os cartões ao tom escolhido.", false));
+
+        Control Picker(string title, string description, bool accent)
+        {
+            var color = accent ? Theme.ModernAccent : Theme.ModernBg;
+            var row = RowPanel(title, description);
+            var button = new DarkButton { Text = "    " + ModernPalette.Hex(color), Font = RowFont(10f),
+                Size = new Size(Px(RowControlWidth), Px(38)), AccessibleName = title + " " + ModernPalette.Hex(color),
+                Swatch = color };
+            button.Click += (_, _) =>
+            {
+                using var picker = new ColorDialog { Color = color, FullOpen = true, AnyColor = true,
+                    CustomColors = themes.Select(t => ColorTranslator.ToWin32(ColorTranslator.FromHtml(accent ? t.Accent : t.Background))).ToArray() };
+                if (picker.ShowDialog(this) != DialogResult.OK) return;
+                var hex = ModernPalette.Hex(picker.Color);
+                SaveAppearance(true, accent ? s.ModernBackground : hex, accent ? hex : s.ModernAccent);
+            };
+            Seat(row, button);
+            return row;
+        }
+    }
 
     /// <summary>
     /// One settings row: title, up to two lines of description, and on the right a control centred on the row.
@@ -521,7 +624,7 @@ internal sealed class SettingsForm : DarkForm
     /// </summary>
     private Panel RowPanel(string title, string subtitle)
     {
-        var headFont = RowFont(11f);
+        var headFont = RowFont(11f, Theme.Modern ? FontStyle.Bold : FontStyle.Regular);
         var subFont = RowFont(8.5f);
         // Line heights in logical pixels (11 pt ≈ 14.7 px, 8.5 pt ≈ 11.3 px, both with 1.45 of leading), then scaled:
         // Font.Height answers for the primary screen, not for the monitor this window is on.
@@ -534,6 +637,31 @@ internal sealed class SettingsForm : DarkForm
             ForeColor = Theme.TextDim, Font = subFont, AutoEllipsis = true };   // TextDim: 6.9:1 on this background (TextFaint was 3.9:1)
         row.Controls.Add(sub);
         row.Controls.Add(head);
+        if (Theme.Modern)
+        {
+            row.BackColor = Theme.ModernCard;
+            head.UseMnemonic = sub.UseMnemonic = false;
+            row.Resize += (_, _) =>
+            {
+                if (row.Width < Px(260)) return;
+                var right = row.Controls.Cast<Control>().FirstOrDefault(c => c != head && c != sub);
+                var w = Math.Max(1, row.Width - Px(32) - (right is null ? 0 : right.Width + Px(18)));
+                int Measure(Label label) => TextRenderer.MeasureText(label.Text, label.Font, new Size(w, int.MaxValue),
+                    TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                head.SetBounds(Px(16), Px(12), w, Math.Max(headHeight, Measure(head)));
+                sub.SetBounds(head.Left, head.Bottom + Px(3), w, Math.Max(Px(18), Measure(sub)));
+                row.Height = Math.Max(sub.Bottom + Px(12), (right?.Height ?? 0) + Px(20));
+            };
+            row.Paint += (_, e) =>
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.Clear(Back);
+                using var path = Theme.Rounded(new RectangleF(0, Px(3), row.Width, row.Height - Px(6)), Px(11));
+                using var fill = new SolidBrush(Theme.ModernCard);
+                e.Graphics.FillPath(fill, path);
+            };
+            return row;
+        }
         // Text takes the row minus the control on the right (170 wide) and the gap before it.
         row.Resize += (_, _) => { sub.Width = head.Width = Math.Max(Px(120), row.Width - Px(RowControlWidth + 24)); };
         // A hairline under each row keeps long lists readable.
@@ -672,10 +800,10 @@ internal sealed class SettingsForm : DarkForm
     {
 #if WITH_CENTRAL
         var central = _host.Central;
-        rows.Add(ChoiceRow("Posição dos cartões na Central", "Embaixo do chat e do navegador, ou numa coluna à direita deles",
-            ["Embaixo", "À direita"], central.CardsPosition == "right" ? 1 : 0, i =>
+        rows.Add(ChoiceRow("Posição dos cartões na Central", "Automático: à direita na tela deitada, embaixo na tela em pé",
+            ["Automático", "Embaixo", "À direita"], central.CardsPosition switch { "bottom" => 1, "right" => 2, _ => 0 }, i =>
             {
-                var position = i == 1 ? "right" : "bottom";
+                var position = i switch { 1 => "bottom", 2 => "right", _ => "auto" };
                 if (_host.SetCardsPosition is { } apply) ChangingCards(() => apply(position));
                 else if (!central.TrySetCardsPosition(position)) CardCatalog.Warn?.Invoke(CardCatalog.PositionSaveFailedText);
                 // Not saved: the combo goes back to what is kept.
@@ -802,11 +930,99 @@ internal sealed class SettingsForm : DarkForm
 
     private const int RowControlWidth = 170;
 
+    private void AddDockRows(List<Control> rows)
+    {
+        var settings = _host.Settings;
+        var updating = false;
+        void Change(bool visible, DockPreferences options)
+        {
+            if (!updating) _host.ChangeDock?.Invoke(visible, options);
+        }
+
+        var visibleRow = ToggleRow("Mostrar o dock", "Medidores na borda da tela", settings.SideDock,
+            on => Change(on, settings.Dock));
+        var edges = new[] { DockEdge.Right, DockEdge.Left, DockEdge.Top, DockEdge.Bottom };
+        var edgeRow = ChoiceRow("Borda do dock", "Arraste o dock ao longo da borda para mover", edges.Select(DockPreferences.Label).ToArray(),
+            Array.IndexOf(edges, settings.Dock.Edge), i => Change(settings.SideDock, settings.Dock with { Edge = edges[i] }));
+        var monitors = Array.Empty<DockMonitor>();
+        var monitorRow = ChoiceRow("Tela do dock", "Automático usa a tela principal. Se a tela escolhida desconectar, usa a principal", ["Automático"], 0,
+            i => Change(settings.SideDock, settings.Dock with { Monitor = i > 0 ? monitors[i - 1].Id : null }));
+        var monitor = monitorRow.Controls.OfType<ComboBox>().Single();
+        var sizeRow = RowPanel("Tamanho do dock", "Ajuste de 70% a 150%");
+        var sizeControls = new Panel { BackColor = Back, Size = new Size(Px(RowControlWidth), Px(42)) };
+        var size = new TrackBar
+        {
+            Minimum = DockPreferences.MinSize / DockPreferences.SizeStep,
+            Maximum = DockPreferences.MaxSize / DockPreferences.SizeStep,
+            Value = settings.Dock.Size / DockPreferences.SizeStep, LargeChange = 1, SmallChange = 1,
+            AutoSize = false, TickStyle = TickStyle.None, BackColor = Back,
+            Bounds = new Rectangle(0, Px(5), Px(RowControlWidth - 47), Px(32)), AccessibleName = "Tamanho do dock"
+        };
+        size.HandleCreated += (_, _) => SetWindowTheme(size.Handle, "DarkMode_Explorer", null);
+        var percent = new Label
+        {
+            Bounds = new Rectangle(Px(RowControlWidth - 47), 0, Px(47), Px(42)), ForeColor = Theme.Text,
+            Font = RowFont(10f, FontStyle.Bold), TextAlign = ContentAlignment.MiddleRight
+        };
+        size.ValueChanged += (_, _) =>
+        {
+            percent.Text = $"{size.Value * DockPreferences.SizeStep}%";
+            Change(settings.SideDock, settings.Dock with { Size = size.Value * DockPreferences.SizeStep });
+        };
+        sizeControls.Controls.Add(size);
+        sizeControls.Controls.Add(percent);
+        Seat(sizeRow, sizeControls);
+        var autoHideRow = ToggleRow("Ocultar quando não estiver em uso", "Passe o mouse na posição do dock para abrir", settings.Dock.AutoHide,
+            on => Change(settings.SideDock, settings.Dock with { AutoHide = on }));
+        var visible = visibleRow.Controls.OfType<ToggleSwitch>().Single();
+        var edge = edgeRow.Controls.OfType<ComboBox>().Single();
+        var autoHide = autoHideRow.Controls.OfType<ToggleSwitch>().Single();
+        visible.AccessibleName = "Mostrar o dock";
+        edge.AccessibleName = "Borda do dock";
+        monitor.AccessibleName = "Tela do dock";
+        autoHide.AccessibleName = "Ocultar quando não estiver em uso";
+
+        void Refresh()
+        {
+            updating = true;
+            try
+            {
+                var options = settings.Dock;
+                visible.Checked = settings.SideDock;
+                edge.SelectedIndex = Array.IndexOf(edges, options.Edge);
+                autoHide.Checked = options.AutoHide;
+                size.Value = options.Size / DockPreferences.SizeStep;
+                percent.Text = $"{options.Size}%";
+                monitors = DockMonitor.Connected();
+                var labels = monitors.Select(m => m.Label).Prepend("Automático").ToList();
+                var selected = Array.FindIndex(monitors, m => string.Equals(m.Id, options.Monitor, StringComparison.OrdinalIgnoreCase)) + 1;
+                if (selected == 0 && options.Monitor is { } missing)
+                {
+                    labels.Add($"{new DockMonitor(missing, Rectangle.Empty, false).Label} (desconectada)");
+                    monitors = [.. monitors, new DockMonitor(missing, Rectangle.Empty, false)];
+                    selected = labels.Count - 1;
+                }
+                if (!labels.SequenceEqual(monitor.Items.Cast<string>()))
+                {
+                    monitor.Items.Clear();
+                    monitor.Items.AddRange(labels.ToArray());
+                }
+                monitor.SelectedIndex = selected;
+            }
+            finally { updating = false; }
+        }
+
+        _refreshDockOptions = Refresh;
+        monitor.DropDown += (_, _) => Refresh();
+        Refresh();
+        rows.AddRange([visibleRow, edgeRow, monitorRow, sizeRow, autoHideRow]);
+    }
+
     /// <summary>Right-aligned and vertically centred in its row, whatever the row's height.</summary>
     private static void Seat(Panel row, Control control)
     {
         row.Controls.Add(control);
-        void Place() => control.Location = new Point(row.Width - control.Width, (row.Height - control.Height) / 2);
+        void Place() => control.Location = new Point(row.Width - control.Width - (Theme.Modern ? (int)Math.Round(16 * row.DeviceDpi / 96f) : 0), (row.Height - control.Height) / 2);
         row.Resize += (_, _) => Place();
         Place();
     }
@@ -815,7 +1031,7 @@ internal sealed class SettingsForm : DarkForm
     {
         // No control on the right: the text takes the whole row.
         var row = RowPanel(title, subtitle);
-        row.Resize += (_, _) => { foreach (Control c in row.Controls) c.Width = Math.Max(Px(120), row.Width); };
+        if (!Theme.Modern) row.Resize += (_, _) => { foreach (Control c in row.Controls) c.Width = Math.Max(Px(120), row.Width); };
         return row;
     }
 
@@ -823,7 +1039,7 @@ internal sealed class SettingsForm : DarkForm
     private Control Section(string title, bool first = false)
     {
         var panel = new Panel { BackColor = Back, Height = Px(first ? 30 : 44) };
-        var label = new Label { Text = title.ToUpperInvariant(), AutoSize = false, Dock = DockStyle.Bottom, Height = Px(22),
+        var label = new Label { Text = Theme.Modern ? title : title.ToUpperInvariant(), AutoSize = false, Dock = DockStyle.Bottom, Height = Px(22),
             ForeColor = Accent, Font = RowFont(8.5f, FontStyle.Bold), TextAlign = ContentAlignment.BottomLeft, AccessibleRole = AccessibleRole.Grouping };
         panel.Controls.Add(label);
         return panel;
@@ -832,7 +1048,7 @@ internal sealed class SettingsForm : DarkForm
     private Control ToggleRow(string title, string subtitle, bool value, Action<bool> changed)
     {
         var row = RowPanel(title, subtitle);
-        var toggle = new ToggleSwitch { Checked = value, Size = new Size(Px(56), Px(30)) };
+        var toggle = new ToggleSwitch { AccessibleName = title, Checked = value, Size = new Size(Px(56), Px(30)) };
         toggle.CheckedChanged += (_, _) => changed(toggle.Checked);
         Seat(row, toggle);
         return row;
@@ -870,7 +1086,7 @@ internal sealed class SettingsForm : DarkForm
             CreditKind.ApiKey => "Saldo automático, pela chave da API",
             _ => "Saldo lido quando você abre o site na Central"
         });
-        var seat = new Panel { BackColor = Back, Size = new Size(Px(RowControlWidth), Px(56)) };
+        var seat = new Panel { BackColor = row.BackColor, Size = new Size(Px(RowControlWidth), Px(56)) };
         void Add(string label, int x, bool on, Func<bool, bool> set)
         {
             var width = Px(80);
@@ -905,7 +1121,7 @@ internal sealed class SettingsForm : DarkForm
     private Control ChoiceRow(string title, string subtitle, string[] options, int selected, Action<int> changed)
     {
         var row = RowPanel(title, subtitle);
-        var box = new DarkComboBox { DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = Px(RowControlWidth),
+        var box = new DarkComboBox { AccessibleName = title, DropDownStyle = ComboBoxStyle.DropDownList, FlatStyle = FlatStyle.Flat, Width = Px(RowControlWidth),
             BackColor = Row, ForeColor = Theme.Text, Font = RowFont(10f),
             DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Px(26) };
         // Owner-drawn so the closed box and its list stay dark (the themed combo ignores BackColor).
@@ -913,7 +1129,7 @@ internal sealed class SettingsForm : DarkForm
         {
             if (e.Index < 0) return;
             var selected = (e.State & DrawItemState.Selected) != 0;
-            using var back = new SolidBrush(selected ? Color.FromArgb(0, 120, 140) : Row);
+            using var back = new SolidBrush(selected ? Theme.Modern ? Theme.ModernSelected : Color.FromArgb(0, 120, 140) : Row);
             e.Graphics.FillRectangle(back, e.Bounds);
             TextRenderer.DrawText(e.Graphics, box.Items[e.Index]!.ToString(), box.Font, new Rectangle(e.Bounds.X + Px(8), e.Bounds.Y, e.Bounds.Width - Px(8), e.Bounds.Height),
                 Theme.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.Left);
@@ -944,6 +1160,16 @@ internal sealed class ToggleSwitch : CheckBox
         g.Clear(Parent?.BackColor ?? Color.Black);
         var r = new RectangleF(1, 1, Width - 3, Height - 3);
         using var track = Theme.Rounded(r, r.Height / 2);
+        if (Theme.Modern)
+        {
+            using var tint = new SolidBrush(!Enabled ? Theme.ModernEdge : Checked ? Theme.ModernAccent : Theme.Mix(Theme.ModernRaised, Theme.ModernDim, .52f));
+            g.FillPath(tint, track);
+            float inset = Math.Max(2, r.Height * .11f), diameter = r.Height - 2 * inset;
+            using var thumb = new SolidBrush(!Enabled ? Theme.ModernDim : Checked ? Theme.ModernBg : Color.White);
+            g.FillEllipse(thumb, Checked ? r.Right - diameter - inset : r.Left + inset, r.Y + inset, diameter, diameter);
+            if (Focused && ShowFocusCues) g.DrawPath(Pens.White, track);
+            return;
+        }
         using (var fill = new SolidBrush(Checked ? Color.FromArgb(0, 200, 220) : Color.FromArgb(38, 42, 62))) g.FillPath(fill, track);
         var knob = r.Height - 8;
         var x = Checked ? r.Right - knob - 4 : r.X + 4;
@@ -1000,6 +1226,19 @@ internal sealed class NavItem : Control
     {
         var g = e.Graphics;
         var s = DeviceDpi / 96f;
+        if (Theme.Modern)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.Clear(Theme.ModernCard);
+            using var pill = Theme.Rounded(new RectangleF(9*s, 2*s, Width - 18*s, Height - 4*s), 9*s);
+            using var fill = new SolidBrush(_selected ? Theme.ModernSelected : Theme.ModernRaised);
+            if (_selected || _hover) g.FillPath(fill, pill);
+            if (Focused && ShowFocusCues) { using var pen = new Pen(Theme.ModernAccent, s); g.DrawPath(pen, pill); }
+            var bounds = new Rectangle((int)(22*s), 0, Width - (int)(40*s), Height);
+            TextRenderer.DrawText(g, Text, Font, bounds, _selected ? Theme.ModernAccent : _hover ? Theme.Text : Theme.TextDim,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            return;
+        }
         var back = _selected ? Color.FromArgb(22, 25, 40) : _hover ? Color.FromArgb(17, 20, 33) : Parent?.BackColor ?? Color.Black;
         g.Clear(back);
         if (_selected)
@@ -1016,6 +1255,9 @@ internal sealed class NavItem : Control
 internal sealed class DarkButton : Button
 {
     private bool _hover, _down;
+
+    internal Color? Swatch;
+    internal bool Highlighted;
 
     public DarkButton()
     {
@@ -1035,6 +1277,27 @@ internal sealed class DarkButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = e.Graphics;
+        if (Theme.Modern)
+        {
+            float scale = DeviceDpi / 96f;
+            g.Clear(Parent?.BackColor ?? Theme.ModernBg);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using var shape = Theme.Rounded(new RectangleF(1, 1, Width - 3, Height - 3), 9 * scale);
+            using var fill = new SolidBrush(Highlighted || _down || _hover ? Theme.ModernSelected : Theme.ModernRaised);
+            using var border = new Pen(Enabled && (Highlighted || Focused && ShowFocusCues || _hover) ? Theme.ModernAccent : Theme.ModernEdge, scale);
+            g.FillPath(fill, shape);
+            g.DrawPath(border, shape);
+            if (Swatch is { } color)
+            {
+                var dot = new RectangleF(18*scale, Height/2f - 8*scale, 16*scale, 16*scale);
+                using var ink = new SolidBrush(color);
+                g.FillEllipse(ink, dot);
+                g.DrawEllipse(Pens.Gray, dot);
+            }
+            TextRenderer.DrawText(g, Text, Font, ClientRectangle, Enabled ? Highlighted ? Theme.ModernAccent : Theme.Text : Theme.TextDim,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            return;
+        }
         var back = !Enabled ? Color.FromArgb(16, 18, 30) : _down ? Color.FromArgb(0, 70, 84) : _hover ? Color.FromArgb(30, 36, 58) : BackColor;
         g.Clear(back);
         var edge = Enabled ? Color.FromArgb(0, 200, 220) : Color.FromArgb(52, 57, 86);

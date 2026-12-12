@@ -23,7 +23,7 @@ internal sealed class WelcomeHost
 internal sealed class WelcomeForm : DarkForm
 {
     internal const int Steps = 3;
-    private static readonly Color Accent = Color.FromArgb(0, 200, 220);
+    private static Color Accent => Theme.Modern ? Theme.ModernAccent : Color.FromArgb(0, 200, 220);
     private static readonly Color Dim = Color.FromArgb(160, 168, 186);
     private readonly WelcomeHost _host;
     private readonly Panel _page = new() { Dock = DockStyle.Fill };
@@ -31,8 +31,8 @@ internal sealed class WelcomeForm : DarkForm
     private readonly HashSet<string> _services = CreditChoice.Options.ToHashSet();
     private readonly List<Font> _fonts = [];
     private bool _modern, _busy;
-    private string _cast = Cast.Current, _city, _cityNote = "";
-    private bool _cityOk;
+    private string _cast = Cast.Current, _city, _savedCity, _cityNote = "";
+    private bool _cityOk, _toolsSeen;
     private int _step, _builtDpi;
 
     public WelcomeForm(WelcomeHost host) : base("Boas-vindas")
@@ -40,7 +40,7 @@ internal sealed class WelcomeForm : DarkForm
         _host = host;
         _modern = host.Modern;
         AutoScaleMode = AutoScaleMode.None;   // Build measures everything from the screen scale
-        _city = host.City ?? "";
+        _city = _savedCity = host.City ?? "";
         StartPosition = FormStartPosition.CenterScreen;
         AllowMinimize();
         KeyPreview = true;
@@ -102,7 +102,7 @@ internal sealed class WelcomeForm : DarkForm
 
     private Button Button(string text, bool primary)
     {
-        var b = new Button { Text = text, Size = new Size(Px(150), Px(40)), FlatStyle = FlatStyle.Flat, Font = F(14, FontStyle.Bold), ForeColor = primary ? Color.FromArgb(8, 16, 22) : Theme.Text, BackColor = primary ? Accent : Color.FromArgb(34, 38, 52), UseMnemonic = false };
+        var b = new Button { Text = text, Size = new Size(Px(150), Px(40)), FlatStyle = FlatStyle.Flat, Font = F(14, FontStyle.Bold), ForeColor = primary ? Theme.Skin(Color.FromArgb(8, 16, 22)) : Theme.Text, BackColor = primary ? Accent : Theme.Skin(Color.FromArgb(34, 38, 52)), UseMnemonic = false };
         b.FlatAppearance.BorderSize = 0;
         return b;
     }
@@ -154,7 +154,7 @@ internal sealed class WelcomeForm : DarkForm
     {
         Head("Onde você está?", "A cidade acerta o céu, o clima e a luz do dia das salas. É opcional.");
         _page.Controls.Add(Text("Cidade", 32, 130, 300, 22, F(13), Dim));
-        var frame = new Panel { Location = new Point(Px(32), Px(156)), Size = new Size(Px(490), Px(40)), BackColor = Color.FromArgb(22, 25, 40), Padding = new Padding(Px(12), Px(10), Px(12), 0) };
+        var frame = new Panel { Location = new Point(Px(32), Px(156)), Size = new Size(Px(490), Px(40)), BackColor = Theme.Skin(Color.FromArgb(22, 25, 40)), Padding = new Padding(Px(12), Px(10), Px(12), 0) };
         var box = new TextBox { Text = _city, Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, BackColor = frame.BackColor, ForeColor = Theme.Text, Font = F(16), PlaceholderText = "Ex.: Cidade Exemplo", MaxLength = 80, AccessibleName = "Cidade" };
         box.TextChanged += (_, _) => _city = box.Text;
         box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _ = SaveCityAsync(); } };
@@ -167,7 +167,8 @@ internal sealed class WelcomeForm : DarkForm
         _page.Controls.Add(save);
         _page.Controls.Add(Text(_cityNote, 32, 208, 656, 46, F(14), _cityOk ? Color.FromArgb(110, 220, 150) : Color.FromArgb(255, 170, 130)));
         _page.Controls.Add(Text("Só o nome digitado e a localização aproximada vão para o serviço de clima Open-Meteo. O QuotaDesk não usa a localização do Windows.", 32, 270, 656, 50, F(13), Dim));
-        Note("Dá para trocar ou desligar em Configurações → Conexões.");
+        // the city lives in Configurações → Dados, and only in the Escritório (the Moderno has no weather).
+        Note(_modern ? "O clima aparece no estilo Escritório; lá dá para trocar em Configurações → Dados." : "Dá para trocar ou desligar em Configurações → Dados.");
     }
 
     internal async Task<bool> SaveCityAsync()
@@ -178,7 +179,7 @@ internal sealed class WelcomeForm : DarkForm
         _busy = true;
         (_cityOk, _cityNote) = (true, "");
         Build();
-        try { (_cityOk, _cityNote) = await _host.SetCity(wanted); if (_cityOk) _city = _cityNote; }
+        try { (_cityOk, _cityNote) = await _host.SetCity(wanted); if (_cityOk) _city = _savedCity = _cityNote; }
         finally { _busy = false; }
         if (_cityOk) _cityNote = "Pronto: " + _cityNote;
         if (!IsDisposed && _step == 1) Build();
@@ -187,6 +188,7 @@ internal sealed class WelcomeForm : DarkForm
 
     private void BuildTools()
     {
+        _toolsSeen = true;
         Head("Quais ferramentas criativas você usa?", "As marcadas aparecem no cartão Criativos. Você entra com as suas próprias contas.");
         for (var i = 0; i < CreditChoice.Catalog.Count; i++)
         {
@@ -215,12 +217,32 @@ internal sealed class WelcomeForm : DarkForm
         foreach (var id in CreditChoice.All.Where(id => !_services.Contains(id))) CreditChoice.SetShown(id, false);
     }
 
-    private void Next()
+    private async void Next()
     {
         if (_busy) return;
+        // a city typed and not saved yet is saved on Continuar (it used to be lost); if it is not found,
+        // the note says so and the step stays, so the person can fix it or clear the box to go on without weather.
+        if (_step == 1 && _city.Trim() is { Length: > 0 } wanted && !string.Equals(wanted, _savedCity.Trim(), StringComparison.OrdinalIgnoreCase))
+        {
+            if (IsDisposed) return;
+            if (!await SaveCityAsync())
+            {
+                // Revisão without internet the step would hold with no way out; say how to go on.
+                if (!IsDisposed && _step == 1 && _cityNote.Length > 0) { _cityNote += " Para seguir sem clima, apague a cidade."; Build(); }
+                return;
+            }
+            if (IsDisposed) return;
+        }
         if (_step < Steps - 1) { ShowStep(_step + 1); return; }
         Keep();
         Close();
+    }
+
+    /// <summary>closing with X or Esc keeps the tools already marked (only Concluir did).</summary>
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (!e.Cancel && _toolsSeen && e.CloseReason == CloseReason.UserClosing) Keep();
     }
 
     protected override void Dispose(bool disposing)
@@ -254,7 +276,7 @@ internal sealed class WelcomeForm : DarkForm
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.Clear(Color.FromArgb(22, 25, 36));
+            g.Clear(Theme.Skin(Color.FromArgb(22, 25, 36)));
             int P(float v) => (int)MathF.Round(v * _s);
             var picture = new Rectangle(P(12), P(12), Width - P(24), P(138));
             if (_room is not null)
@@ -275,7 +297,7 @@ internal sealed class WelcomeForm : DarkForm
                     var card = new Rectangle(picture.X + P(14 + i * 91), picture.Y + P(16), P(82), P(106));
                     using var fill = new SolidBrush(Color.FromArgb(44, 47, 52));
                     using var tone = new SolidBrush(tones[i]);
-                    using var rest = new SolidBrush(Color.FromArgb(76, 80, 88));
+                    using var rest = new SolidBrush(Theme.Skin(Color.FromArgb(76, 80, 88)));
                     g.FillRectangle(fill, card);
                     g.FillRectangle(tone, card.X, card.Y, P(30), P(3));
                     g.FillEllipse(tone, card.X + P(10), card.Y + P(16), P(18), P(18));
@@ -290,7 +312,7 @@ internal sealed class WelcomeForm : DarkForm
             TextRenderer.DrawText(g, _modern ? "Moderno" : "Escritório", Font, new Rectangle(P(14), P(160), Width - P(28), P(26)), Theme.Text, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
             using var small = new Font("Segoe UI", 13 * _s, GraphicsUnit.Pixel);
             TextRenderer.DrawText(g, _modern ? "Só os cartões, limpo e discreto, sem personagens" : "Salas com personagens, céu e clima da sua cidade", small, new Rectangle(P(14), P(188), Width - P(28), P(46)), Dim, TextFormatFlags.Left | TextFormatFlags.WordBreak);
-            using var pen = new Pen(Checked || Focused ? Accent : Color.FromArgb(52, 58, 76), Checked ? P(3) : P(1)) { Alignment = PenAlignment.Inset };
+            using var pen = new Pen(Checked || Focused ? Accent : Theme.Skin(Color.FromArgb(52, 58, 76)), Checked ? P(3) : P(1)) { Alignment = PenAlignment.Inset };
             g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
         }
 

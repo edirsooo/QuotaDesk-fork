@@ -98,15 +98,19 @@ internal static class DiskCleanup
             while (stack.Count > 0)
             {
                 var dir = stack.Pop();
-                folders.Add(new MeasuredDir(dir.FullName, ReadId(dir.FullName)));
+                var dirPath = Plain(dir.FullName);
+                folders.Add(new MeasuredDir(dirPath, ReadId(dirPath)));
                 IEnumerable<FileSystemInfo> inside;
-                try { inside = dir.EnumerateFileSystemInfos("*", options).ToList(); }
+                // Listed through the extended path, so a folder whose name ends in a dot or a space is read too;
+                // the paths kept are the plain ones (the \\?\ prefix is put back only when a file is opened).
+                try { inside = new DirectoryInfo(Ext(dirPath)).EnumerateFileSystemInfos("*", options).ToList(); }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { continue; }
                 foreach (var e in inside)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    if (e is FileInfo file) { files.Add(new MeasuredFile(file.FullName, file.Length, file.LastWriteTimeUtc, ReadId(file.FullName))); bytes += file.Length; count++; }
-                    else if (e.Attributes.HasFlag(FileAttributes.ReparsePoint)) links.Add(new MeasuredDir(e.FullName, ReadId(e.FullName)));
+                    var full = Plain(e.FullName);
+                    if (e is FileInfo file) { files.Add(new MeasuredFile(full, file.Length, file.LastWriteTimeUtc, ReadId(full))); bytes += file.Length; count++; }
+                    else if (e.Attributes.HasFlag(FileAttributes.ReparsePoint)) links.Add(new MeasuredDir(full, ReadId(full)));
                     else stack.Push((DirectoryInfo)e);
                 }
             }
@@ -136,6 +140,16 @@ internal static class DiskCleanup
     public static EmptyResult Empty(string folder, Inventory measured)
     {
         if (FolderProblem(folder) is { } problem) throw new InvalidOperationException(problem);
+        return EmptyCore(folder, measured);
+    }
+
+    /// <summary>
+    /// The deletion itself, with no check of the folder's name: the caller has already proved that
+    /// <paramref name="folder"/> is allowed (a date folder inside the review folder, see <see cref="Lixeira"/>).
+    /// <paramref name="onFile"/> hears each file right before it is removed (progress).
+    /// </summary>
+    internal static EmptyResult EmptyCore(string folder, Inventory measured, Action<string>? onFile = null)
+    {
         EnterBusy();
         try
         {
@@ -155,7 +169,9 @@ internal static class DiskCleanup
                 if (!m.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
-                    var file = new FileInfo(m.Path);
+                    onFile?.Invoke(m.Path);
+                    // Ext: a name ending in a dot or a space ("x.exe.") is cut by .NET without the \\?\ prefix, and the file was "not there".
+                    var file = new FileInfo(Ext(m.Path));
                     if (!file.Exists) continue;
                     // No readable identity at the measure: kept, never erased on size and date alone.
                     if (m.Id is not { } id) { Keep(m.Path); continue; }
@@ -181,7 +197,7 @@ internal static class DiskCleanup
             {
                 try
                 {
-                    var dir = new DirectoryInfo(link.Path);
+                    var dir = new DirectoryInfo(Ext(link.Path));
                     if (!link.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !dir.Exists || !dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
                     if (link.Id is not { } lid) { Keep(link.Path); continue; }
                     // The link itself is opened (never followed) and removed through that handle, only while it is the
@@ -197,7 +213,7 @@ internal static class DiskCleanup
                 var path = measuredDir.Path;
                 try
                 {
-                    var dir = new DirectoryInfo(path);
+                    var dir = new DirectoryInfo(Ext(path));
                     if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint) || dir.EnumerateFileSystemInfos().Any()) continue;   // something new is in it: it stays
                     if (measuredDir.Id is not { } fid) { Keep(path); continue; }
                     // Same handle for the check and the removal, the measured folder and the measured folders above it.
@@ -610,7 +626,26 @@ internal static class DiskCleanup
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int infoClass, ref DispositionInfo info, uint size);
 
-    private static string Win32Name(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) ? path : path.Length >= 248 ? @"\\?\" + path : path;
+    private static string Win32Name(string path) => path.StartsWith(@"\\", StringComparison.Ordinal) ? path : path.Length >= 248 || NeedsExtended(path) ? @"\\?\" + path : path;
+
+    /// <summary>
+    /// A path with a part ending in a dot or a space: Windows and .NET cut those characters from a
+    /// normal path, so the file cannot be opened or deleted that way (not even by the Explorer). Only the extended
+    /// form (\\?\ prefix) names it exactly.
+    /// </summary>
+    internal static bool NeedsExtended(string path)
+    {
+        foreach (var part in path.Split('\\'))
+            if (part.Length > 0 && part is not "." and not ".." && (part[^1] is '.' or ' ')) return true;
+        return false;
+    }
+
+    /// <summary>The path with the \\?\ prefix when its name needs it (or it is long); a path that already has one stays.</summary>
+    internal static string Ext(string path) => Win32Name(path);
+
+    /// <summary>The same path without the \\?\ prefix that Ext (or a listing made through it) put there; UNC stays as it is.</summary>
+    internal static string Plain(string path) =>
+        path.StartsWith(@"\\?\", StringComparison.Ordinal) && !path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? path[4..] : path;
 
     // ---- file identity: volume serial number + file id, read through a handle opened only for attributes.
 
@@ -874,7 +909,7 @@ internal sealed class CleanupDialog : DarkForm
         _arranged = s;
         int Px(float v) => (int)Math.Round(v * s);
         const int margin = 24, width = 580, inner = width - 2 * margin;
-        var family = Theme.Mono ?? FontFamily.GenericSansSerif;
+        var family = Theme.InterfaceFace;
         // Text stays in points: Windows sizes a point font for the monitor the window is on. Boxes and gaps take the factor.
         Font = new Font(family, 10f);
         _title.Font = new Font(family, 14f, FontStyle.Bold);
@@ -961,17 +996,17 @@ internal sealed class CleanupDialog : DarkForm
         var title = _title = new PlainLabel { Text = "Apagar definitivamente" };
         _summary = new PlainLabel { Text = "Medindo…", ForeColor = Theme.Label };
         _folderBox = new DarkCheckBox { Text = $"Pasta de revisão: {folder}", Checked = problem is null, Enabled = problem is null, FlatStyle = FlatStyle.Flat, AutoEllipsis = true };
-        _list = new ListBox { BackColor = Color.FromArgb(18, 21, 34), ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false, SelectionMode = SelectionMode.None };
+        _list = new ListBox { BackColor = Theme.Skin(Color.FromArgb(18, 21, 34)), ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, IntegralHeight = false, SelectionMode = SelectionMode.None };
         if (problem is not null) _list.Items.Add(problem);
         _bin = new Button { Text = "Abrir Lixeira do Windows", FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text };
         _binInfo = new Label { Text = "", ForeColor = Theme.TextDim, TextAlign = ContentAlignment.MiddleLeft, AutoEllipsis = true };
         var warning = _warning = new PlainLabel { Text = "Exclusão definitiva: não dá para desfazer.", ForeColor = Theme.Amber };
         _delete = new Button { Text = "Apagar tudo", FlatStyle = FlatStyle.Flat, BackColor = Color.FromArgb(150, 30, 50), ForeColor = Color.White, Enabled = false };
-        _delete.Paint += (_, e) => DarkPaint.Disabled(_delete, e.Graphics, Color.FromArgb(16, 18, 30), Color.FromArgb(52, 57, 86), Color.FromArgb(122, 128, 164));
+        _delete.Paint += (_, e) => DarkPaint.Disabled(_delete, e.Graphics, Theme.Skin(Color.FromArgb(16, 18, 30)), Theme.Skin(Color.FromArgb(52, 57, 86)), Color.FromArgb(122, 128, 164));
         var cancel = _close = new Button { Text = "Cancelar", FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, DialogResult = DialogResult.Cancel };
         var open = _open = new Button { Text = "Abrir a pasta", FlatStyle = FlatStyle.Flat, ForeColor = Theme.Text, Enabled = problem is null };
         _delete.FlatAppearance.BorderColor = Color.FromArgb(210, 60, 84);
-        cancel.FlatAppearance.BorderColor = open.FlatAppearance.BorderColor = _bin.FlatAppearance.BorderColor = Color.FromArgb(70, 80, 108);
+        cancel.FlatAppearance.BorderColor = open.FlatAppearance.BorderColor = _bin.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(70, 80, 108));
         Arrange(scale ?? DeviceDpi / 96f);
         open.Click += (_, _) =>
         {
@@ -997,7 +1032,7 @@ internal sealed class CleanupDialog : DarkForm
             _measured = measured;
             _folderBytes = measured?.Files.Sum(f => f.Bytes) ?? 0;
             foreach (var e in (measured?.Entries ?? []).OrderByDescending(e => e.Bytes))
-                _list.Items.Add($"{DiskCleanup.Size(e.Bytes),9}  {e.Name}{(e.IsFolder ? $"  ({e.Files} arquivo{(e.Files == 1 ? "" : "s")})" : "")}");
+                _list.Items.Add($"{DiskCleanup.Size(e.Bytes),9}  {e.Name}{(e.IsFolder ? $"  ({e.Files:N0} arquivo{(e.Files == 1 ? "" : "s")})" : "")}");
             if (folderOk && measured is { Entries.Count: 0 }) _list.Items.Add("A pasta de revisão está vazia.");
             _binInfo.Text = bin is { } b ? $"tem {DiskCleanup.Size(b.Bytes)} · não é mexida aqui" : "não é mexida aqui";
             UpdateSummary();

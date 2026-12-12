@@ -550,16 +550,16 @@ internal sealed partial class CentralForm
         core.Settings.IsZoomControlEnabled = false;
         core.Settings.AreBrowserAcceleratorKeysEnabled = false;
         core.Settings.AreDefaultContextMenusEnabled = true;
-        core.SetVirtualHostNameToFolderMapping("central.quotadesk", AppContext.BaseDirectory, CoreWebView2HostResourceAccessKind.Allow);
+        ConfigureLocalDocument(core, microphone: false);
         CentralSkin.Watch(core);
         core.NewWindowRequested += (_, e) => { e.Handled = true; if (Web(e.Uri)) AddTab(e.Uri); };
-        core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith("https://central.quotadesk/", StringComparison.Ordinal)) { e.Cancel = true; if (Web(e.Uri)) AddTab(e.Uri); } };
+        core.NavigationStarting += (_, e) => { if (e.Uri != "https://central.quotadesk/arsenal.html") { e.Cancel = true; if (Web(e.Uri)) AddTab(e.Uri); } };
         core.WebMessageReceived += (_, e) =>
         {
-            if (e.Source != "https://central.quotadesk/central/arsenal.html") return;
+            if (e.Source != "https://central.quotadesk/arsenal.html") return;
             OnArsenalMessage(tab, e.WebMessageAsJson);
         };
-        core.Navigate("https://central.quotadesk/central/arsenal.html");
+        core.Navigate("https://central.quotadesk/arsenal.html");
     }
 
     // The page only names an item (slug) and an action; the text, path and file always come from the
