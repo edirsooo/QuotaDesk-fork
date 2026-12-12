@@ -68,6 +68,20 @@ test('filtros e etiquetas não mudam o nome no editor, na aprovação ou no serv
   }
 });
 
+test('identifica atalhos gerados pelo Habblaud e preserva apelidos e contas extras', () => {
+  const { raw, store, update } = setup();
+  const labels = [['C', 'Conta C'], ['B', 'Conta B'], ['Y', 'Codex Y'], ['M', 'Codex M']];
+  for (const [i, [short, name]] of labels.entries()) Object.assign(raw.accounts[i], { short, name });
+  Object.assign(raw.accounts[6], { short: 'Z', name: 'Codex Z' });
+  update([]);
+  assert.deepEqual(store.snapshot.accounts.map(a => a.name), ['Claude · PC', 'Claude · Mac',
+    'Codex · PC', 'Codex · Mac', 'Antigravity T3', 'Antigravity App', 'Codex Z']);
+  const renamed = raw.accounts.map(a => a.id === '.codex-mac' ? { ...a, name: 'Codex principal' } : a);
+  store.setSnapshot({ ...raw, accounts: renamed });
+  assert.equal(store.snapshot.accounts[3].name, 'Codex principal');
+  assert.equal(raw.accounts[3].name, 'Codex M');
+});
+
 test('sessão espelhada, filho e conversa sem arquivo entram uma vez e expiram', () => {
   const { update, store, raw } = setup();
   const items = [task('sub', 'session'), task('session'), task('other'), task('other')];

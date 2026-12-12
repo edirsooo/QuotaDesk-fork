@@ -49,7 +49,12 @@ SOFTWARE.
     const remote = id === '.' + provider + '-mac' || /^(?:Claude |Codex |Antigravity )?Mac$/i.test(name);
     const local = id === '.' + provider || /^(?:Conta A|Codex X)$/.test(name);
     if (!remote && !local) return {};
-    const defaultName = /^(?:Conta A|Claude|Claude Code|Codex(?: X)?|(?:Claude |Codex |Antigravity )?Mac)$/i.test(name);
+    // The stock client uses the account shortcut (e.g. Codex M, Conta B), which can
+    // change if another provider has claimed that letter. Preserve explicit nicknames.
+    const shortcut = (a.short || '').trim();
+    const generated = shortcut && (provider === 'codex' && name === 'Codex ' + shortcut ||
+      provider === 'claude' && name === 'Conta ' + shortcut);
+    const defaultName = generated || /^(?:Conta A|Claude|Claude Code|Codex(?: X)?|(?:Claude |Codex |Antigravity )?Mac)$/i.test(name);
     return {
       remote,
       name: defaultName ? tools[provider] + ' · ' + (remote ? mac : pc) : name,
