@@ -120,6 +120,7 @@ internal static class PcText
     public static string MachineName(string? custom = null)
     {
         if (!string.IsNullOrWhiteSpace(custom)) return custom.Trim().Length > 14 ? custom.Trim()[..14] : custom.Trim();
+        if (!OperatingSystem.IsWindows()) return "Computador";
         if (_machine is not null) return _machine;
         var name = "PC";
         try

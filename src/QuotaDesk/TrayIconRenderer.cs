@@ -6,7 +6,7 @@ using System.Runtime.InteropServices;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// The QuotaDesk mark: a dark tile with a light frame and one vertical gauge per tool (blue Codex, orange Claude)
+/// The QuotaDesk mark: a dark tile with a light frame and one vertical gauge per tool (blue Codex, orange Claude, green Antigravity)
 /// (height = remaining quota of its tightest window). Drawn pixel-exact at small sizes so it stays readable in the tray.
 /// </summary>
 internal static partial class TrayIconRenderer
@@ -35,7 +35,9 @@ internal static partial class TrayIconRenderer
         var count = Math.Max(1, gauges.Count);
         var pad = border + Math.Max(1, size / 8);
         var inner = size - 2 * pad;
-        var gap = Math.Max(1, size / 10);
+        // Keep the fixed mark centred at 16 px (3 / 2 / 3 px). Live gauges keep their own layout.
+        var logo = ReferenceEquals(gauges, Logo);
+        var gap = logo ? border : Math.Max(1, size / 10);
         var barW = Math.Max(2, (inner - gap * (count - 1)) / count);
         if (count == 2 && (inner - barW * count - gap) % 2 != 0) gap++;   // the odd pixel goes between the two bars, not to one side
         var totalW = barW * count + gap * (count - 1);
@@ -46,6 +48,12 @@ internal static partial class TrayIconRenderer
         {
             var gauge = i < gauges.Count ? gauges[i] : new Gauge(Theme.TextFaint, null, false);
             var x = x0 + i * (barW + gap);
+            if (logo)
+            {
+                var side = (inner - 2 * gap + 1) / 3;
+                barW = i == 1 ? inner - 2 * (gap + side) : side;
+                x = i switch { 0 => pad, 1 => pad + side + gap, _ => size - pad - side };
+            }
             using (var track = new SolidBrush(Color.FromArgb(small ? 70 : 60, gauge.Accent)))
                 g.FillRectangle(track, x, top, barW, height);
             if (gauge.Remaining is { } remaining)
@@ -81,7 +89,7 @@ internal static partial class TrayIconRenderer
         return icon;
     }
 
-    public static readonly Gauge[] Logo = [new(Theme.Blue, 100, false), new(Theme.Orange, 100, false)];
+    public static readonly Gauge[] Logo = [new(Theme.Blue, 100, false), new(Theme.Orange, 100, false), new(Theme.Look("antigravity").Accent, 100, false)];
 
     /// <summary>Writes a multi-size .ico (PNG entries) for the executable and window icon.</summary>
     public static void WriteIco(string path, IReadOnlyList<Gauge> gauges)
