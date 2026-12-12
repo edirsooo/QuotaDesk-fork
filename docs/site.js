@@ -1,6 +1,7 @@
 'use strict';
 const one = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
+document.documentElement.classList.add('interativo');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const actors = all('[data-atriz]');
 const pause = one('.pausa');
@@ -112,21 +113,3 @@ chapters.forEach(b => b.onclick = () => {
   player.scrollIntoView({block:'center'});
 });
 one('.assistir').onclick = () => {start()};
-const counter = one('[data-count]');
-const digits = counter.textContent;
-const animateDuration = new IntersectionObserver(([entry]) => {
-  if(!entry.isIntersecting || reduced.matches) return;
-  animateDuration.disconnect();
-  counter.setAttribute('aria-label',digits);
-  counter.style.cssText='display:inline-flex;vertical-align:bottom;font-variant-numeric:tabular-nums;height:1.55em;overflow:hidden';
-  counter.textContent='';
-  for (const [idx, d] of [...digits].entries()) {
-    const strip = document.createElement('span');
-    strip.setAttribute('aria-hidden','true');
-    strip.style.cssText='display:block;line-height:1.55em;white-space:pre;text-align:center';
-    strip.textContent = Array.from({length:11+idx*10},(_,i)=>(+d+i)%10).join('\n');
-    counter.append(strip);
-    strip.animate([{transform:'translateY(0)'},{transform:'translateY(-'+(10+10*idx)*1.55+'em)'}],{duration:1050+idx*240,easing:'cubic-bezier(.3,.1,.15,1)'});
-  }
-});
-animateDuration.observe(counter);
