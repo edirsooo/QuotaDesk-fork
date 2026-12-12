@@ -252,8 +252,8 @@ internal static class ExtrasChecks
         // History retry under file lock, renewal peak preservation, month rollover, and zero duplicates.
         var retryDir = Path.Combine(root, "history-retry");
         var retryHistory = new UsageHistory(retryDir);
-        var m1End = new DateTimeOffset(2026, 10, 31, 23, 40, 0, TimeSpan.FromHours(-3));
-        var m2Start = new DateTimeOffset(2026, 11, 1, 0, 2, 0, TimeSpan.FromHours(-3));
+        var m1End = new DateTimeOffset(new DateTime(2026, 10, 31, 23, 40, 0, DateTimeKind.Local));
+        var m2Start = new DateTimeOffset(new DateTime(2026, 11, 1, 0, 2, 0, DateTimeKind.Local));
         var m2File = Path.Combine(retryDir, "usage-2026-11.jsonl");
         Directory.CreateDirectory(retryDir);
         File.WriteAllText(m2File, "");

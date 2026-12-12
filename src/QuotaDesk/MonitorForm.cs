@@ -1420,7 +1420,7 @@ internal sealed partial class MonitorForm : Form
     /// <returns>Pieces compared, pixels that differ, and how many rooms, cards and title bars were left out of them.</returns>
     internal (int Pieces, int Diffs, int LeftOut) ClipDiffs(int tile, IEnumerable<string>? items = null, Size? fit = null)
     {
-        var layout = (_columns, _scale, _offset, _side, _sideCard, _grid, _cells);
+        var layout = (_columns, _scale, _offset, _side, _sideCard, _grid, _cells, _gridCellWide, _scroll, _scrollMax, _minLogicalWidth);
         if (fit is { } size) FitLayout(size);
         try
         {
@@ -1452,8 +1452,10 @@ internal sealed partial class MonitorForm : Form
             // a clip. It was already so before, with
             // Windows' own clip. So in those layouts the reference is the same clip painted the old way, and only the
             // usual layout (rooms copied 1:1) is also compared with the panel painted at once.
+            // GDI+ may round a channel by one level under a clip. Always require
+            // bit-for-bit equality for the optimized and reference paths with the same clip.
             var withWhole = fit is null;
-            int Differ(Bitmap one, Bitmap other, Rectangle clip)
+            int Differ(Bitmap one, Bitmap other, Rectangle clip, int tolerance = 0)
             {
                 var a = one.LockBits(clip, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
                 var b = other.LockBits(clip, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
@@ -1470,6 +1472,7 @@ internal sealed partial class MonitorForm : Form
                             var apart = 0;
                             for (var shift = 0; shift < 32; shift += 8)
                                 apart = Math.Max(apart, Math.Abs(((rows.Item1[x] >> shift) & 255) - ((rows.Item2[x] >> shift) & 255)));
+                            if (apart <= tolerance) continue;
                             farthest = Math.Max(farthest, apart);
                             count++;
                         }
@@ -1490,7 +1493,7 @@ internal sealed partial class MonitorForm : Form
                 leftOut += _leftOut - left;
                 PaintPiece(plain, clip, everything: true);
                 pieces++;
-                var (fromPlain, fromWhole) = (Differ(piece, plain, clip), throughAll && withWhole ? Differ(piece, whole, clip) : 0);
+                var (fromPlain, fromWhole) = (Differ(piece, plain, clip), throughAll && withWhole ? Differ(piece, whole, clip, tolerance: 1) : 0);
                 diffs += fromPlain + fromWhole;
                 if (fromPlain + fromWhole > 0 && ClipDiffsSeen.Count < 6)
                     ClipDiffsSeen.Add($"{clip} lado={_side} colunas={_columns} grade={_grid}: {fromPlain} px do mesmo pedaço sem deixar nada de fora, {fromWhole} px do painel inteiro{(throughAll ? "" : " (pintura própria das salas)")}, até {farthest} de 255 num canal");
@@ -1502,7 +1505,7 @@ internal sealed partial class MonitorForm : Form
         {
             if (fit is not null)
             {
-                (_columns, _scale, _offset, _side, _sideCard, _grid, _cells) = layout;
+                (_columns, _scale, _offset, _side, _sideCard, _grid, _cells, _gridCellWide, _scroll, _scrollMax, _minLogicalWidth) = layout;
                 _voxel.ReleaseBuffers();
             }
         }
@@ -1546,7 +1549,7 @@ internal sealed partial class MonitorForm : Form
         foreach (var prefix in new[] { "card", "info" })
             if (id.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(id.AsSpan(prefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
                 && index >= 0 && index < _agents.Count && CardRect(index) is { IsEmpty: false } card)
-                return Around(card, 6);   // the glow is 4 wide; the rooms above start 14 away and stay out of it
+                return Around(card, 5);   // the glow is 4 wide; the rooms above start 14 away and stay out of it
         return null;
     }
 
