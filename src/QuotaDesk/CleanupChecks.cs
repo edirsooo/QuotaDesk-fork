@@ -893,16 +893,38 @@ internal static class CleanupChecks
             Put(@"Projeto\Projeto final.mp4", 2048, old.AddDays(1));
             return made;
         }
-        List<CleanupItem>? Ready(string root, out List<PlaceStatus> status)
+        List<CleanupItem>? Ready(string root, List<string> expected, out List<PlaceStatus> status)
         {
             status = [];
             var (place, problem) = CleanupPlaces.Create(root, []);
             if (place is null) { check("envio real: pasta aceita", false, problem ?? ""); return null; }
             status = CleanupPlaces.Resolve([place]);
-            var items = Scan(place, root, out _, log);
-            var chosen = items.Where(i => i.Selectable && (i.Kind == CleanupKinds.Render || i.Kind == CleanupKinds.Premiere)).ToList();
-            foreach (var i in items) i.Checked = chosen.Contains(i);
-            return chosen;
+            // New fixtures can briefly be held by another process. Never send a partial or unexpected set.
+            var paths = StringComparer.OrdinalIgnoreCase;
+            for (var attempt = 1; ; attempt++)
+            {
+                var items = Scan(place, root, out _, log);
+                var chosen = items.Where(i => i.Selectable && (i.Kind == CleanupKinds.Render || i.Kind == CleanupKinds.Premiere)).ToList();
+                var found = chosen.SelectMany(i => i.Files).Select(f => f.Path).ToList();
+                var missing = expected.Except(found, paths).ToList();
+                if (missing.Count == 0 && found.Count == expected.Count)
+                {
+                    foreach (var i in chosen) i.Checked = true;
+                    return chosen;
+                }
+                var skipped = items.Where(i => i.Kind == CleanupKinds.Skipped).ToList();
+                var busy = missing.Count > 0 && found.Count + missing.Count == expected.Count &&
+                    missing.All(p => File.Exists(p) && skipped.Any(i => paths.Equals(i.Path, p)));
+                if (!busy || attempt == 20)
+                {
+                    var reasons = skipped.Select(i => $"{Path.GetFileName(i.Path)} ({i.Why})");
+                    check("envio real: conjunto exato antes de enviar", false,
+                        $"{found.Count} de {expected.Count} arquivos em {attempt} varredura(s). " + string.Join(", ", reasons));
+                    return null;
+                }
+                log.Add($"info envio real: aguardando {missing.Count} arquivo(s) de teste, tentativa {attempt}");
+                Thread.Sleep(300);
+            }
         }
 
         // ---- case 1: the real send
@@ -910,7 +932,7 @@ internal static class CleanupChecks
         var prefix = "qdreal_" + tag.Replace("-", "");
         var files = Build(realRoot, prefix);
         log.Add($"envio real: pasta {realRoot}, nomes {prefix}_*");
-        var chosen = Ready(realRoot, out var status);
+        var chosen = Ready(realRoot, files, out var status);
         if (chosen is null) return;
         check("envio real: render e cache achados", chosen.Count == 2 && chosen.Sum(i => i.Files.Count) == 4, $"{chosen.Count} itens, {chosen.Sum(i => i.Files.Count)} arquivos");
         var plan = CleanupSender.Plan(chosen, DateTime.Now);
@@ -942,7 +964,7 @@ internal static class CleanupChecks
         CleanupSender.JournalPathForTests = sentJournal;
         try
         {
-            var sentChosen = Ready(sentRoot, out var sentStatus);
+            var sentChosen = Ready(sentRoot, [sentFile], out var sentStatus);
             if (sentChosen is not null && sentChosen.Count > 0)
             {
                 var sentPlan = CleanupSender.Plan(sentChosen, DateTime.Now);
@@ -1003,7 +1025,7 @@ internal static class CleanupChecks
         // ---- case 2: "Parar" pressed before the send
         var stopRoot = Path.Combine(Path.GetTempPath(), "qd-limpeza-real-" + tag + "-parar");
         var stopFiles = Build(stopRoot, "qdparar_" + tag.Replace("-", ""));
-        var stopChosen = Ready(stopRoot, out var stopStatus);
+        var stopChosen = Ready(stopRoot, stopFiles, out var stopStatus);
         if (stopChosen is null) return;
         var stopPlan = CleanupSender.Plan(stopChosen, DateTime.Now);
         using (var cts = new CancellationTokenSource())
