@@ -54,6 +54,8 @@ internal sealed partial class CentralForm
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Look.Script(origin, css));
             var macHost = CentralT3Policy.EnvironmentHostOf(url);
             if (macHost is not null && alive())
+                await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Look.WorkspaceScript(origin));
+            if (macHost is not null && alive())
                 await CentralT3FileLinks.InstallAsync(core, origin, macHost,
                     () => alive() && _current.Id == T3MacId, OpenLocalT3File, OpenT3Asset,
                     text => BeginInvoke(() =>

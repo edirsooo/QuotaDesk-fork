@@ -310,8 +310,9 @@ internal sealed partial class CentralForm
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or UriFormatException) { }
     }
 
-    private void AddT3Items(ContextMenuStrip menu)
+    private void AddT3Items(ContextMenuStrip menu, string id)
     {
+        AddLiveTools(menu, id);
         if (!UsesT3Mac) return;
         menu.Items.Add(AppMenu.Separator());
         menu.Items.Add(AppMenu.Heading(menu, "Uma aba só para o T3"));

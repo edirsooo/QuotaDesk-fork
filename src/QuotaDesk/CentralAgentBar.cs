@@ -543,7 +543,7 @@ internal sealed partial class CentralForm
                 menu.Items.Add(AppMenu.Item(menu, localPc ? "Ocultar T3 (este PC)" : "Mostrar T3 (este PC)",
                     () => SetAgentVisible(T3Id, !localPc), "O T3 que roda neste computador, numa aba ao lado"));
             }
-            if (id is T3Id or T3MacId) AddT3Items(menu);
+            if (id is T3Id or T3MacId) AddT3Items(menu, id);
         }
         var moving = id == T3MacId ? T3Id : id;
         var shownTools = OrderedAgentIcons().Where(t => ToolOn(t.Id)).Select(t => t.Id).ToList();

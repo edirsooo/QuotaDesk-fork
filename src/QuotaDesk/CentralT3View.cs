@@ -327,6 +327,7 @@ internal sealed partial class CentralT3Host : Panel
             await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Policy.NoBlankWindow);
             if (!Alive()) return;
             await DressAsync(core, origin, Alive);
+            if (Alive()) await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Look.WorkspaceScript(origin));
             if (!Alive()) return;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Sync.Script(origin));
             if (!Alive()) return;
@@ -356,6 +357,10 @@ internal sealed partial class CentralT3Host : Panel
                 OpenPopup(core, origin, Alive, e.Uri, e.IsUserInitiated, e.OriginalSourceFrameInfo?.Source);
             };
             var shown = false;
+            core.SourceChanged += (_, _) =>
+            {
+                if (Alive()) ExecutorChanged?.Invoke(T3Executor.Read(core.Source, origin));
+            };
             core.NavigationCompleted += (_, e) =>
             {
                 if (!Alive()) return;
@@ -463,6 +468,7 @@ internal sealed partial class CentralT3Host : Panel
         _viewer = null;
         if (_view is not { } view) return;
         _view = null;
+        if (!Gone) ExecutorChanged?.Invoke(null);
         Controls.Remove(view);
         try { view.Dispose(); } catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
     }
@@ -535,6 +541,8 @@ internal sealed partial class CentralForm
             _t3Host = T3ProfileRoot is { } root
                 ? new CentralT3Host { Dock = DockStyle.Fill, Visible = false, ProfileRoot = root, OpenLocalFile = OpenLocalT3File, OpenAssetTab = OpenT3Asset }
                 : new CentralT3Host { Dock = DockStyle.Fill, Visible = false, SyncFolder = Path.GetDirectoryName(CentralT3Look.UserFile), OpenLocalFile = OpenLocalT3File, OpenAssetTab = OpenT3Asset };
+            _t3Host.ExecutorChanged += id => { _localRoute = id; _strip.Invalidate(); };
+            _ = IdentifyEnvironmentsAsync();
             _host.Controls.Add(_t3Host);
             FormClosed += (_, _) => _t3Host?.Dispose();
         }

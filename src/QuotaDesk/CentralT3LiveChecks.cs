@@ -510,6 +510,12 @@ internal static class CentralT3SyncChecks
 {
     internal static IEnumerable<(string Name, bool Ok)> Run()
     {
+        var origin = new Uri("https://host.example.ts.net/");
+        var env = Guid.NewGuid();
+        yield return ("T3 executor direto", T3Executor.Read($"{origin}{env}/thread", origin) == env);
+        yield return ("T3 executor vinculado", T3Executor.Read($"{origin}linked/{Guid.NewGuid()}/{env}/thread", origin) == env);
+        yield return ("T3 não confunde origem e executor", T3Executor.Read($"https://external.invalid/{env}/thread", origin) == null);
+        yield return ("T3 sem executor em configuração", T3Executor.Read($"{origin}settings/browser", origin) == null);
         const string file = """{"language":"pt-BR","fontSizeInterface":18,"notificationMode":"notifications","voiceMicrophone":"app","favorites":[]}""";
         var merged = CentralT3Sync.Merge(file, """{"language":"pt-BR","fontSizeInterface":16,"notificationMode":"off"}""", """{"language":"en","fontSizeInterface":16,"notificationMode":"off","voiceMicrophone":"central"}""");
         yield return ("T3 sincronia: só o que mudou na Central vai para o app", merged is not null && merged.Contains("\"language\":\"en\"") && merged.Contains("\"fontSizeInterface\":18") && merged.Contains("\"favorites\":[]"));

@@ -10,6 +10,12 @@
 
 Quem atualiza mantém a fileira anterior, os cartões ocultos, a ordem escolhida e os discos configurados. Para experimentar a nova grade, em **Aparência → Cartões por linha** escolha **Automático**. Em **PC**, volte à detecção automática para acompanhar mudanças nos volumes. O destino anterior do RustDesk pode ser editado com **Ctrl + clique** em **Remoto**.
 
+## Interface opcional do T3 Desktop no Windows
+
+A Central já inclui os controles de divisão. Para usar o mesmo layout no aplicativo oficial compatível, clique com o botão direito no ícone do T3 e escolha **Preparar interface do T3 0.1.16**. O QuotaDesk verifica a cópia instalada do T3 para Windows x64 e cria uma pasta separada com a interface, ajustes de português e destaques de aprovação. Você continua responsável por aceitar ou recusar os pedidos.
+
+No T3, escolha **Usar interface personalizada…** e selecione a pasta aberta. Para voltar ao padrão, escolha **Usar o frontend incluído**. Volte ao padrão antes de atualizar o T3. A cópia é específica para a versão verificada e não recebe atualizações automáticas. Se a versão for diferente, use a interface oficial incluída.
+
 ## Ligações
 - **Central → T3:** a Central mostra a página do T3 aberto neste PC (127.0.0.1). As conversas são as mesmas nos dois. Cada pessoa pareia uma vez na aba T3 Code.
 - **T3 → Habblaud:** o QuotaDesk lê, só leitura, quem espera aprovação no T3 e grava `~/.habblaud/usage/quotadesk/t3-waits.json` (ferramenta, identificador da conversa, tipo e horário; nunca o conteúdo). Aprovar continua no T3.

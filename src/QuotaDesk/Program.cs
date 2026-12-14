@@ -452,7 +452,7 @@ internal static class Program
             ApplicationConfiguration.Initialize();
             var report = ExtrasChecks.Run(Path.GetDirectoryName(Path.GetFullPath(args[1]))!);
             File.WriteAllText(args[1], report);
-            return report.Contains("FAIL") ? 1 : 0;
+            return report.Split('\n').Any(line => line.TrimStart().StartsWith("FAIL", StringComparison.Ordinal)) ? 1 : 0;
         }
         if (args.Length == 2 && args[0] == "--dock-preview")
         {

@@ -261,13 +261,33 @@ internal sealed partial class CentralT3Host
         };
     }
 
+    internal static string FrontendArchive => Path.Combine(CentralT3Discovery.InstallFolder, "resources", "server.asar");
+    private static bool _preparing;
+    internal static async void PrepareFrontend()
+    {
+        if (_preparing || MessageBox.Show("Criar uma cópia local da interface do T3 0.1.16 com tradução e layout adaptável? O aplicativo original permanece intacto.",
+            "Interface opcional do T3", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+        _preparing = true;
+        try
+        {
+            var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuotaDesk");
+            var folder = await Task.Run(() => T3Frontend.Prepare(FrontendArchive, root));
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true })?.Dispose();
+            MessageBox.Show("No T3 Desktop, escolha “Usar interface personalizada…” e selecione a pasta aberta. Para desfazer, use “Usar o frontend incluído”.\n" + folder, "Interface pronta");
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException
+            or InvalidDataException or InvalidOperationException or ArgumentException or System.Text.Json.JsonException)
+        { MessageBox.Show(ex.Message, "Interface do T3"); }
+        finally { _preparing = false; }
+    }
+
     /// <summary>The same on the page's right click and on the tab's; only what would do something now.</summary>
     internal (string Text, Action Act)[] Tools =>
     [
         ("Recarregar o T3", Reload),
         .. _ready == _generation && _found is not null && _view is not null ? new (string, Action)[] { ("Parear de novo…", PairAgain) } : [],
         .. File.Exists(CentralT3Discovery.DesktopExe) ? new (string, Action)[] { ("Abrir no app do T3", () => StartDesktop()) } : [],
-        .. CentralT3Look.NeedsReapply() && File.Exists(CentralT3Look.ApplyScript) ? new (string, Action)[] { ("Reaplicar estilo no T3…", ReapplyLook) } : []
+        .. File.Exists(FrontendArchive) ? new (string, Action)[] { ("Preparar interface do T3 0.1.16…", PrepareFrontend) } : []
     ];
 
     internal void Reload()
@@ -281,37 +301,11 @@ internal sealed partial class CentralT3Host
         catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
     }
 
-    private static bool IsDesktopRunning()
-    {
-        try
-        {
-            var procs = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(CentralT3Discovery.DesktopExe));
-            var any = procs.Length > 0;
-            foreach (var p in procs) p.Dispose();
-            return any;
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or System.ComponentModel.Win32Exception) { return true; }
-    }
-
-    private static bool StartDesktop()
+    // Starting the official client must never patch the installation or restart the service.
+    internal static bool StartDesktop()
     {
         var exe = CentralT3Discovery.DesktopExe;
         if (!File.Exists(exe)) return false;
-        // Reapply safely before launching when T3 is closed and app.asar/server.asar changed (e.g. after an update).
-        if (!IsDesktopRunning() && CentralT3Look.NeedsReapply() && File.Exists(CentralT3Look.ApplyScript))
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo(CentralT3Look.ApplyScript, "--nao-esperar")
-                {
-                    UseShellExecute = true,
-                    WindowStyle = ProcessWindowStyle.Hidden,
-                    WorkingDirectory = CentralT3Look.PersonalizationDir
-                })?.Dispose();
-                return true;
-            }
-            catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
-        }
         try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe)! })?.Dispose(); return true; }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
     }
@@ -433,7 +427,9 @@ internal sealed partial class CentralForm
 {
     internal void AddT3Tools(ContextMenuStrip menu, CentralTab tab)
     {
+        if (tab.Id == T3MacId) { AddLiveTools(menu, tab.Id); return; }
         if (!tab.IsT3 || _t3Host is not { } host) return;
+        AddLiveTools(menu, tab.Id, includeDesktop: false);
         foreach (var (text, act) in host.Tools)
             menu.Items.Add(AppMenu.Item(menu, text, () => { if (!_tabs.Contains(tab)) return; if (!ReferenceEquals(_current, tab)) Select(tab); act(); }));
     }

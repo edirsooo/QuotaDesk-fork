@@ -177,7 +177,16 @@ internal static class CentralT3Discovery
             r.TryGetProperty("orchestrationProtocolVersion", out var p) && p.ValueKind == JsonValueKind.Number && p.TryGetInt32(out var n) ? n : 0);
     }
 
-    private static async Task<Descriptor> DescribeAsync(Uri origin, CancellationToken token)
+    internal static Guid? LocalEnvironment()
+    {
+        try
+        {
+            return TryEnvironmentId(ReadSmall(Path.Combine(Home, "userdata", "environment-id"), 256), out var id) ? id : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { return null; }
+    }
+
+    internal static async Task<Descriptor> DescribeAsync(Uri origin, CancellationToken token)
     {
         using var handler = new HttpClientHandler { UseCookies = false, AllowAutoRedirect = false, UseProxy = false, UseDefaultCredentials = false };
         using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(4), MaxResponseContentBufferSize = 64 * 1024 };

@@ -209,7 +209,7 @@ internal sealed partial class CentralForm
             if (!away && !isHidden && ReferenceEquals(tab, _current)) { tab.LastSeen = now; continue; }
             if (tab.Opening is { IsCompleted: false } || CoreOf(tab) is not { } core) continue;
             // Music playing or a file arriving: the page is in use, and both waits begin when that ends.
-            if (tab.Downloads.Count > 0 || PlaysAudio(core)) { tab.LastSeen = now; continue; }
+            if (Watching(tab.Id) || tab.Downloads.Count > 0 || PlaysAudio(core)) { tab.LastSeen = now; continue; }
             var unseen = now - tab.LastSeen;
             var signingIn = waiting.Contains(tab);
             if (CanSleep(tab))
@@ -235,7 +235,7 @@ internal sealed partial class CentralForm
                 catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
             }
         }
-        if (_t3Host is { HasPage: true } t3Host)
+        if (!Watching(T3Id) && _t3Host is { HasPage: true } t3Host)
         {
             if (!away && _t3Host.Visible) t3Host.LastSeen = now;
             else if (!t3Host.IsSuspended && now - t3Host.LastSeen >= AiSuspendAfter) t3Host.Rest(suspend: true);
@@ -251,10 +251,10 @@ internal sealed partial class CentralForm
         foreach (var tab in AllPages.Concat(_hiddenPages.Values).ToArray())
         {
             if (!away && ReferenceEquals(tab, _current) && !_hiddenPages.ContainsKey(tab.Id)) continue;
-            if (CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
+            if (Watching(tab.Id) || CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
             if (!tab.Sleeping && (CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or OpenBotId or T3MacId)) count++;
         }
-        if (_t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible)) count++;
+        if (!Watching(T3Id) && _t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible)) count++;
         return count;
     }
 
@@ -266,7 +266,7 @@ internal sealed partial class CentralForm
         foreach (var tab in AllPages.Concat(_hiddenPages.Values).ToArray())
         {
             if (!away && ReferenceEquals(tab, _current) && !_hiddenPages.ContainsKey(tab.Id)) continue;
-            if (CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
+            if (Watching(tab.Id) || CoreOf(tab) is not { } core || tab.Loading || tab.Downloads.Count > 0 || HasTurn(tab) || PlaysAudio(core)) continue;
             if (!(CanSleep(tab) || tab.Id is ClaudeWebId or ChatGptId or OpenBotId or T3MacId) || tab.Sleeping) continue;
             try
             {
@@ -276,7 +276,7 @@ internal sealed partial class CentralForm
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
-        if (_t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible) && _t3Host.Rest(suspend: true)) count++;
+        if (!Watching(T3Id) && _t3Host is { HasPage: true, IsSuspended: false } && (away || !_t3Host.Visible) && _t3Host.Rest(suspend: true)) count++;
         return count;
     }
 

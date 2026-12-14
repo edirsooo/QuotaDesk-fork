@@ -677,11 +677,22 @@ internal static class CentralSiteChecks
                 && !CentralForm.OpensWindow("ms-settings:") && !CentralForm.OpensWindow(null));
 
             // A site opening a window of its own, and the same with the opener closed before the new one is ready.
+            // The previous input tests used their own page. Its draft is unrelated to this suite.
+            form.CloseTab(tab);
+            async Task Ready(CentralTab pageToCheck, string url)
+            {
+                // Address survives Release. Wait for the new document, including its edit watcher.
+                if (!await Until(async () => pageToCheck.Opening is { IsCompletedSuccessfully: true }
+                    && ReferenceEquals(form.Current, pageToCheck) && !pageToCheck.Sleeping
+                    && !pageToCheck.Loading && !pageToCheck.Unwatched
+                    && pageToCheck.View?.CoreWebView2 is { } core && core.Source == url
+                    && await core.ExecuteScriptAsync("document.readyState === 'complete' && !!document.getElementById('letra')") == "true", 20))
+                    throw new TimeoutException($"Página de teste não pronta: {url}, abertura={pageToCheck.Opening?.Status}, carregando={pageToCheck.Loading}, sem vigia={pageToCheck.Unwatched}");
+            }
             async Task<CentralTab> Opener()
             {
                 var opener = form.AddTab(origin + "/");
-                await When(() => opener.Address.StartsWith(origin) && opener.View?.CoreWebView2 is not null && ReferenceEquals(form.Current, opener));
-                await Task.Delay(800);
+                await Ready(opener, origin + "/");
                 return opener;
             }
             var from = await Opener();
@@ -787,7 +798,7 @@ internal static class CentralSiteChecks
             await FrameType("dentro de quadro", Frame("f.sandbox = 'allow-scripts'; f.srcdoc = " + System.Text.Json.JsonSerializer.Serialize(
                 "<body style=margin:0><iframe sandbox=allow-scripts style='position:fixed;inset:0;width:100%;height:100%;border:0' srcdoc=\"" + Field.Replace("\"", "&quot;") + "\"></iframe>") + ";"));
             from.View!.CoreWebView2.Navigate(origin + "/?fim=1");
-            await When(() => from.Address.Contains("fim=1") && !from.Loading, 15);
+            await Ready(from, origin + "/?fim=1");
 
             from.EditedAt = DateTime.Now;
             Check("edição: a atualização espera o rascunho", form.HasDrafts && !from.Unwatched);
@@ -804,7 +815,7 @@ internal static class CentralSiteChecks
 
             // A forgotten sign-in pop-up keeps its opener awake, not the sites that have nothing to do with it.
             count = form.Tabs.Count;
-            await from.View.CoreWebView2.ExecuteScriptAsync($"window.open('{origin}/?entrar=2', '_blank', 'width=400,height=300'); 1");
+            await from.View!.CoreWebView2.ExecuteScriptAsync($"window.open('{origin}/?entrar=2', '_blank', 'width=400,height=300'); 1");
             await When(() => form.Tabs.Count == count + 1 && form.Current is { IsPopup: true, View: not null }, 20);
             var forgotten = form.Current;
             var stranger = await Opener();
@@ -820,7 +831,7 @@ internal static class CentralSiteChecks
             Tick();
             Check("sem edição nem login, a página parada é dispensada", from.View is null);
             form.Select(from);
-            await When(() => from.View?.CoreWebView2 is not null && from.Address.StartsWith(origin) && !from.Loading, 20);
+            await Ready(from, origin + "/?fim=1");
 
             // A download under way holds the page; with it over, the page is let go and comes back where it was.
             form.Select("claude");
@@ -926,10 +937,24 @@ internal static class CentralSiteChecks
                 count = form.Tabs.Count;
                 var closed = false;
                 var doomed = from;
-                doomed.View!.CoreWebView2.NewWindowRequested += (_, _) => form.BeginInvoke(() => { form.CloseTab(doomed); closed = true; });
-                await doomed.View.CoreWebView2.ExecuteScriptAsync($"window.open('{origin}/?orfa={round}', '_blank'); 1");
-                await When(() => closed, 10);
-                await Task.Delay(1500);
+                var closedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                form.BeforeAdoptionForTests = closedSignal.Task;
+                doomed.View!.CoreWebView2.NewWindowRequested += (_, _) => form.BeginInvoke(() =>
+                {
+                    form.CloseTab(doomed);
+                    closed = true;
+                    closedSignal.TrySetResult();
+                });
+                try
+                {
+                    await doomed.View.CoreWebView2.ExecuteScriptAsync($"window.open('{origin}/?orfa={round}', '_blank'); 1");
+                    await When(() => closed && form.Tabs.Count == count - 1 && !form.Tabs.Any(t => t.IsPopup || t.OpenedBy is not null), 10);
+                }
+                finally
+                {
+                    form.BeforeAdoptionForTests = null;
+                    closedSignal.TrySetResult();
+                }
                 Check("nova janela: origem fechada no meio não derruba nem deixa aba solta, vez " + round,
                     closed && form.Tabs.Count == count - 1 && !form.Tabs.Any(t => t.IsPopup || t.OpenedBy is not null), $"{closed} {form.Tabs.Count}/{count - 1}");
             }

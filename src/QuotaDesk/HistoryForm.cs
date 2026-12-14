@@ -103,7 +103,9 @@ internal sealed class HistoryForm : DarkForm
     [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     private static extern int SetWindowTheme(IntPtr window, string? app, string? ids);
     /// <summary>The bar's width on this window's monitor.</summary>
-    private int BarWidth => SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
+    // Forced previews must use the same DPI before and after creation of the native handle.
+    private int BarWidth => SystemInformation.GetVerticalScrollBarWidthForDpi(
+        ForcedScale is { } scale ? Math.Max(1, (int)Math.Round(96 * scale)) : DeviceDpi);
 
     private bool _eventsUnsubscribed;
     private void UnsubscribeSystemEvents()
@@ -376,6 +378,8 @@ internal sealed class HistoryForm : DarkForm
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
+        // A hidden preview may load before its HWND exists. Reconcile docking at the final DPI.
+        if (_scroll is not null && _header is not null) { PerformLayout(); Layout2(); }
         bool waiting;
         lock (_arrivalSync) waiting = _arrived is not null;
         if (waiting) BeginInvoke(TakeArrived);

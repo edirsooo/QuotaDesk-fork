@@ -296,6 +296,7 @@ internal sealed partial class CentralForm : DarkForm
     {
         if (disposing)
         {
+            foreach (var live in _monitors.Values.ToArray()) live.Dispose();
             _floatTip.Dispose();
             _navStore.Changed -= OnNavStoreChanged;
             Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
@@ -318,6 +319,7 @@ internal sealed partial class CentralForm : DarkForm
 
     internal IReadOnlyList<CentralTab> Tabs => _tabs;
     internal IReadOnlyList<CentralTab> Parked => _parked;
+    internal Task? BeforeAdoptionForTests;
     internal CentralTab Current => _current;
     internal CentralBrowserStore BrowserStoreForTests => _navStore;
     internal bool CanManageRemotes => !_settings.Volatile && RemotePc.Enabled;
@@ -965,11 +967,11 @@ internal sealed partial class CentralForm : DarkForm
             try
             {
                 core.MemoryUsageTargetLevel = CoreWebView2MemoryUsageTargetLevel.Low;
-                if ((CanSleep(tab) || CanSuspendAi(tab, away: true)) && !PlaysAudio(core)) _ = SuspendAsync(tab, core);
+                if (!Watching(tab.Id) && (CanSleep(tab) || CanSuspendAi(tab, away: true)) && !PlaysAudio(core)) _ = SuspendAsync(tab, core);
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException or ObjectDisposedException) { }
         }
-        _t3Host?.Rest(suspend: true);
+        if (!Watching(T3Id)) _t3Host?.Rest(suspend: true);
     }
 
     private void Wake(CentralTab? tab)
@@ -1212,6 +1214,14 @@ internal sealed partial class CentralForm : DarkForm
         ApplyBrowsingSecuritySettings(tab, core);
         if (tab.Id == T3MacId)
         {
+            _macRoute = null;
+            _ = IdentifyEnvironmentsAsync();
+            core.SourceChanged += (_, _) =>
+            {
+                if (IsDisposed || view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
+                _macRoute = T3Executor.Read(core.Source, new Uri(T3MacUrl));
+                _strip.Invalidate();
+            };
             await DressT3MacAsync(core, () => !IsDisposed && !view.IsDisposed && ReferenceEquals(tab.View, view));
             if (view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
         }
@@ -1281,6 +1291,7 @@ internal sealed partial class CentralForm : DarkForm
                 opened.IsPopup = signIn;   // a sign-in window: neither it nor its opener is let go while it is open
                 (opened.OpenedBy, opened.OpenedAt, opened.OpenedFrom) = (tab, DateTime.Now, tab.Address);   // the others, for a while: some sign-ins open like a link
                 await CreateViewAsync(opened, navigate: false);
+                if (_settings.Volatile && BeforeAdoptionForTests is { } barrier) await barrier;
                 // The opener or the window went away while the new page started: its event arguments are dead, and
                 // writing to them ended the app with an access violation.
                 if (IsDisposed || view.IsDisposed || !ReferenceEquals(tab.View, view) || !_tabs.Contains(opened)
@@ -4628,7 +4639,7 @@ internal sealed partial class CentralStrip : Control
             var textRight = r.Right - (canClose ? 24 : 8);
             if (textRight - (icon.Right + 7) >= 40 && (!narrow || canClose))   // less than that is a letter or two: only the icon
                 using (var brush = new SolidBrush(current ? Theme.Text : tab.Sleeping ? Color.FromArgb(130, Theme.TextDim) : Theme.TextDim))
-                    g.DrawString(tab.Title, font, brush, new RectangleF(icon.Right + 7, r.Y, Math.Max(0, textRight - icon.Right - 7), r.Height), format);
+                    g.DrawString(_form.ExecutorTitle(tab), font, brush, new RectangleF(icon.Right + 7, r.Y, Math.Max(0, textRight - icon.Right - 7), r.Height), format);
             if (canClose)
             {
                 var cx = closeRect.X + closeRect.Width / 2; var cy = closeRect.Y + closeRect.Height / 2;

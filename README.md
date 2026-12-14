@@ -38,6 +38,14 @@ Consulte [os recursos e os requisitos da beta](desktop/README.md). A Central, o 
 - **Central** permite incluir, editar, reordenar e remover sites, escolher quais guias abrem junto e acessar o OpenBot. Clique com o botão direito em uma ferramenta da barra para mudar sua posição ou ocultá-la. Na Biblioteca, consulte seus prompts e habilidades.
 - **Rotina** continua disponível com ou sem Mac. O cartão de Mac depende do perfil SSH opcional. Para acessar outras telas pelo RustDesk, configure os destinos em **Remoto**.
 
+## Acompanhar o T3 na Central do Windows
+
+Abra uma conversa com a prévia do navegador ativa. Em **Auto**, a prévia fica acima do chat quando a janela é mais alta que larga. Escolha **Em cima** ou **Ao lado** para fixar a posição. Arraste a divisória horizontal para ajustar a altura. **Foco + chat** amplia a área de trabalho e **Esc** restaura o painel.
+
+Clique com o botão direito na aba do T3 e escolha **Agent Live View**. A janela acompanha a prévia atual enquanto ela estiver disponível. Pressione **F11** ou dê dois cliques na imagem para alternar a tela cheia. Com uma janela local e outra do Mac, use **Mosaico**. O seletor de agente é manual. A imagem inclui o conteúdo visível do site. Feche a janela antes de abrir dados sensíveis.
+
+O título da aba indica o ambiente da conversa quando o T3 fornece essa informação. **Abrir T3 Desktop** abre o cliente oficial com as preferências dele. Confira o ambiente selecionado antes de iniciar uma tarefa.
+
 ## Instalar ou atualizar no Windows
 1. Em **Releases**, baixe o `.zip` marcado como **Latest** e extraia tudo.
 2. Rode **INSTALAR.bat** (sem administrador) e escolha: **completo** (QuotaDesk + T3 Code + Habblaud) ou só o QuotaDesk. Sem os dois, ficam o painel de cotas e a Central com os sites; dá para adicionar depois com o **EXTRAS.bat**. Ele cria os atalhos, liga o início com o Windows e guarda a versão anterior.

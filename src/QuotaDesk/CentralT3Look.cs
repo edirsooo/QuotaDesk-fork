@@ -13,6 +13,14 @@ namespace AIUsageMonitor;
 /// </summary>
 internal static class CentralT3Look
 {
+    internal static string WorkspaceScript(Uri origin)
+    {
+        using var stream = typeof(CentralT3Look).Assembly.GetManifestResourceStream("t3.workspace.js")!;
+        using var reader = new StreamReader(stream);
+        return "if (top===self && location.origin===" + JsonSerializer.Serialize(origin.GetLeftPart(UriPartial.Authority))
+            + ") {" + reader.ReadToEnd() + "}";
+    }
+
     internal const int MaxLength = 100_000;
     internal const int PatchVersion = 4;
     internal static readonly string UserFile = Path.Combine(CentralT3Discovery.Home, "personalizacao", "barra-lateral.css");
