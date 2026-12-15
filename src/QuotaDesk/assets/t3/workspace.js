@@ -6,7 +6,7 @@
   let mode = "auto", split = 52, current, frame;
   try {
     const saved = JSON.parse(localStorage.getItem(key));
-    if (["auto","stack","side"].includes(saved?.mode)) mode = saved.mode;
+    if (["auto","stack","below","side"].includes(saved?.mode)) mode = saved.mode;
     if (Number.isFinite(saved?.split)) split = Math.min(72, Math.max(28, saved.split));
   } catch {}
   function save() {
@@ -22,6 +22,8 @@
     [data-qd-stack] > [data-qd-preview] > div:not([role=separator]) > div {width:100%!important}
     [data-qd-stack] > [data-qd-preview] > [role=separator] {display:none!important}
     [data-qd-stack] > [data-qd-preview] > [data-qd-divider] {display:block!important}
+    [data-qd-below] > [data-qd-preview] {order:1;padding-top:10px!important;padding-bottom:0!important}
+    [data-qd-below] > [data-qd-preview] > [data-qd-divider] {top:0;bottom:auto}
     [data-qd-divider] {display:none;position:absolute;bottom:0;left:0;right:0;height:10px;cursor:row-resize;
       background:var(--muted,#242834);touch-action:none;z-index:45;-webkit-app-region:no-drag}
     [data-qd-divider]::after {content:"";display:block;width:46px;height:4px;border-radius:4px;
@@ -45,15 +47,16 @@
     const toolbar = document.createElement("div");
     toolbar.dataset.qdToolbar = "";
     toolbar.setAttribute("role","group");
-    toolbar.setAttribute("aria-label","Organização da prévia e do chat");
+    toolbar.setAttribute("aria-label","Organização do painel e do chat");
     const divider = document.createElement("div");
     divider.dataset.qdDivider = "";
     divider.tabIndex = 0;
-    for (const [k,v] of Object.entries({role:"separator","aria-label":"Altura da prévia","aria-orientation":"horizontal",
+    for (const [k,v] of Object.entries({role:"separator","aria-label":"Altura do painel","aria-orientation":"horizontal",
       "aria-valuemin":"28","aria-valuemax":"72"})) divider.setAttribute(k,v);
     const layout = () => {
-      const stack = mode === "stack" || (mode === "auto" && innerHeight > innerWidth);
+      const stack = mode === "stack" || mode === "below" || (mode === "auto" && innerHeight > innerWidth);
       root.toggleAttribute("data-qd-stack", stack);
+      root.toggleAttribute("data-qd-below", mode === "below");
       const height = root.clientHeight;
       const fraction = height > 440 ? Math.min(height-210,Math.max(210,height*split/100)) : height/2;
       root.style.setProperty("--qd-height", Math.round(fraction)+"px");
@@ -67,11 +70,11 @@
       if(e.key === "Escape" && root.hasAttribute("data-qd-focus") && !document.fullscreenElement &&
           !document.querySelector('[role=dialog],[role=menu]')) focus(false);
     };
-    for (const [id,name] of [["auto","Auto"],["stack","Em cima"],["side","Ao lado"],["focus","Foco + chat"]]) {
+    for (const [id,name] of [["auto","Auto"],["stack","Em cima"],["below","Embaixo"],["side","Ao lado"],["focus","Foco + chat"]]) {
       const btn = document.createElement("button");
       btn.type="button"; btn.dataset.mode=id; btn.textContent=name;
-      btn.title = ({auto:"Empilhar no monitor vertical",stack:"Navegador acima da conversa",
-        side:"Navegador ao lado da conversa",focus:"Ocupar a área do T3 com prévia e conversa (Esc para sair)"})[id];
+      btn.title = ({auto:"Empilhar no monitor vertical",stack:"Painel acima da conversa",below:"Painel abaixo da conversa",
+        side:"Painel ao lado da conversa",focus:"Ocupar a área do T3 com painel e conversa (Esc para sair)"})[id];
       btn.onclick = () => {
         if (id === "focus") focus(!root.hasAttribute("data-qd-focus"));
         else {mode=id; layout(); save()}
@@ -81,38 +84,42 @@
     function size(v) {split=Math.max(28,Math.min(72,Math.round(v))); layout()}
     divider.onpointerdown = e => { if(e.button===0) divider.setPointerCapture(e.pointerId) };
     divider.onpointermove = e => {
-      if (divider.hasPointerCapture(e.pointerId)) size((e.clientY-root.getBoundingClientRect().top)*100/root.clientHeight);
+      if (!divider.hasPointerCapture(e.pointerId)) return;
+      const bounds=root.getBoundingClientRect();
+      const height=mode==="below" ? bounds.bottom-e.clientY : e.clientY-bounds.top;
+      if (bounds.height) size(height*100/bounds.height);
     };
     divider.onlostpointercapture=save;
     divider.ondblclick=()=>{size(52);save()};
     divider.onkeydown=e=>{
       if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
-      e.preventDefault(); size(split+(e.key==="ArrowUp"?-3:3)); save();
+      e.preventDefault(); size(split+(e.key==="ArrowUp"?-3:3)*(mode==="below"?-1:1)); save();
     };
     panel.dataset.qdPreview="";
     bar.after(toolbar); panel.append(divider);
     const observer=new ResizeObserver(layout); observer.observe(root);
     addEventListener("resize",layout); addEventListener("keydown",escape);
     layout();
-    return {panel,bar,toolbar,dispose() {
+    return {root,panel,bar,toolbar,divider,dispose() {
       observer.disconnect(); removeEventListener("resize",layout);removeEventListener("keydown",escape);
       toolbar.remove();divider.remove();
-      root.removeAttribute("data-qd-focus");root.removeAttribute("data-qd-stack");
+      root.removeAttribute("data-qd-focus");root.removeAttribute("data-qd-stack");root.removeAttribute("data-qd-below");
       root.style.removeProperty("--qd-height");panel.removeAttribute("data-qd-preview");
     }};
   }
   function refresh() {
     frame=0;
+    // The tab bar is shared by the picker and all surfaces, even while a file loads.
     const panel = [...document.querySelectorAll('[data-preview-panel-mode="inline"][data-preview-panel-maximized="false"]:not([data-workspace-unavailable=true])')]
       .find(p=>p.parentElement?.querySelector(':scope > [data-chat-column]:not([inert])') &&
-        p.querySelector('[data-right-panel-surface-content] [data-preview-view]') && p.getClientRects().length);
+        p.querySelector('[data-right-panel-tabbar]') && p.getClientRects().length);
     const bar=panel?.querySelector("[data-right-panel-tabbar]");
-    if(current && current.panel===panel && current.bar===bar && current.toolbar.isConnected) return;
+    if(current && current.panel===panel && current.bar===bar && current.toolbar.previousElementSibling===bar && current.divider.parentElement===panel && current.root===panel.parentElement) return;
     current?.dispose();current=null;
     if(bar) current=mount(panel,bar);
   }
   function queue(){if(!frame)frame=requestAnimationFrame(refresh)}
   new MutationObserver(queue).observe(document,{childList:true,subtree:true,attributes:true,
-    attributeFilter:["data-workspace-unavailable","data-preview-panel-maximized","inert","hidden"]});
+    attributeFilter:["data-workspace-unavailable","data-preview-panel-maximized","inert","hidden","data-preview-panel-mode","data-right-panel-tabbar"]});
   addEventListener("resize",queue);queue();
 })();

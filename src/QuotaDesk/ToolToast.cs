@@ -197,7 +197,7 @@ internal static class ToolToast
             ".....##.....", "....####....", "...######...", "..########..", "..########..", "..########..",
             "..########..", ".##########.", "############", "............", "....####....", ".....##.....",
         }),
-        NoticeKind.Updated => (Theme.Cyan, new[]
+        NoticeKind.Updated or NoticeKind.PublicRelease => (Theme.Cyan, new[]
         {
             "....####....", "....####....", "....####....", "....####....", ".##########.", "..########..",
             "...######...", "....####....", ".....##.....", "............", "############", "############",
@@ -234,7 +234,7 @@ internal static class ToolToast
 }
 
 /// <summary>What a notice is about: picks its icon (and, for most, its sound).</summary>
-internal enum NoticeKind { Renewal, PlanChange, CreditsExpiring, ReadingBroken, RenderDone, RenderFailed, PcAlert, Updated, Reminder, Info, Habblaud }
+internal enum NoticeKind { Renewal, PlanChange, CreditsExpiring, ReadingBroken, RenderDone, RenderFailed, PcAlert, Updated, Reminder, Info, Habblaud, PublicRelease }
 
 /// <summary>
 /// The app's identity in Windows (AppUserModelID): without it the notification list shows a blue square with a white

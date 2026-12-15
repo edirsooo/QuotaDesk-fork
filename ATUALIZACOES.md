@@ -2,9 +2,15 @@
 
 | Ferramenta | Quem instala | Quem atualiza | Onde ficam as suas opções |
 |---|---|---|---|
-| QuotaDesk | INSTALAR.bat | ATUALIZAR.bat | `%LOCALAPPDATA%\AIUsageMonitor` |
+| QuotaDesk | INSTALAR.bat | Aviso do app ou ATUALIZAR.bat | `%LOCALAPPDATA%\AIUsageMonitor` |
 | T3 Code | EXTRAS.bat (winget, do autor) | o próprio T3 ou a Central, com confirmação | `%USERPROFILE%\.t3` |
 | Habblaud | EXTRAS.bat (código oficial + `habblaud-quotadesk.patch`) | ATUALIZAR.bat | `habblaud-docker\.env` e o volume `habblaud_habblaud-data` |
+
+## Novas versões do Windows
+
+A partir da R6, na instalação padrão, o QuotaDesk consulta a última versão estável do fork no GitHub cerca de 30 segundos após abrir e a cada 12 horas. A consulta é pública, sem login, cookies ou dados de uso. Como em qualquer acesso, o GitHub recebe o IP de origem. Desative **Avisar sobre novas versões** em **Configurações → Geral** se preferir verificar manualmente. A atualização pela rede local é independente.
+
+Clique no aviso ou no menu do ícone do QuotaDesk ao lado do relógio. Salve os rascunhos antes de confirmar. O app valida a versão, o endereço e o SHA-256 informado pelo GitHub antes da instalação. O instalador verifica o manifesto, guarda a pasta anterior e reinicia o QuotaDesk. O botão do app não atualiza o Habblaud nem o T3. Para instalações antigas use **ATUALIZAR.bat**.
 
 ## Personalização no Windows
 

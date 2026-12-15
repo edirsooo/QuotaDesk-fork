@@ -222,6 +222,7 @@ internal sealed class AppSettings
     public string? TelegramSummaryDay { get; set; }
     /// <summary>Address of the PC that publishes updates (http://name:port/update/); empty = no automatic update.</summary>
     public string? UpdateSource { get; set; }
+    public bool CheckPublicReleases { get; set; } = true;
     public bool AutoUpdate { get; set; } = true;
 
     /// <summary>QG 3D terminals and "send message" (the read-only view always works).</summary>

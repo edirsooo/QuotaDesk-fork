@@ -240,6 +240,12 @@ internal sealed partial class SettingsForm : DarkForm
         switch (_tab)
         {
             case "Geral":
+                if (PublicRelease.Installed)
+                {
+                    rows.Add(ActionRow("Atualizar QuotaDesk", $"Versão {PublicRelease.Current} · GitHub", "Verificar", async () => await PublicRelease.Check()));
+                    rows.Add(ToggleRow("Avisar sobre novas versões", "Consulta o GitHub ao abrir e a cada 12 horas. Só instala com sua confirmação.",
+                        s.CheckPublicReleases, on => { s.CheckPublicReleases = on; s.Save(); }));
+                }
                 rows.Add(ToggleRow("Sempre no topo", "Mantém o painel acima das outras janelas", _host.GetTopMost(), _host.SetTopMost));
                 rows.Add(ToggleRow("Fechar ao clicar fora", "Um clique em outra janela esconde o painel. Em tela cheia (F11) ele nunca fecha sozinho",
                     s.CloseOnClickOutside, on => { s.CloseOnClickOutside = on; s.Save(); _host.SetCloseOnClickOutside(on); }));
@@ -385,7 +391,7 @@ internal sealed partial class SettingsForm : DarkForm
                 if (AutoUpdater.IsPublisher) rows.Add(Info("Atualizações para os outros PCs", x.UpdateStatus()));
                 else
                 {
-                    rows.Add(ToggleRow("Atualizar sozinho", "Baixa a versão nova do PC da rede local que publica (assinada) e reinicia quando nada estiver trabalhando",
+                    rows.Add(ToggleRow("Atualizar pela rede local", "Baixa a versão nova do PC da rede local que publica (assinada) e reinicia quando nada estiver trabalhando",
                         s.AutoUpdate, on => { s.AutoUpdate = on; s.Save(); }));
                     rows.Add(ActionRow("PC que publica as atualizações", s.UpdateSource is { Length: > 0 } src ? src : "não definido (ex.: MeuPC:8790)", "Alterar", () =>
                     {
@@ -395,7 +401,7 @@ internal sealed partial class SettingsForm : DarkForm
                         s.Save();
                         Build();
                     }));
-                    rows.Add(ActionRow("Verificar atualização agora", x.UpdateStatus(), "Verificar", async () => { var r = await x.UpdateCheck(); MessageBox.Show(this, r, "QuotaDesk · Atualização"); Build(); }));
+                    rows.Add(ActionRow("Verificar atualização na rede local", x.UpdateStatus(), "Verificar", async () => { var r = await x.UpdateCheck(); MessageBox.Show(this, r, "QuotaDesk · Atualização"); Build(); }));
                 }
                 break;
             }

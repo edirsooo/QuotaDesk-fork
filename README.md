@@ -40,7 +40,7 @@ Consulte [os recursos e os requisitos da beta](desktop/README.md). A Central, o 
 
 ## Acompanhar o T3 na Central do Windows
 
-Abra uma conversa com a prévia do navegador ativa. Em **Auto**, a prévia fica acima do chat quando a janela é mais alta que larga. Escolha **Em cima** ou **Ao lado** para fixar a posição. Arraste a divisória horizontal para ajustar a altura. **Foco + chat** amplia a área de trabalho e **Esc** restaura o painel.
+Abra o painel direito do T3 com **Ctrl + Alt + D**. Escolha um arquivo, navegador, terminal ou outra aba. Em **Auto**, o painel fica acima do chat quando a janela é mais alta que larga. Escolha **Em cima**, **Embaixo** ou **Ao lado** para fixar a posição. Arraste a divisória horizontal para ajustar a altura. **Foco + chat** amplia a área de trabalho e **Esc** restaura o painel.
 
 Clique com o botão direito na aba do T3 e escolha **Agent Live View**. A janela acompanha a prévia atual enquanto ela estiver disponível. Pressione **F11** ou dê dois cliques na imagem para alternar a tela cheia. Com uma janela local e outra do Mac, use **Mosaico**. O seletor de agente é manual. A imagem inclui o conteúdo visível do site. Feche a janela antes de abrir dados sensíveis.
 
@@ -54,7 +54,9 @@ O título da aba indica o ambiente da conversa quando o T3 fornece essa informa�
 Na pasta extraída do ZIP do Release, confira o pacote sem instalar: `powershell -NoProfile -ExecutionPolicy Bypass -File INSTALAR.ps1 -VerifyOnly`
 
 ## Atualizar
-Rode o **ATUALIZAR.bat** (vem no pacote; também está em `instalador`, para quem usa `git pull`). Ele baixa o último Release, confere a soma SHA-256 e instala por cima, mantendo as preferências.
+No Windows instalado pelo pacote oficial deste fork, a partir da R6, clique no aviso de nova versão ou use **Configurações → Geral → Atualizar QuotaDesk → Verificar**. Salve os rascunhos antes de confirmar o download e o reinício. Você pode desligar os avisos nessa mesma seção.
+
+**Se você ainda usa a R5 ou anterior**, rode o **ATUALIZAR.bat** (vem no pacote; também está em `instalador`, para quem usa `git pull`). Ele baixa o último Release, confere a soma SHA-256 e instala por cima, mantendo as preferências.
 
 ## Atualizações do T3 Code e do Habblaud
 - O T3 Code baixa as atualizações. Quando houver uma pronta, **Atualizar T3** na Central pede confirmação antes de conferir a soma SHA-512, fechar o T3 do PC, instalar e reabrir. Salve o trabalho antes. Com o Mac configurado, clique com o botão direito para escolher o computador.

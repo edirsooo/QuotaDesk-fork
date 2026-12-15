@@ -63,8 +63,61 @@ with sync_playwright() as pw:
     page.evaluate('document.querySelector("section").dataset.previewPanelMaximized="false"')
     expect(toolbar).to_have_count(1)
     page.evaluate('document.querySelector("[data-preview-view]").remove()')
+    # Empty picker, then files and other surfaces without any browser.
+    content=page.locator('[data-right-panel-surface-content]')
+    panel=content
+    chat.fill('continuar lendo')
+    for name in ['Abrir uma superfície','privacidade.html','PDF','Imagem','Terminal','Diff',
+                 'Pull request','Itens vinculados','Dispositivo','Subagentes','Chat paralelo']:
+        content.evaluate("""(e,name)=>{
+          const child=document.createElement('div');
+          child.textContent=name; child.style.overflow='auto'; child.style.flex='1';
+          child.appendChild(document.createElement('div')).style.height='2000px';
+          e.replaceChildren(child);
+        }""",name)
+        expect(toolbar).to_have_count(1)
+        stacked()
+        expect(chat).to_have_value('continuar lendo')
+    content.evaluate("""e=>{
+      const doc=document.createElement('iframe');
+      doc.title='privacidade.html';
+      doc.srcdoc='<h1>Privacidade</h1><article style="height:3000px">Documento</article>';
+      doc.style='flex:1;border:0;width:100%;min-height:0';
+      e.replaceChildren(doc);
+    }""")
+    document=page.frame_locator('iframe')
+    expect(document.locator('h1')).to_have_text('Privacidade')
+    expect(document.locator('[data-qd-toolbar]')).to_have_count(0)
+    document.locator('article').evaluate('e=>e.ownerDocument.defaultView.scrollTo(0,300)')
+    toolbar.get_by_text('Embaixo').click()
+    assert document.locator('article').evaluate('e=>e.ownerDocument.defaultView.scrollY') == 300
+    expect(chat).to_have_value('continuar lendo')
+    expect(root).to_have_attribute('data-qd-below','')
+    assert box(chat)['y']+box(chat)['height'] <= box(divider)['y'] < box(panel)['y']
+    old=box(panel)['height']
+    divider.press('ArrowUp')
+    assert box(panel)['height'] > old
+    y=box(divider)['y']+5
+    page.mouse.move(box(divider)['x']+20,y)
+    page.mouse.down()
+    page.mouse.move(box(divider)['x']+20,y+65)
+    page.mouse.up()
+    assert box(panel)['height'] < old
+    page.reload()
+    expect(root).to_have_attribute('data-qd-below','')
+    page.evaluate('document.querySelector("[data-preview-view]").remove()')
+    toolbar.get_by_text('Ao lado').click()
+    assert box(panel)['x'] > box(chat)['x']
+    toolbar.get_by_text('Auto').click()
+    page.set_viewport_size({'width':810,'height':1190})
+    expect(divider).to_be_visible()
+    stacked()
+    toolbar.get_by_text('Foco + chat').click()
+    expect(root).to_have_attribute('data-qd-focus','')
+    chat.press('Escape')
+    page.evaluate("document.querySelector('section').remove()")
     expect(toolbar).to_have_count(0)
-    expect(page.locator('[data-qd-stack]')).to_have_count(0)
+    expect(page.locator('[data-qd-stack],[data-qd-below],[data-qd-focus]')).to_have_count(0)
     assert not errors, errors
     browser.close()
-    print('Workspace OK: portrait, landscape, split, focus, draft, persistence, native maximize and cleanup')
+    print('Workspace OK: portrait, landscape, split, focus, draft, persistence, native maximize, picker, files, other surfaces, below, drag and cleanup')

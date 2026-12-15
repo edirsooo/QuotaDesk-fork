@@ -7,6 +7,8 @@ namespace AIUsageMonitor;
 internal sealed partial class MonitorContext : ApplicationContext
 {
     private readonly NotifyIcon _icon;
+    private PublicRelease? _availableRelease;
+    private readonly System.Windows.Forms.Timer _releaseTimer = new() { Interval = 30000 };
     private readonly MonitorForm _form;
     private readonly DockForm _dock = new();
     private readonly List<IAgentSource> _sources;
@@ -158,6 +160,24 @@ internal sealed partial class MonitorContext : ApplicationContext
 
         foreach (var trayItem in menu.Items.OfType<ToolStripMenuItem>()) trayItem.Padding = new Padding(2, 6, 10, 6);
         _icon = new NotifyIcon { Text = "QuotaDesk", ContextMenuStrip = menu, Visible = true };
+        if (PublicRelease.Installed)
+        {
+            var item = new ToolStripMenuItem("Verificar atualização do QuotaDesk…", null, async (_, _) => await PublicRelease.Check());
+            menu.Items.Insert(menu.Items.Count - 2, item);
+            _releaseTimer.Tick += async (_, _) =>
+            {
+                _releaseTimer.Interval = 12 * 60 * 60 * 1000;
+                if (!_settings.CheckPublicReleases || _exiting) return;
+                await PublicRelease.Check(update =>
+                {
+                    if (_exiting || !_settings.CheckPublicReleases || _availableRelease?.Tag == update.Tag) return;
+                    _availableRelease = update;
+                    item.Text = $"Atualizar QuotaDesk para {update.Tag}…";
+                    ToolToast.Notice(_icon, NoticeKind.PublicRelease, "Nova versão do QuotaDesk",
+                        $"{update.Tag} disponível. Clique para revisar e atualizar.", ToolTipIcon.Info);
+                });
+            };
+        }
         // while the Central exists (on screen, minimized, behind other windows or in the tray), the icon brings
         // the Central forward; the panel never opens on top of it. Without the Central, the icon opens the panel.
         _icon.MouseClick += (_, e) =>
@@ -251,6 +271,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         _dock.WatchingChanged += ApplyMacForeground;
         StartMac();
         StartExtras();
+        if (PublicRelease.Installed) _releaseTimer.Start();
         UpdateDisplay();
         _ = RefreshAllAsync(true);
         if (showSignal is not null)
@@ -1538,6 +1559,7 @@ internal sealed partial class MonitorContext : ApplicationContext
     private void OpenNotice(NoticeKind? kind)
     {
         if (_exiting) return;
+        if (kind == NoticeKind.PublicRelease) { _availableRelease?.Offer(); return; }
 #if WITH_CENTRAL
         if (kind == NoticeKind.Habblaud) { OpenCentral(CentralForm.HabblaudId); return; }
 #endif
@@ -1642,6 +1664,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         NoticePopup.Clicked = null;
         NoticePopup.CloseAll();
         PanelSound.Close();
+        _releaseTimer.Dispose();
         _clockTimer.Stop();
         CreditChoice.Changed -= CreditSelectionChanged;
         CreditChoice.ShownChanged -= CreditServicesChanged;
