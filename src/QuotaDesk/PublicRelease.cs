@@ -8,7 +8,7 @@ namespace AIUsageMonitor;
 
 internal sealed record PublicRelease(string Tag, string Digest)
 {
-    internal const string Current = "v20261215-0300";
+    internal const string Current = "v20261215-0318";
     private const string Repo = "edirsooo/QuotaDesk-fork";
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 1024 * 1024 };
