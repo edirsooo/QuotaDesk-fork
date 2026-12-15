@@ -4,11 +4,11 @@ Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa
 
 [Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1)
 
-[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=4#filme)
+[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=5#filme)
 
-[**Assistir à apresentação de 3min13s com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/?v=4#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=4) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=4) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/?v=4#baixar)
+[**Assistir à apresentação de 3min41s com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/?v=5#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=5) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=5) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/?v=5#baixar)
 
-A demonstração percorre a montagem do painel, a Rotina, a revisão de arquivos, os atalhos locais e remotos, os projetos do T3, o OpenBot e a Biblioteca.
+A demonstração percorre a montagem do painel, a Rotina, a revisão de arquivos, os atalhos locais e remotos, os projetos do T3, o OpenBot e a Biblioteca. A partir de **2min11s**, veja como acompanhar o agente com o chat aberto e duas prévias em mosaico.
 
 ## Por dentro do QuotaDesk
 

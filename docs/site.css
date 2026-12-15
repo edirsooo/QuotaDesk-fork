@@ -78,3 +78,4 @@ dialog{max-width:100%;max-height:100%;padding:0;border:0;margin:auto;background:
 }
 #reproduzir{scroll-margin-block-start:max(12px,calc(50svh - 28vw))}
 #reproduzir.retrato{scroll-margin-block-start:max(12px,calc(50svh - min(37svh,80vw)))}
+#baixar-filme{display:inline-flex;align-items:center;min-height:44px;margin-top:8px;color:var(--blue);font-size:15px;font-weight:600;text-decoration:underline;text-underline-offset:.25em}
