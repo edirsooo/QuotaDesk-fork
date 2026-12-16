@@ -30,7 +30,7 @@ jobs:
         shell: bash
         env:
           NOME: ${{ matrix.nome }}
-          VERSAO: desktop-v0.11.0-beta.1
+          VERSAO: v20261216-0200
         run: |
           set -euo pipefail
           arquivo="$NOME.tar.gz"
@@ -81,10 +81,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $arquivo = 'QuotaDesk-20261215-0318.zip'
-          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261215-0318/$arquivo"
+          $arquivo = 'QuotaDesk-20261216-0200.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261216-0200/$arquivo"
           Invoke-WebRequest -Uri $url -OutFile $arquivo
-          if ((Get-FileHash $arquivo).Hash -ne 'c591cab5a2fa7d4d61aa122bbdec9720372f6cfa498e3bf50b33a0c6e818e4db') { throw 'ZIP divergente' }
+          if ((Get-FileHash $arquivo).Hash -ne 'e1fa11114140845c2465b6cb0fe45b10ee93800f87ad4c4e2fb12d269bb85c17') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
       - name: Desenhar exemplos com dados fictícios
         id: exemplos

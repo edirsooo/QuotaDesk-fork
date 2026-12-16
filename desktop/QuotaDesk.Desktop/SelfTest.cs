@@ -407,8 +407,11 @@ internal static class SelfTest
         // (the drawing checks further on start the screen and fail if this one touched it).
         _earlyRequest = Task.Factory.StartNew(App.RequestShow, CancellationToken.None, TaskCreationOptions.None, TaskScheduler.Default).Result;
         Check("instância: pedido que chega antes de a tela existir fica anotado", App.ShowPending && _earlyRequest is { IsCompleted: false });
-        Check("instância: caminho comprido do socket cai na pasta temporária",
-            SingleInstance.SocketPath(Path.Combine(folder, new string('x', 120))).StartsWith(Path.GetTempPath(), StringComparison.Ordinal));
+        var deep = Path.Combine(folder, new string('á', 120));
+        var deepPath = SingleInstance.SocketPath(deep);
+        Check("instância: socket curto e estável mesmo com TMPDIR comprido",
+            System.Text.Encoding.UTF8.GetByteCount(deepPath) <= 100 &&
+            deepPath == SingleInstance.SocketPath(deep) && deepPath != SingleInstance.SocketPath(deep + "2"));
     }
 
     private static Task<bool>? _earlyRequest;

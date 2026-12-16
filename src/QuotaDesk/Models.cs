@@ -378,10 +378,11 @@ internal sealed record CreditFigures(double Available, double? Allowance, double
     public bool AllowanceManual { get; init; }
     /// <summary>The usage is the last one known, not read together with this balance.</summary>
     public bool UsedUnconfirmed { get; init; }
-    public static string N(double n) => n.ToString(n % 1 == 0 || n >= 1000 ? "N0" : "N2", Pt);
+    public bool UsedMinimum { get; init; }
+    public static string N(double n) => n.ToString(n % 1 == 0 ? "N0" : "N2", Pt);
     public string AvailableLine => $"DISPONÍVEIS {N(Available)}";
     /// <summary>The card's line: with the allowance when the balance fits in it (bought extras can pass it).</summary>
     public string CardLine => AvailableLine + (Allowance is { } a && Available <= a ? $" DE {N(a)}" : "");
     /// <summary>Null when usage is unknown (no allowance or no counter).</summary>
-    public string? UsedLine => Used is { } u ? $"USADOS {(UsedEstimated || UsedUnconfirmed ? "~" : "")}{N(u)}" + (Allowance is { } a ? $" / {N(a)}" : "") + (UsedUnconfirmed ? " · A CONFIRMAR" : "") : null;
+    public string? UsedLine => Used is { } u ? $"USADOS {(UsedMinimum ? "≥" : UsedEstimated || UsedUnconfirmed ? "~" : "")}{N(u)}" + (Allowance is { } a ? $" / {N(a)}" : "") + (UsedUnconfirmed ? " · A CONFIRMAR" : "") : null;
 }

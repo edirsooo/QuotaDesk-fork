@@ -26,6 +26,19 @@ internal static class CreditProjectionChecks
         var inherited = Read(CreditHistory.Keep(new CreditBalanceFacts(650, Plan: "ultra"), read, half));
         Check("inherited usage is marked as not confirmed, with no pace", inherited is { Stale: false, Credits: { Available: 650, Used: 300, UsedUnconfirmed: true } } &&
             inherited.Windows is [{ UsedPercent: 30, Waiting: true }] && inherited.Windows[0].PaceDelta(half) is null && inherited.Note!.Contains("~300 (última leitura conhecida; não confirmado agora)") && !inherited.Note.Contains("histórico de transações"));
+        var wallet = read with { Available = 450.75, TotalPlan = 3000, Spent = 3200 };
+        var manual = cycle with { Allowance = 3000, BalanceIsCycleOnly = false };
+        var reconciled = Read(wallet, manual);
+        Check("Higgsfield: cached transaction total cannot exhaust an active plan with balance",
+            reconciled.Credits is { Used: 2549.25, UsedEstimated: true, UsedMinimum: false } &&
+            Math.Abs(reconciled.Windows.Single().UsedPercent - 84.975) < 0.00001 &&
+            reconciled.Credits.UsedLine!.Contains("2.549,25") && reconciled.Note!.Contains("3.200"));
+        var mixed = Read(wallet with { HasExtraCredits = true }, manual);
+        Check("Higgsfield: combined balance yields only a lower bound",
+            mixed.Credits is { Used: 2549.25, UsedMinimum: true } && mixed.Windows.Single().StartsAt is null &&
+            Read(wallet with { HasExtraCredits = true, Available = 3400 }, manual).Windows.Count == 0);
+        Check("Higgsfield: empty and full monthly balance", Read(wallet with { Available = 0 }).Credits!.Used == 3000 &&
+            Read(wallet with { Available = 3000 }).Credits!.Used == 0);
         var current = Read(read);
         Check("usage read now carries no such mark", current is { Credits.UsedUnconfirmed: false, Windows: [{ Waiting: false }] } && current.Windows[0].PaceDelta(half) is not null && !current.Note!.Contains("não confirmado"));
         Check("provider spent counter takes precedence over wallet", Read(new CreditBalanceFacts(1500, 1000, 300, HasExtraCredits: true)).Windows[0].UsedPercent == 30);

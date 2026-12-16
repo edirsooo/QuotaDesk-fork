@@ -2,7 +2,7 @@
 
 Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, a Biblioteca, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz o painel Moderno, avisos e histórico.
 
-[Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1)
+[Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-0200)
 
 [![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=5#filme)
 

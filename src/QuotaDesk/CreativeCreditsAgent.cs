@@ -188,10 +188,22 @@ internal static class CreditProjection
         // A provider's spent counter has priority. Never subtract top-ups from the subscription allowance.
         var estimated = f.Spent is null;
         double? spent = f.Spent;
-        if (spent is null && total is > 0 && settings.BalanceIsCycleOnly && !f.HasExtraCredits)
+        var (serviceStart, serviceEnd, rolled) = ServiceDates(f, now);
+        // Higgsfield's transactions cover the whole wallet, including bonus-funded work.
+        // Reconcile at projection time so saved readings also use the current balance.
+        var history = id == "higgsfield" && f.CycleSource is not null && f.Spent is not null && f.TotalPlan is > 0;
+        var minimum = history && f.HasExtraCredits;
+        if (history && !f.Unconfirmed && !rolled)
+        {
+            var net = Math.Round(f.TotalPlan!.Value - f.Available, 2);
+            spent = net < 0 || (minimum && net == 0) ? null : net;
+            estimated = minimum || spent != f.Spent;
+        }
+        else if (history && spent > total)
+            spent = null; // A previous cycle's wallet total is not a monthly usage reading.
+        else if (spent is null && total is > 0 && settings.BalanceIsCycleOnly && !f.HasExtraCredits)
             spent = Math.Max(0, total.Value - f.Available);
         var configured = settings.Period(now);
-        var (serviceStart, serviceEnd, rolled) = ServiceDates(f, now);
         var serviceEstimated = f.ResetEstimated || rolled || (f.ResetsAt is null && serviceEnd is not null);
         // A renewal typed in the dialog beats an estimate while it is still ahead; the service's start stays.
         var manualEnd = configured.End is { } typed && typed > now ? typed : (DateTimeOffset?)null;
@@ -228,22 +240,26 @@ internal static class CreditProjection
         if (end is { } e0) lines.Add($"Renovação: {D(e0)} ({renewSource})");
         if (rolled) lines.Add("Ciclo renovado pela estimativa: aguardando a nova recarga aparecer no serviço.");
         if (f.PlanRenewsAt is { } plan) lines.Add($"Plano renova em {plan.LocalDateTime.ToString("dd/MM/yyyy", pt)} (serviço; não é a renovação dos créditos)");
+        if (history && !old && estimated)
+            lines.Add($"Gasto líquido no histórico da carteira: {N(f.Spent!.Value)}. Pode incluir gastos fora da franquia.");
+        if (minimum && !old && spent is not null)
+            lines.Add("Com extras, franquia menos saldo indica o mínimo usado do plano.");
         if (f.HasExtraCredits) lines.Add("Há créditos extras ou avulsos: o saldo total não equivale à franquia.");
         if (!validCycle) lines.Add("Sem início e renovação do ciclo: a folga não é calculada.");
         if (expired) lines.Add("Ciclo encerrado: confirme as novas datas; o uso é preservado até lá.");
         if (beforeCycle) lines.Add("Leitura anterior ao ciclo configurado; aguardando saldo novo.");
-        if (spent is null && total is > 0) lines.Add("Uso desconhecido: confirme nas configurações que o saldo não inclui extras para estimar pelo saldo.");
+        if (spent is null && total is > 0 && !history) lines.Add("Uso desconhecido: confirme nas configurações que o saldo não inclui extras para estimar pelo saldo.");
         var note = string.Join("\n", lines);
         List<LimitWindow> windows = [];
         if (spent is { } consumed && total is > 0)
         {
             windows.Add(new LimitWindow(validCycle && end - start > TimeSpan.FromDays(35) ? "Ciclo" : "Mensal", Math.Clamp(consumed / total.Value * 100, 0, 100),
                 validCycle ? end : null, WindowKind.Monthly, manualDates || serviceEstimated,
-                validCycle ? null : "configure o ciclo da assinatura") { StartsAt = validCycle && !old ? start : null, Waiting = old });
+                validCycle ? null : "configure o ciclo da assinatura") { StartsAt = validCycle && !old && !minimum ? start : null, Waiting = old });
         }
         var source = CreditChoice.Kind(id) == CreditKind.ApiKey ? "API oficial · consulta da assinatura" : "MCP oficial · consulta de saldo";
         return new(CreditChoice.Name(id), windows, reading.At, Source: source, Stale: stale, Note: note)
-            { Credits = new CreditFigures(f.Available, total, spent, estimated) { AllowanceManual = total is not null && f.TotalPlan is not > 0, UsedUnconfirmed = old }, Plan = f.Plan, RenewsAt = validCycle ? end : null };
+            { Credits = new CreditFigures(f.Available, total, spent, estimated) { AllowanceManual = total is not null && f.TotalPlan is not > 0, UsedUnconfirmed = old, UsedMinimum = minimum && !old }, Plan = f.Plan, RenewsAt = validCycle ? end : null };
     }
 }
 

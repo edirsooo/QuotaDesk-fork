@@ -6,7 +6,7 @@ A [edição para Windows](../README.md) também inclui o Escritório com persona
 
 ## Escolha o pacote
 
-Baixe o arquivo e a soma correspondente em [Releases](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/desktop-v0.11.0-beta.1). Os pacotes já incluem o .NET.
+Baixe o arquivo e a soma correspondente em [Releases](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-0200). Os pacotes já incluem o .NET.
 
 | Sistema | Arquivo |
 | --- | --- |

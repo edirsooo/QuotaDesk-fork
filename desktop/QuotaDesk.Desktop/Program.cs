@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using AIUsageMonitor;
 using Avalonia;
 using Avalonia.Controls;
@@ -101,6 +102,11 @@ internal static class Program
         }
 
         // ---- the app itself
+        // A macOS menu-bar application has no terminal session to hang up.
+        // Keep normal Quit, SIGTERM and logout handling intact.
+        using var hangup = OperatingSystem.IsMacOS()
+            ? PosixSignalRegistration.Create(PosixSignal.SIGHUP, signal => signal.Cancel = true)
+            : null;
         SingleInstance? instance = null;
         if (home is null)
         {
@@ -126,6 +132,7 @@ internal static class Program
                 Hidden = Has("--oculto"), Tray = Has("--janela") ? false : Has("--bandeja") || Has("--flutuante") ? true : null,
                 Popup = Has("--flutuante"), SampleHome = home, SampleClock = clock
             };
+            if (OperatingSystem.IsMacOS()) MacDisplay.Prepare(App.Start.Hidden);
             return AppBuilder.Configure<App>()
                 .UsePlatformDetect()
                 .WithInterFont()

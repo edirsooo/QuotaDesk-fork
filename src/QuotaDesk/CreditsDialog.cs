@@ -406,7 +406,7 @@ internal sealed class CreditsDialog : DarkForm
             if (c.Used is { } used && c.Allowance is { } whole && whole > 0)
             {
                 percent = Math.Clamp(used / whole * 100, 0, 100);
-                usage = $"{percent:0}% usados no ciclo · {CreditFigures.N(used)} de {CreditFigures.N(whole)}" + (c.UsedUnconfirmed ? " (última leitura, não confirmado)" : c.UsedEstimated ? " (estimativa)" : "");
+                usage = $"{(c.UsedMinimum ? "Mínimo de " : "")}{percent:0}% usados no ciclo · {CreditFigures.N(used)} de {CreditFigures.N(whole)}" + (c.UsedUnconfirmed ? " (última leitura, não confirmado)" : c.UsedMinimum ? " (com extras)" : c.UsedEstimated ? " (estimativa)" : "");
             }
         }
         else

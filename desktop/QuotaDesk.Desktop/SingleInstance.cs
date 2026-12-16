@@ -50,9 +50,32 @@ internal sealed class SingleInstance : IDisposable
     internal static string SocketPath(string folder)
     {
         var path = Path.Combine(folder, "quotadesk-desktop.sock");
-        // A socket's path has a short limit (104 bytes on macOS, 108 on Linux): a deep home falls back to the temp folder.
-        return Encoding.UTF8.GetByteCount(path) <= 100 ? path : Path.Combine(Path.GetTempPath(), $"quotadesk-{Environment.UserName}.sock");
+        // macOS limits sockaddr_un to 104 bytes, including the terminator.
+        if (Encoding.UTF8.GetByteCount(path) <= 100) return path;
+        var id = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            Encoding.UTF8.GetBytes(Path.GetFullPath(folder))))[..20];
+        var name = ".qd-" + id + ".sock";
+        if (OperatingSystem.IsMacOS())
+        {
+            // The per-user Darwin directory is independent of the launching shell's TMPDIR.
+            var buffer = new byte[1024];
+            var count = (int)ConfStr(65537, buffer, (nuint)buffer.Length);
+            if (count > 1 && count <= buffer.Length)
+            {
+                var local = Path.Combine(Encoding.UTF8.GetString(buffer, 0, count - 1), name);
+                if (Encoding.UTF8.GetByteCount(local) <= 100) return local;
+            }
+        }
+        if (OperatingSystem.IsLinux()) return "\0qd-" + id;
+        var temp = Path.Combine(Path.GetTempPath(), name);
+        if (Encoding.UTF8.GetByteCount(temp) <= 100) return temp;
+        // TMPDIR itself can be a long directory (test runs, sandboxed apps).
+        var user = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Path.Combine(user, name);
     }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "confstr")]
+    private static extern nuint ConfStr(int key, [System.Runtime.InteropServices.Out] byte[] value, nuint size);
 
     internal static string LockPath(string folder) => Path.Combine(folder, "quotadesk-desktop.lock");
 
