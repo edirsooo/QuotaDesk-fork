@@ -45,6 +45,7 @@ jobs:
             macOS)
               app=$(find extraido -name QuotaDesk.app -type d -print -quit)
               codesign --verify --deep --strict "$app"
+              test -x "$app/Contents/MacOS/QuotaDeskCentral"
               test -x "$app/Contents/Helpers/Electron.app/Contents/MacOS/Electron"
               central="$app/Contents/Resources/central"
               exe="$app/Contents/MacOS/QuotaDesk"

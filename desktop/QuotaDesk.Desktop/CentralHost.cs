@@ -62,13 +62,13 @@ internal sealed class CentralHost
         var root = Path.GetDirectoryName(Environment.ProcessPath!)!;
         var mac = OperatingSystem.IsMacOS();
         var folder = Path.Combine(root, mac ? "../Resources/central" : "central");
-        var exe = Path.Combine(root, mac ? "../Helpers/Electron.app/Contents/MacOS/Electron" : "runtime/electron");
+        var exe = Path.Combine(root, mac ? "QuotaDeskCentral" : "runtime/electron");
         var info = new ProcessStartInfo(Path.GetFullPath(exe))
         {
             UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true,
             WorkingDirectory = Path.GetFullPath(folder)
         };
-        info.ArgumentList.Add(info.WorkingDirectory);
+        if (!mac) info.ArgumentList.Add(info.WorkingDirectory);
         foreach (var key in new[] { "NODE_OPTIONS", "NODE_PATH", "ELECTRON_RUN_AS_NODE", "ELECTRON_NO_SANDBOX" })
             info.Environment.Remove(key);
         try

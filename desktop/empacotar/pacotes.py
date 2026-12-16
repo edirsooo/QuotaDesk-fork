@@ -80,6 +80,10 @@ def central(work, dest, rid):
     for item in ('t3/workspace.js', 't3/live-view.js', 'habblaud/office.js'):
         copy(ICON.parent / item, ui / Path(item).name)
     if macos:
+        launcher = dest / 'QuotaDeskCentral'
+        run('xcrun', 'clang', '-arch', 'arm64' if rid == 'osx-arm64' else 'x86_64',
+            '-mmacosx-version-min=14.0', '-Os', '-Wall', '-Werror', HERE / 'macos' / 'central.c', '-o', launcher)
+        run('codesign', '--force', '--sign', '-', '--timestamp=none', launcher)
         loc = work / ('electron-' + rid)
         run('ditto', '-xk', archive, loc)
         helpers = dest.parent / 'Helpers'
