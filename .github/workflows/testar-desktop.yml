@@ -16,13 +16,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-24.04
-            nome: quotadesk-0.11.0-linux-x64
+            nome: quotadesk-0.12.0-linux-x64
           - os: ubuntu-24.04-arm
-            nome: quotadesk-0.11.0-linux-arm64
+            nome: quotadesk-0.12.0-linux-arm64
           - os: macos-15
-            nome: QuotaDesk-0.11.0-macos-arm64
+            nome: QuotaDesk-0.12.0-macos-arm64
           - os: macos-15-intel
-            nome: QuotaDesk-0.11.0-macos-x64
+            nome: QuotaDesk-0.12.0-macos-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         env:
           NOME: ${{ matrix.nome }}
-          VERSAO: v20261216-0200
+          VERSAO: v20261216-1315
         run: |
           set -euo pipefail
           arquivo="$NOME.tar.gz"
@@ -45,10 +45,19 @@ jobs:
             macOS)
               app=$(find extraido -name QuotaDesk.app -type d -print -quit)
               codesign --verify --deep --strict "$app"
+              test -x "$app/Contents/Helpers/Electron.app/Contents/MacOS/Electron"
+              central="$app/Contents/Resources/central"
               exe="$app/Contents/MacOS/QuotaDesk"
               ;;
-            Linux) exe="extraido/$NOME/app/QuotaDesk" ;;
+            Linux)
+              test -x "extraido/$NOME/app/runtime/electron"
+              central="extraido/$NOME/app/central"
+              exe="extraido/$NOME/app/QuotaDesk"
+              ;;
           esac
+          for script in main.cjs policy.cjs preload.cjs ui.js workspace.js live-view.js office.js; do
+            node --check "$central/$script"
+          done
           curl --retry 3 -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/desktop/testar.py" -o testar.py
           base=$(mktemp -d)
           export HOME="$base" TMPDIR="$base/"
@@ -81,10 +90,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $arquivo = 'QuotaDesk-20261216-0200.zip'
-          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261216-0200/$arquivo"
+          $arquivo = 'QuotaDesk-20261216-1315.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261216-1315/$arquivo"
           Invoke-WebRequest -Uri $url -OutFile $arquivo
-          if ((Get-FileHash $arquivo).Hash -ne 'e1fa11114140845c2465b6cb0fe45b10ee93800f87ad4c4e2fb12d269bb85c17') { throw 'ZIP divergente' }
+          if ((Get-FileHash $arquivo).Hash -ne '1cab54df87dd5de7b219f94e1a3d2ed541cb00d02213a88f40e98de6dd2beab3') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
       - name: Desenhar exemplos com dados fictícios
         id: exemplos

@@ -764,7 +764,7 @@ internal static class SelfTest
         finally { KitWindow.UsableHeightOverride = null; }
 
         var status = new ClaudeConnect.Status(ClaudeConnect.State.NotConnected, "/x/settings.json", "/x/s.sh");
-        seam.FitsShortScreen("Conectar o Claude Code", () => new ConnectWindow(() => status, () => new(true, ""), () => new(true, "")), 480);
+        seam.FitsShortScreen("Conectar o Claude Code", () => new ConnectWindow(() => status, () => new(true, ""), () => new(true, "")), 400);
 
         var ui = Environment.CurrentManagedThreadId;
         int ran = -1, undone = -1;

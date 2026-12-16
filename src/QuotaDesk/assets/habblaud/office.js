@@ -62,6 +62,52 @@ SOFTWARE.
     };
   }
 
+  // OpenBot contributes only to this local view. The server never receives
+  // identities or status, and there are no synthetic approvals or conversations.
+  let botFeed, expiry;
+  function currentBots(feed) {
+    const now = Date.now();
+    if (feed?.version !== 1 || !Number.isSafeInteger(feed.at) || feed.at < now - 45000 ||
+        feed.at > now + 5000 || !Array.isArray(feed.agents) || feed.agents.length > 64) return [];
+    const ids = new Set();
+    return feed.agents.filter(a => {
+      if (!a || typeof a.id !== 'string' || !/^[a-f0-9]{16}$/.test(a.id) || ids.has(a.id) ||
+          !['working','waiting','idle'].includes(a.state) || !Number.isSafeInteger(a.started) ||
+          a.started <= 0 || a.started > feed.at ||
+          !['claude','antigravity','codex','other'].includes(a.provider)) return false;
+      ids.add(a.id);
+      return true;
+    });
+  }
+  function addBots(raw, rooms, accounts, agents, badges) {
+    const bots = currentBots(botFeed);
+    if (!bots.length) return;
+    const roomId = 'quotadesk:openbot';
+    rooms.push({ id: roomId, name: 'OpenBot', path: '', createdAt: raw.meta.startedAt,
+      slot: rooms.reduce((n, r) => Math.max(n, r.slot + 1), 0), seed: code(roomId) });
+    for (const bot of bots) {
+      const id = roomId + ':' + bot.id;
+      const account = roomId + ':' + bot.provider;
+      const label = tools[bot.provider] || 'Agente';
+      const provider = bot.provider === 'other' ? undefined : bot.provider;
+      const seed = code(id);
+      let group = accounts.find(x => x.id === account);
+      if (!group) {
+        group = { id: account, name: 'OpenBot · ' + label, provider, short: 'OB',
+          color: '#cda0ff', sessions: 0, configDir: '', usageStatus: 'disabled' };
+        accounts.push(group);
+        badges.set(account, 'OpenBot');
+      }
+      group.sessions++;
+      agents.push({ id, roomId, account, provider, seed, look: seed % 2 ? 'm' : 'f',
+        kind: 'main', name: label + ' ' + bot.id.slice(-5).toUpperCase(), role: 'OpenBot',
+        title: 'OpenBot · ' + label, status: bot.state, startedAt: bot.started,
+        statusSince: bot.started, lastEventAt: bot.started, sessionId: '', recent: [], tasks: [],
+        ...(bot.state === 'waiting' ? { waitingFor: 'Aguardando no OpenBot' } : {}),
+        stats: { toolCalls: 0, tokensIn: 0, tokensOut: 0, subagents: 0 } });
+    }
+  }
+
   // Session IDs are scoped by provider. A T3 child is still a child if Habblaud saw an independent rollout.
   function view(raw, active) {
     const accounts = raw.accounts.map(a => ({ ...a, name: source(a).name || a.name }));
@@ -137,6 +183,7 @@ SOFTWARE.
       const styles = look === 'f' ? ['long', 'bob', 'ponytail', 'bun', 'wavy'] : ['short', 'side_part', 'spiky', 'curly', 'buzz'];
       a.parts = { hairStyle: styles[(a.seed >>> 0) % styles.length] };
     }
+    addBots(raw, rooms, accounts, agents, badges);
     return { snap: { ...raw, rooms, accounts, agents }, badges };
   }
 
@@ -181,12 +228,23 @@ SOFTWARE.
     afterPaint();
     return result;
   }
-  function update(items, palette) {
+  function update(items, palette, feed) {
     if (location.origin !== origin || location.pathname !== '/') return;
     const target = window.habblaud?.store;
     if (!target || target.mock || target.replaying || !target.snapshot || target.snapshot.meta?.demo ||
         typeof target.setSnapshot !== 'function' || typeof target.agent !== 'function') return;
-    const next = JSON.stringify(items);
+    const bots = currentBots(feed);
+    if (feed?.at !== botFeed?.at && typeof setTimeout === 'function') {
+      clearTimeout(expiry);
+      if (bots.length) expiry = setTimeout(() => {
+        botFeed = null;
+        signature = null;
+        if (!store.replaying && store === window.habblaud?.store && raw && !store.snapshot?.meta?.demo)
+          render(raw);
+      }, Math.max(1, feed.at + 45001 - Date.now()));
+    }
+    botFeed = bots.length ? feed : null;
+    const next = JSON.stringify([items, bots]);
     if (store !== target) {
       store = target;
       raw = store.snapshot;

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <link rel="stylesheet" href="style.css">
+  <title>Central · QuotaDesk</title>
+  <script src="ui.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="logo" viewBox="0 0 32 32">
+      <rect x="1" y="1" width="30" height="30" rx="8" fill="#0a101b" stroke="#9ba9c0" stroke-width="1.5"/>
+      <rect x="6" y="6" width="5" height="20" rx="1.5" fill="#5eb4ff"/>
+      <rect x="13.5" y="6" width="5" height="20" rx="1.5" fill="#ff9346"/>
+      <rect x="21" y="6" width="5" height="20" rx="1.5" fill="#38d89e"/>
+    </symbol>
+    <symbol id="add" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M3 4h5v16H3zM11 4v16M14 5l4-1 4 15-4 1z"/></symbol>
+    <symbol id="live" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="15" rx="3"/><path d="M9 22h6M10 8l5 3.5-5 3.5z"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M10 2h4l.6 2.8 2.3 1.3 2.6-.8 2 3.5-2 2v2.4l2 2-2 3.5-2.6-.8-2.3 1.3L14 22h-4l-.6-2.8-2.3-1.3-2.6.8-2-3.5 2-2v-2.4l-2-2 2-3.5 2.6.8 2.3-1.3z"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+    <symbol id="next" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="reload" viewBox="0 0 24 24"><path d="M20 5v6h-6m6-1a8.5 8.5 0 1 0 0 5"/></symbol>
+    <symbol id="out" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M10 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-6"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+    <symbol id="edit" viewBox="0 0 24 24"><path d="m4 15 12-12 5 5L9 20l-6 1zM13 6l5 5"/></symbol>
+    <symbol id="find" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M3 14h18M12 14v7"/></symbol>
+  </svg>
+  <header>
+    <div class="bar">
+      <button id="home" title="Biblioteca de links" aria-label="Biblioteca de links"><svg><use href="#logo"/></svg><span>QuotaDesk</span></button>
+      <nav id="dock" aria-label="Atalhos"></nav>
+      <button data-icon="add" id="create" title="Adicionar atalho"></button>
+      <div class="tools">
+        <button data-icon="book" id="library" title="Biblioteca"></button>
+        <button data-icon="live" id="live" title="Abrir Live View do T3"><span>Live View</span></button>
+        <button data-icon="gear" id="prefs" title="Configurações"></button>
+      </div>
+    </div>
+    <div class="bar lower">
+      <nav id="tabs" aria-label="Abas abertas"></nav>
+      <button data-icon="add" id="newtab" title="Abrir link em nova aba"></button>
+      <div class="tools">
+        <button data-icon="back" id="back" title="Voltar"></button>
+        <button data-icon="next" id="forward" title="Avançar"></button>
+        <button data-icon="reload" id="reload" title="Recarregar página"></button>
+        <button data-icon="out" id="external" title="Abrir no navegador do sistema"></button>
+      </div>
+    </div>
+    <form id="address" hidden>
+      <input type="url" id="location" autocomplete="off" aria-label="Endereço da página" placeholder="https://" spellcheck="false" required>
+      <button data-icon="next" title="Ir para o endereço"></button>
+    </form>
+  </header>
+  <main id="stage">
+    <section id="shelf" hidden>
+      <div class="wrap">
+        <div class="headline"><h1>Biblioteca</h1><button class="primary" id="addlink" data-icon="add">Adicionar link</button></div>
+        <label class="search"><svg><use href="#find"/></svg><input id="filter" placeholder="Buscar por nome ou domínio" aria-label="Buscar por nome ou domínio" type="search" autocomplete="off"></label>
+        <div id="results"></div>
+        <button id="return" hidden data-icon="back">Voltar à aba ativa</button>
+      </div>
+    </section>
+    <section id="failure" hidden>
+      <h2>Não foi possível abrir a página</h2>
+      <p id="error"></p>
+      <button class="primary" id="retry">Tentar novamente</button>
+    </section>
+  </main>
+  <footer>
+    <div class="tools">
+      <button data-icon="down" id="collapse" title="Recolher cartões"></button>
+      <button data-icon="reload" id="refresh" title="Atualizar leituras"></button>
+      <button data-icon="grid" id="customize" title="Personalizar cartões"></button>
+    </div>
+    <div id="cards"></div>
+  </footer>
+  <dialog aria-labelledby="title">
+    <div class="headline"><h2 id="title"></h2><button id="dismiss" data-icon="x" title="Fechar"></button></div>
+    <section id="options" hidden>
+      <div class="settings">
+        <button id="shortcuts">Abas e atalhos</button>
+        <button id="appearance">Cartões</button>
+        <button id="panel" data-icon="out">Painel nativo</button>
+      </div>
+      <div id="rows"></div>
+      <button id="another" class="primary" data-icon="add">Adicionar atalho</button>
+    </section>
+    <form id="editor" hidden>
+      <label>Endereço<input name="url" type="url" placeholder="https://" required autocomplete="off" spellcheck="false"></label>
+      <p>Aceita HTTPS ou HTTP local em localhost e 127.0.0.1.</p>
+      <fieldset id="details">
+        <label>Nome opcional<input name="name" maxlength="48" placeholder="Usar o domínio"></label>
+        <label><input type="checkbox" name="t3"> Ambiente T3 com Live View</label>
+        <label>Grupo<select name="group"><option value="ia">IA</option><option value="other">Criativos e outros</option></select></label>
+      </fieldset>
+      <div class="actions"><button id="remove" class="danger" type="button">Remover</button><button type="button" id="cancel">Cancelar</button><button id="save" class="primary">Salvar</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

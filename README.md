@@ -1,8 +1,8 @@
 # QuotaDesk
 
-Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, a Biblioteca, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz o painel Moderno, avisos e histórico.
+Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, a Biblioteca, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz a Central com abas e Live View, o painel Moderno, avisos e histórico.
 
-[Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-0200)
+[Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-1315)
 
 [![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=5#filme)
 
@@ -25,7 +25,7 @@ No Windows, escolha o visual que combina com o seu jeito de trabalhar. Clique em
 
 [![Painel da versão beta capturado no macOS](docs/assets/desktop.webp)](docs/assets/desktop.webp)
 
-Consulte [os recursos e os requisitos da beta](desktop/README.md). A Central, o Escritório e a integração com o Habblaud estão disponíveis na edição para Windows.
+Consulte [os recursos e os requisitos da beta](desktop/README.md). Use **Abrir Central** no menu do painel. A [sala OpenBot](src/QuotaDesk/integrations/OpenBot.md) é opcional e exige configuração local.
 
 </details>
 

@@ -91,6 +91,9 @@ internal sealed class PanelWindow : Window
         refresh.Click += (_, _) => Command?.Invoke("refresh");
         var connect = new MenuItem { Header = "Conectar o Claude Code…" };
         connect.Click += (_, _) => Command?.Invoke("connect");
+        var central = new MenuItem { Header = "Abrir Central" };
+        central.Click += (_, _) => Command?.Invoke("central");
+        _menu.Items.Add(central);
         _menu.Items.Add(refresh);
         _menu.Items.Add(connect);
 

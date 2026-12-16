@@ -12,7 +12,7 @@
     <RootNamespace>QuotaDesk.Desktop</RootNamespace>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>0.11.0</Version>
+    <Version>0.12.0</Version>
     <Product>QuotaDesk</Product>
     <Description>QuotaDesk - Local AI Quota &amp; Activity Monitor</Description>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>

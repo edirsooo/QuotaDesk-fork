@@ -45,6 +45,7 @@ internal sealed class TrayHost : IDisposable
     {
         _menu.Items.Clear();
         _menu.Items.Add(Item("Abrir painel", "open"));
+        _menu.Items.Add(Item("Abrir Central", "central"));
         _menu.Items.Add(Item("Atualizar agora", "refresh"));
         _menu.Items.Add(new NativeMenuItemSeparator());
         _menu.Items.Add(Item("Conectar o Claude Code…", "connect"));

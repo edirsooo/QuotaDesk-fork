@@ -37,7 +37,7 @@ internal static class HabblaudOffice
             session = a.Session, parentSession = a.ParentSession, provider = a.Provider, state = a.State, started = a.Started
         });
         return "(()=>{try{if(window===top && location.origin===" + JsonSerializer.Serialize(origin.GetLeftPart(UriPartial.Authority))
-            + " && location.pathname==='/')window[Symbol.for('quotadesk.office')]?.(" + JsonSerializer.Serialize(items) + "," + CentralSkin.PaletteJson()
+            + " && location.pathname==='/')window[Symbol.for('quotadesk.office')]?.(" + JsonSerializer.Serialize(items) + "," + CentralSkin.PaletteJson() + "," + OpenBotActivity.Read()
             + ")}catch{}return " + HabblaudNotices.ReadBoth + "})()";
     }
 }

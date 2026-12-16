@@ -38,6 +38,7 @@ que o app não apaga. Elas podem conter ajustes e chaves antigas: não envie a n
 conferir que o Claude Code está normal, mova só as cópias para o Lixo (não o settings.json).
 Se usa CLAUDE_CONFIG_DIR, elas estão nessa pasta.
 
-O que ainda não tem: Escritório com personagens, Criativos, Rotina, Limpeza e Central.
+Abra o menu do QuotaDesk e escolha Abrir Central. A janela usa Electron e só abre os sites que você selecionar. Configure o endereço do T3 e faça o pareamento nesse dispositivo. Habblaud e T3 dependem dos respectivos serviços. A sala do OpenBot requer o coletor opcional.
+A edição Windows também tem Escritório, Criativos, Rotina e Limpeza.
 
 Consulte as licenças no pacote. Os demais serviços e marcas pertencem aos respectivos titulares.

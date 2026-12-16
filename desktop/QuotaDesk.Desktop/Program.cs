@@ -16,6 +16,7 @@ internal static class Program
         QuotaDesk (macOS e Linux, edição de teste)
 
           QuotaDesk                       abre o app (ícone na bandeja / barra de menus e o painel)
+          QuotaDesk --central             abre a Central junto com o painel na inicialização
           QuotaDesk --oculto              abre sem mostrar o painel (é o que o início automático usa)
           QuotaDesk --janela              abre como janela comum, sem procurar bandeja
           QuotaDesk --bandeja             usa a bandeja sem conferir se o ambiente tem uma
@@ -129,7 +130,7 @@ internal static class Program
         {
             App.Start = new StartOptions
             {
-                Hidden = Has("--oculto"), Tray = Has("--janela") ? false : Has("--bandeja") || Has("--flutuante") ? true : null,
+                Hidden = Has("--oculto"), Central = Has("--central"), Tray = Has("--janela") ? false : Has("--bandeja") || Has("--flutuante") ? true : null,
                 Popup = Has("--flutuante"), SampleHome = home, SampleClock = clock
             };
             if (OperatingSystem.IsMacOS()) MacDisplay.Prepare(App.Start.Hidden);

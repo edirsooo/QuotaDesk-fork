@@ -1,5 +1,6 @@
 """Empacota as compilações oficiais do .NET com permissões e licenças. Python 3.9+."""
 import argparse
+import urllib.request
 import hashlib
 import json
 import os
@@ -53,6 +54,47 @@ def add_licenses(target, source, rid):
             copy(native / doc, target / (library + "-" + doc))
 
 
+
+# Exact upstream archives. Only the application, its dependencies and their licenses ship.
+ELECTRON = {
+    'darwin-arm64':'6ccded869a1211225ae94258a0988429fe02aedbdafd979e09fb91c9445a01b3',
+    'darwin-x64':'1c1610dd4f2176690ad8b89a4db62f1beef155c05db372bd5c5c4493f5bc3091',
+    'linux-arm64':'34f0aa414768e9703a00dc64fcd9e318ed4a65fa182e4ccac5e6b2e86c1121a8',
+    'linux-x64':'12d485d751fd7b301898d7186704f8826e639d9d246be12edc7f3bb0090e768d'
+}
+
+
+def central(work, dest, rid):
+    target = rid.replace('osx-', 'darwin-')
+    macos = target.startswith('darwin-')
+    name = f'electron-v45.7.0-{target}.zip'
+    archive = Path(os.environ.get('QD_ELECTRON_CACHE', work)) / name
+    if not archive.exists():
+        urllib.request.urlretrieve('https://github.com/electron/electron/releases/download/v45.7.0/' + name, archive)
+    if sha(archive.read_bytes()) != ELECTRON[target]:
+        raise ValueError('Distribuição Electron divergente')
+    resources = dest.parent / 'Resources' if macos else dest
+    ui = resources / 'central'
+    for item in ('main.cjs', 'policy.cjs', 'preload.cjs', 'style.css', 'ui.js', 'index.html', 'live.html', 'package.json'):
+        copy(DESKTOP / 'central' / item, ui / item)
+    for item in ('t3/workspace.js', 't3/live-view.js', 'habblaud/office.js'):
+        copy(ICON.parent / item, ui / Path(item).name)
+    if macos:
+        loc = work / ('electron-' + rid)
+        run('ditto', '-xk', archive, loc)
+        helpers = dest.parent / 'Helpers'
+        helpers.mkdir()
+        runtime = helpers / 'Electron.app'
+        (loc / 'Electron.app').rename(runtime)
+        run('codesign','--force','--deep','--sign','-','--timestamp=none',runtime)
+        for doc in ('LICENSE','LICENSES.chromium.html'):
+            copy(loc / doc, resources / 'licencas' / ('Electron-' + doc))
+    else:
+        run('unzip','-qo',archive,'-d',dest / 'runtime')
+        for binary in ('electron','chrome_crashpad_handler'):
+            (dest / 'runtime' / binary).chmod(0o755)
+
+
 def mac(root, dest, icon):
     bundle = root / "QuotaDesk.app"
     contents = bundle / "Contents"
@@ -88,7 +130,12 @@ def plain(info):
     info.uid = info.gid = info.mtime = 0
     info.uname = info.gname = ""
     info.pax_headers.clear()
-    if info.isdir():
+    if info.issym():
+        import posixpath
+        if info.linkname.startswith('/') or not posixpath.normpath(posixpath.join(posixpath.dirname(info.name), info.linkname)).startswith('QuotaDesk.app/Contents/Helpers/'):
+            raise ValueError(info.name)
+        info.mode = 0o777
+    elif info.isdir():
         info.mode = 0o755
     elif info.isfile():
         info.mode = 0o755 if info.mode & 0o111 else 0o644
@@ -116,6 +163,7 @@ def package(work, out, rid):
     build = work / "build" / "bin" / "QuotaDesk.Desktop" / ("release_" + rid)
     add_licenses(root / "QuotaDesk.app/Contents/Resources/licencas" if is_mac else dest / "licencas", build, rid)
     copy(HERE / ("macos" if is_mac else "linux") / "LEIA-ME.txt", root / "LEIA-ME.txt")
+    central(work, dest, rid)
     if is_mac:
         icns = work / "QuotaDesk.icns"
         if not icns.exists():

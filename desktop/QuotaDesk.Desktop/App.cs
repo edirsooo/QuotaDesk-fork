@@ -13,6 +13,7 @@ namespace QuotaDesk.Desktop;
 internal sealed record StartOptions
 {
     /// <summary>"--oculto": started by the system at login, so the panel stays put away.</summary>
+    public bool Central { get; init; }
     public bool Hidden { get; init; }
     /// <summary>"--bandeja" / "--janela": skips the look at the desktop and takes this answer.</summary>
     public bool? Tray { get; init; }
@@ -41,6 +42,7 @@ internal sealed class App : Application
     private ConnectWindow? _connect;
     private ModuleHost? _host;
     private volatile bool _leaving;
+    private readonly CentralHost _central = new();
     private bool _revealed, _hidden, _watchTray;
     private Loaded? _arrived;
     private IReadOnlyList<Module>? _modules;
@@ -143,7 +145,7 @@ internal sealed class App : Application
 
     private void SyncVisible()
     {
-        if (_window is { } window) _board?.SetVisible(window.IsVisible && window.WindowState != WindowState.Minimized);
+        if (_window is { } window) _board?.SetVisible(_central.Active || (window.IsVisible && window.WindowState != WindowState.Minimized));
     }
 
     /// <summary>The panel before the first reading: the tools' cards, saying that they are being read.</summary>
@@ -202,6 +204,7 @@ internal sealed class App : Application
         SyncVisible();
         foreach (var what in _early.ToArray()) OnCommand(what);
         _early.Clear();
+        if (Start?.Central == true && !sample) OnCommand("central");
     }
 
     /// <summary>The panel on screen as the start asked, once: when the reading arrives, or before it if that takes long.</summary>
@@ -338,6 +341,7 @@ internal sealed class App : Application
     {
         if (_leaving || _window is null) return;
         _window.View.Model = Modules.Dress(model);
+        if (_central.Active) _central.Send(CentralHost.Cards(_window.View.Model));
         _tray?.Update(model);
     }
 
@@ -394,6 +398,11 @@ internal sealed class App : Application
         if (Modules.TryHandle(what)) return;
         switch (what)
         {
+            case "central":
+                if (Start?.IsSample == true) break;
+                _central.Open(OnCommand, SyncVisible);
+                if (_board is not null) Apply(_board.Current);
+                break;
             case "open": _window?.Present(); break;
             case "toggle": _window?.Toggle(); break;
             case "refresh": _board?.RefreshNow(); break;
@@ -441,6 +450,7 @@ internal sealed class App : Application
     {
         if (_leaving) return;
         _leaving = true;
+        _central.Stop();
         RefuseAsked();
         if (_host is not null) Modules.Stop(_modules);
         // The last click (a setting, the start with the system), or what a window saves as it closes, may still be on

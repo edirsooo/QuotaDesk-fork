@@ -125,7 +125,7 @@ internal sealed partial class CentralForm
             ClientSize = new Size(680, 440);
             MinimumSize = new Size(360, 240);
             BackColor = Color.FromArgb(20, 24, 32);
-            _label.Items.AddRange(["Agente", "Codex", "Claude Code", "Antigravity · Neon"]);
+            _label.Items.AddRange(["Automático · agente ou sessão do T3", "Codex", "Claude Code", "Antigravity · Neon"]);
             _label.SelectedIndex = 0;
             _picture.DoubleClick += (_, _) => ToggleFullScreen();
             ActionButton("Tela cheia · F11", ToggleFullScreen);
@@ -177,7 +177,7 @@ internal sealed partial class CentralForm
             {
                 if (_central.IsDisposed || _central.FindPage(Tab.Id) != Tab) { Close(); return; }
                 if (WindowState == FormWindowState.Minimized || Trusted(out var origin) is not { } core) return;
-                var js = $"({Script})({JsonSerializer.Serialize(origin)},{JsonSerializer.Serialize(_key)},{JsonSerializer.Serialize(_label.Text)},{(FullScreen ? 1600 : 960)})";
+                var js = $"({Script})({JsonSerializer.Serialize(origin)},{JsonSerializer.Serialize(_key)},{JsonSerializer.Serialize(_label.SelectedIndex > 0 ? _label.Text : string.Empty)},{(FullScreen ? 1600 : 960)})";
                 var result = await core.ExecuteScriptAsync(js);
                 if (IsDisposed || result.Length > 3000000 || Trusted(out var current) != core || current != origin) return;
                 using var doc = JsonDocument.Parse(result);

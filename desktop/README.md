@@ -1,19 +1,29 @@
 # QuotaDesk para macOS e Linux
 
-A edição beta 0.11.0 leva o **painel Moderno** à barra de menus do Mac e à bandeja do Linux. Acompanhe as cotas do Codex, Claude Code e Antigravity, veja o tempo até a renovação e consulte o histórico. O cartão Computador mostra CPU, memória e disco. No Linux, a leitura de GPU e temperatura depende dos sensores disponíveis.
+A edição beta 0.12.0 leva o **painel Moderno** à barra de menus do Mac e à bandeja do Linux. Acompanhe as cotas do Codex, Claude Code e Antigravity, veja o tempo até a renovação e consulte o histórico. O cartão Computador mostra CPU, memória e disco. No Linux, a leitura de GPU e temperatura depende dos sensores disponíveis.
 
-A [edição para Windows](../README.md) também inclui o Escritório com personagens, a Central, o Habblaud, os cartões Criativos e Rotina e as ferramentas de limpeza. Esses recursos ficam fora desta beta.
+A [edição para Windows](../README.md) também inclui o Escritório com personagens, os cartões Criativos e Rotina e as ferramentas de limpeza. Esses recursos ficam fora desta beta.
+
+## Central
+
+Escolha **Abrir Central** no menu da bandeja ou do painel. A Central inclui o navegador Electron, atalhos por grupo, abas reordenáveis, biblioteca de links e cartões de consumo. O perfil do navegador é local e independente dos outros navegadores. Entre nas contas neste computador. Atalhos ficam no perfil do usuário, por isso salve apenas endereços sem credenciais.
+
+O T3 Code e o Habblaud são serviços independentes. Configure o T3 no endereço local ou HTTPS da sua instalação. Ao criar outro atalho do T3, marque a opção de ambiente T3. Faça o pareamento diretamente na página. Para acompanhar uma tarefa, abra a prévia no T3 e escolha **Live View**. Cada ponteiro usa a posição informada pela prévia e tem identificação por sessão quando o provedor não expõe o agente. O botão de organização permite posicionar a prévia sobre o chat.
+
+Consulte a [integração do OpenBot](../src/QuotaDesk/integrations/OpenBot.md) e o [Habblaud avulso](../src/QuotaDesk/integrations/avulso/README.md). A coleta é opcional e precisa ser configurada na sua máquina.
+
+No Linux, a Central exige também as bibliotecas gráficas do Chromium e suporte ao sandbox por namespaces de usuário. Se o sistema restringir esse recurso, o painel continua disponível. Mantenha o sandbox habilitado.
 
 ## Escolha o pacote
 
-Baixe o arquivo e a soma correspondente em [Releases](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-0200). Os pacotes já incluem o .NET.
+Baixe o arquivo e a soma correspondente em [Releases](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-1315). Os pacotes já incluem o .NET.
 
 | Sistema | Arquivo |
 | --- | --- |
-| macOS 14 ou posterior, chip Apple | `QuotaDesk-0.11.0-macos-arm64.tar.gz` |
-| macOS 14 ou posterior, Intel | `QuotaDesk-0.11.0-macos-x64.tar.gz` |
-| Linux x86_64 | `quotadesk-0.11.0-linux-x64.tar.gz` |
-| Linux aarch64 | `quotadesk-0.11.0-linux-arm64.tar.gz` |
+| macOS 14 ou posterior, chip Apple | `QuotaDesk-0.12.0-macos-arm64.tar.gz` |
+| macOS 14 ou posterior, Intel | `QuotaDesk-0.12.0-macos-x64.tar.gz` |
+| Linux x86_64 | `quotadesk-0.12.0-linux-x64.tar.gz` |
+| Linux aarch64 | `quotadesk-0.12.0-linux-arm64.tar.gz` |
 
 Confira a arquitetura com `uname -m` e a integridade com `shasum -a 256 nome-do-arquivo` no Mac ou `sha256sum nome-do-arquivo` no Linux. Compare o resultado com [SHA256SUMS](SHA256SUMS) antes de extrair.
 
@@ -28,8 +38,8 @@ A assinatura é local, *ad hoc*. A beta não tem certificado Developer ID nem no
 O app usa glibc, ICU, Fontconfig, libX11, libICE e libSM. Em uma sessão Wayland, precisa do XWayland. O exemplo abaixo é para x86_64. Em aarch64, troque `x64` por `arm64`.
 
 ```sh
-tar -xzf quotadesk-0.11.0-linux-x64.tar.gz
-cd quotadesk-0.11.0-linux-x64
+tar -xzf quotadesk-0.12.0-linux-x64.tar.gz
+cd quotadesk-0.12.0-linux-x64
 sh instalar.sh
 ```
 
