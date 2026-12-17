@@ -162,6 +162,107 @@ internal sealed class MacMonitor : IDisposable
         echo @@TEMP; /usr/bin/python3 -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); io=ctypes.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit'); cf.CFNumberCreate.restype=ctypes.c_void_p; cf.CFNumberCreate.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; cf.CFDictionaryCreate.restype=ctypes.c_void_p; cf.CFDictionaryCreate.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_void_p),ctypes.POINTER(ctypes.c_void_p),ctypes.c_long,ctypes.c_void_p,ctypes.c_void_p]; cf.CFArrayGetCount.restype=ctypes.c_long; cf.CFArrayGetCount.argtypes=[ctypes.c_void_p]; cf.CFArrayGetValueAtIndex.restype=ctypes.c_void_p; cf.CFArrayGetValueAtIndex.argtypes=[ctypes.c_void_p,ctypes.c_long]; cf.CFStringGetCString.restype=ctypes.c_bool; cf.CFStringGetCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_long,ctypes.c_uint32]; io.IOHIDEventSystemClientCreate.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCreate.argtypes=[ctypes.c_void_p]; io.IOHIDEventSystemClientSetMatching.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDEventSystemClientCopyServices.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCopyServices.argtypes=[ctypes.c_void_p]; io.IOHIDServiceClientCopyProperty.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyProperty.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDServiceClientCopyEvent.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyEvent.argtypes=[ctypes.c_void_p,ctypes.c_int64,ctypes.c_int32,ctypes.c_int64]; io.IOHIDEventGetFloatValue.restype=ctypes.c_double; io.IOHIDEventGetFloatValue.argtypes=[ctypes.c_void_p,ctypes.c_int32]; cs=lambda s:cf.CFStringCreateWithCString(None,s.encode(),0x08000100); k=(ctypes.c_void_p*2)(cs('PrimaryUsagePage'),cs('PrimaryUsage')); v1,v2=ctypes.c_int(0xff00),ctypes.c_int(5); v=(ctypes.c_void_p*2)(cf.CFNumberCreate(None,3,ctypes.byref(v1)),cf.CFNumberCreate(None,3,ctypes.byref(v2))); kd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryKeyCallBacks'); vd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryValueCallBacks'); c=io.IOHIDEventSystemClientCreate(None); io.IOHIDEventSystemClientSetMatching(c,cf.CFDictionaryCreate(None,k,v,2,ctypes.byref(kd),ctypes.byref(vd))); sv=io.IOHIDEventSystemClientCopyServices(c); pk=cs('Product'); b=ctypes.create_string_buffer(128); [print(f'{b.value.decode()}\t{t:.1f}') for i in range(cf.CFArrayGetCount(sv) if sv else 0) if (s:=cf.CFArrayGetValueAtIndex(sv,i)) and (p:=io.IOHIDServiceClientCopyProperty(s,pk)) and cf.CFStringGetCString(p,b,128,0x08000100) and (e:=io.IOHIDServiceClientCopyEvent(s,15,0,0)) and 5<(t:=io.IOHIDEventGetFloatValue(e,15<<16))<130]" 2>/dev/null || true
         echo @@TOP; ps -Ao pid=,pcpu=,rss=,etime=,args= -r | head -8 | cut -c1-300
         echo @@HEAVY; ps -Ao pid=,pcpu=,rss=,etime=,args= | grep -Ei 'ffmpeg|blender|headless|remotion' | grep -v grep | cut -c1-300
+        /usr/bin/python3 -I - <<'QD_SENSOR' 2>/dev/null || true
+        import pwd,time,json,os,stat,subprocess,datetime
+        from pathlib import Path
+        def entry(path):
+            try:
+                # Only regular files from the gate. Never follow links or block on a FIFO.
+                fd=os.open(path,os.O_NOFOLLOW|os.O_RDONLY|os.O_NONBLOCK)
+                with os.fdopen(fd,'rb') as f:
+                    if stat.S_ISREG(os.fstat(fd).st_mode):
+                        data=json.loads(f.read(8192))
+                        if isinstance(data,dict):return data
+            except (OSError,ValueError,RecursionError):pass
+            return {}
+        def gate(root):
+            if root.is_symlink() or not root.is_dir():return
+            wait=root/'fila'
+            tickets=[] if wait.is_symlink() else sorted(wait.glob('*.json'))
+            if not tickets and not (root/'dono.json').exists():return
+            env=dict(os.environ,LC_ALL='C',LANG='C')
+            processes={}
+            for line in subprocess.check_output(['/bin/ps','-A','-o','pid=,uid=,lstart='],env=env,text=True,timeout=3).splitlines():
+                row=line.split(None,2)
+                if len(row)==3:processes[row[0]]=row[1:]
+            seen=set()
+            for i,path in enumerate([root/'dono.json']+tickets):
+                try:
+                    item=entry(path)
+                    pid=str(int(item['pid']))
+                    uid,start=processes[pid]
+                    if path.lstat().st_uid!=int(uid):continue
+                    user=pwd.getpwuid(int(uid)).pw_name
+                    born=time.mktime(time.strptime(start.strip(),'%a %b %d %H:%M:%S %Y'))
+                    if pid in seen or abs(int(item['criado'])-born)>1:continue
+                    since=float(item['desde'])
+                    if not born-2<=since<=time.time()+1:continue
+                    seen.add(pid)
+                    owner=user.capitalize() if user.isascii() and user.replace('-','').replace('_','').isalnum() and len(user)<=32 else 'Outro'
+                    if i or item.get('state')=='waiting':
+                        print('wait',owner)
+                        continue
+                    if item.get('state','running')!='running':continue
+                    print('active',owner,int(since))
+                    folder=root/'render-status'
+                    if folder.is_symlink():continue
+                    report=folder/('portao-'+pid+'.json')
+                    if report.lstat().st_uid!=int(uid):continue
+                    status=entry(report)
+                    if status.get('state')!='running':continue
+                    started=datetime.datetime.fromisoformat(status['startedAt']).timestamp()
+                    if not since-2<=started<=time.time()+2:continue
+                    updated=datetime.datetime.fromisoformat(status['updatedAt']).timestamp()
+                    if not max(started-2,time.time()-180)<=updated<=time.time()+2:continue
+                    pct=float(status['progress'])
+                    eta=status.get('etaSeconds')
+                    if not 0<=pct<=1:continue
+                    if not isinstance(eta,(float,int)) or not 0<=eta<=31536000:eta=None
+                    print('progress',pct,eta if eta is not None else '-')
+                except (KeyError,ValueError,TypeError,OverflowError,OSError):continue
+        print('@@GATE')
+        try:
+            config=Path.home()/'.config'/'quotadesk'/'render-queue.json'
+            location=entry(config).get('directory')
+            if isinstance(location,str) and Path(location).is_absolute():gate(Path(location))
+        except Exception:pass
+        print('@@GPUTEMP')
+        import ctypes as C,struct
+        def sensors():
+            lib=C.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit')
+            lib.IOServiceMatching.restype=C.c_void_p
+            service=lib.IOServiceGetMatchingService(0,C.c_void_p(lib.IOServiceMatching(b'AppleSMC')))
+            if not service:return {}
+            conn=C.c_uint32()
+            code=lib.IOServiceOpen(service,C.c_uint32.in_dll(C.CDLL(None),'mach_task_self_'),0,C.byref(conn))
+            lib.IOObjectRelease(service)
+            if code:return {}
+            def read(key,cmd,size=0):
+                data=C.create_string_buffer(80)
+                struct.pack_into('<I',data,0,int.from_bytes(key.encode(),'big'))
+                struct.pack_into('<I',data,28,size)
+                data[42]=cmd
+                out=C.create_string_buffer(80)
+                length=C.c_size_t(80)
+                if lib.IOConnectCallStructMethod(conn,2,data,C.c_size_t(80),out,C.byref(length)) or length.value!=80 or out.raw[40]:return None
+                return out.raw
+            values={}
+            try:
+                for k in 'Tg1U Tg1k Tg0K Tg0L Tg0d Tg0e Tg0j Tg0k Tg0G Tg0H'.split():
+                    info=read(k,9)
+                    if info is None or info[32:36]!=b' tlf' or struct.unpack_from('<I',info,28)[0]!=4:continue
+                    result=read(k,5,4)
+                    if result is not None:
+                        v=struct.unpack_from('<f',result,48)[0]
+                        if 5<v<130:values[k]=round(v,1)
+            finally:lib.IOServiceClose(conn)
+            return values
+        try:
+            if subprocess.check_output(['/usr/sbin/sysctl','-n','machdep.cpu.brand_string'],text=True).strip()=='Apple M4 Pro':
+                values=sensors()
+                if values:print(round(sum(values.values())/len(values),1))
+        except Exception:pass
+        QD_SENSOR
         echo @@END
         """;
 
@@ -206,6 +307,8 @@ internal sealed class MacMonitor : IDisposable
             $"SSD {(disk is null ? "--" : $"{disk.FreeGb:0.0} GB livres de {disk.TotalGb:0.0}")}"
         };
         lines.AddRange(pc.Disks.Skip(1).Select(d => $"{d.Letter} {d.FreeGb:0.0} GB livres de {d.TotalGb:0.0}"));
+        if (pc.GpuTempC is { } temp) lines.Add($"Temperatura GPU (média SMC) {temp:0}°C");
+        if (pc.GateQueue.Count > 0) lines.Add("Fila de renderização · " + string.Join(" → ", pc.GateQueue));
         lines.Add($"Tarefa: {(pc.Task is { } t ? $"{t.Label} · {t.Process} {t.Title}" : "nenhuma no momento")}");
         lines.Add("Top: " + string.Join(", ", pc.TopCpu.Select(p => $"{p.Name} {p.CpuPercent:0.0}%")));
         return string.Join(Environment.NewLine, lines);
@@ -245,7 +348,7 @@ internal sealed class MacMonitor : IDisposable
         _heavySeen = seen;
         if (pc is null) return new MacState(true, null, _lastSeen, "leitura incompleta do Mac");
         var limits = LimitsProvider?.Invoke() ?? new PcLimits(85, 97, 90, 50);
-        var active = _alerts.Update(limits, pc.CpuTempC, null, pc.RamPercent, null, pc.Disks, pc.At, out var toNotify,
+        var active = _alerts.Update(limits, pc.CpuTempC, pc.GpuTempC, pc.RamPercent, null, pc.Disks, pc.At, out var toNotify,
             rendering: pc.Task is { Kind: TaskKind.Render or TaskKind.Export });
         if (NotifyAlertsProvider?.Invoke() == true)
             foreach (var alert in toNotify)
@@ -479,6 +582,34 @@ internal sealed class MacMonitor : IDisposable
         var top = (s.TryGetValue("TOP", out var t) ? t : []).Select(ParseProc).OfType<MacProc>().ToList();
         var heavy = (s.TryGetValue("HEAVY", out var h) ? h : []).Select(ParseProc).OfType<MacProc>().ToList();
         var task = Detect(heavy, top, Math.Max(1, cores), now, before, seen);
+        string? owner = null;
+        var queue = new List<string>();
+        if (s.TryGetValue("GATE", out var gate))
+        {
+            foreach (var row in gate)
+            {
+                var parts = row.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2) continue;
+                if (parts[0] == "progress" && parts.Length == 3 && owner is not null && task is not null)
+                {
+                    if (double.TryParse(parts[1], NumberStyles.Float, Inv, out var fraction) && fraction is >= 0 and <= 1)
+                        task = task with { Progress = fraction,
+                            Eta = double.TryParse(parts[2], NumberStyles.Float, Inv, out var eta) && eta is >= 0 and <= 31536000
+                                ? TimeSpan.FromSeconds(eta) : null };
+                    continue;
+                }
+                if (parts[1].Length > 32 || !parts[1].All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')) continue;
+                if (parts[0] == "wait" && parts.Length == 2) queue.Add(parts[1]);
+                if (parts[0] != "active" || parts.Length != 3 || !long.TryParse(parts[2], out var sec)
+                    || sec <= 0 || sec > now.ToUnixTimeSeconds() + 90) continue;
+                owner = parts[1];
+                task = new HeavyTask(TaskKind.Render, "Render · " + owner, "fila", MacConfig.Name,
+                    DateTimeOffset.FromUnixTimeSeconds(sec), FromScript: true);
+            }
+        }
+        double? gpuTemp = s.TryGetValue("GPUTEMP", out var temperatures)
+            && double.TryParse(temperatures.FirstOrDefault(), NumberStyles.Float, Inv, out var sensor)
+            && sensor is > 5 and < 130 ? sensor : null;
         var share = (double c) => c / Math.Max(1, cores);   // ps counts one core as 100%
         var topCpu = top.Where(p => p.Cpu >= 1).GroupBy(p => p.Name)
             .Select(gr => new ProcUse(gr.Key, gr.Count(), share(gr.Sum(p => p.Cpu)), gr.Sum(p => p.RssKb) / 1024, 0))
@@ -487,8 +618,8 @@ internal sealed class MacMonitor : IDisposable
         var alerts = new List<PcAlert>();
         if (disks.FirstOrDefault() is { FreeGb: < 30 } low) alerts.Add(new PcAlert("disk", "Pouco espaço", $"SSD do Mac com {PcText.Gb(low.FreeGb)} GB livres"));
         var verdict = PcSnapshot.Judge(cpu, gpu, ramPercent, task, alerts);
-        return new PcSnapshot(now, cpu, null, cpuTempC, gpu is not null, "Mac", gpu, null, null, null, null, 0,
-            usedGb, totalGb, disks, null, null, topCpu, [], [], task, alerts, verdict);
+        return new PcSnapshot(now, cpu, null, cpuTempC, gpu is not null, "Mac", gpu, gpuTemp, null, null, null, 0,
+            usedGb, totalGb, disks, null, null, topCpu, [], [], task, alerts, verdict) { GateOwner = owner, GateQueue = queue };
     }
 
     internal static double? ParseTemp(IReadOnlyList<string>? lines)

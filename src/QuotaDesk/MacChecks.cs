@@ -86,6 +86,18 @@ internal static class MacChecks
         Check(MacMonitor.Detect([quiet], [], 12, now, [], seenQuiet) is null, "ffmpeg parado não aparece na primeira leitura");
         Check(MacMonitor.Detect([quiet], [], 12, now, seenQuiet, []) is not null, "ffmpeg parado aparece na segunda leitura");
 
+        var active = MacMonitor.Parse(Sample.Replace("@@END", $"@@GPUTEMP\n56.4\n@@GATE\nactive Equipe1 {now.ToUnixTimeSeconds()-128}\nprogress 0.7 30\nwait Equipe2\n@@END"), now, [], out _);
+        Check(active is { GateOwner: "Equipe1", GpuTempC: 56.4, Task.Progress: 0.7 }
+            && active.GateQueue.SequenceEqual(["Equipe2"]), "sensor, progresso real e próximo usuário");
+        if (active is not null) Draw(folder, "mac-fila", new MacState(true, active, now, null), 222);
+        var idle = Sample[..Sample.IndexOf("@@TOP", StringComparison.Ordinal)];
+        var queue = MacMonitor.Parse(idle + "@@GPUTEMP\nNaN\n@@GATE\nwait Equipe2\nwait Equipe3\nprogress 0.9 30\n@@END", now, [], out _);
+        Check(queue is { GateOwner: null, GpuTempC: null, Task: null }
+            && queue.GateQueue.SequenceEqual(["Equipe2", "Equipe3"]), "aguardar não inicia render nem informa progresso");
+        Check(pc is { GateOwner: null, GateQueue.Count: 0, GpuTempC: null }, "sensor e integração opcionais");
+        var unknown = MacMonitor.Parse(idle + $"@@GATE\nactive Equipe1 {now.ToUnixTimeSeconds()-5}\nprogress 1.1 30\n@@END", now, [], out _);
+        Check(unknown is { GateOwner: "Equipe1", Task.Kind: TaskKind.Render, Task.Progress: null }, "render sem porcentagem informada");
+
         // 2. Offline: an address nobody answers (TEST-NET-1), read in the background; the caller never waits.
         var watch = Stopwatch.StartNew();
         using (var offline = new MacMonitor("192.0.2.1", "mac-inexistente"))

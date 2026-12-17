@@ -149,7 +149,7 @@ internal sealed partial class CentralForm : DarkForm
     private readonly Button _arsenalButton = ToolbarButton("Biblioteca", Theme.Cyan);
     private readonly Button _courseButton = ToolbarButton("Link", Theme.Cyan);
     internal static string CourseUrl => Uri.TryCreate(Environment.GetEnvironmentVariable("QUOTADESK_LINK_URL"), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : "";
-    private string? _courseTabId;
+    private string? _courseTabId, _beforeCourse;
     private CreativeShelf? _shelf;
     private readonly System.Windows.Forms.Timer _postFlush = new() { Interval = 16 };
     private const int PostChunkLimit = 64;
@@ -223,7 +223,14 @@ internal sealed partial class CentralForm : DarkForm
         Bar.Controls.Add(_arsenalButton);
         Bar.Controls.Add(_courseButton);
         _courseButton.Visible = !_settings.PreviewLibrary && CourseUrl.Length > 0;
-        _courseButton.Click += (_, _) => OpenCourse();
+        _courseButton.Click += (_, _) =>
+        {
+            if (_courseTabId != _current.Id) { OpenCourse(); return; }
+            var previous = _tabs.FirstOrDefault(t => t.Id == _beforeCourse && t != _current)
+                ?? _tabs.FirstOrDefault(t => t != _current);
+            if (previous is not null) Select(previous);
+            else AddTab(null);
+        };
         _arsenalButton.Click += (_, _) => ToggleArsenal();
         _shelf = new CreativeShelf(this);
         Bar.Controls.Add(_shelf);
@@ -799,6 +806,8 @@ internal sealed partial class CentralForm : DarkForm
     internal void Select(CentralTab tab)
     {
         if (tab.IsHabblaud && !_current.IsHabblaud && (_current.IsArsenal ? _previousPage : _current) is { IsHabblaud: false } from) _beforeHabblaud = from.Id;
+        if (tab.Id == _courseTabId && tab != _current)
+            _beforeCourse = (_current.IsArsenal ? _previousPage : _current)?.Id;
         if (tab.IsArsenal && !_current.IsArsenal) _previousPage = _current;
         _current.LastSeen = tab.LastSeen = DateTime.Now;
         _current = tab;

@@ -637,11 +637,13 @@ internal static class Program
         using var showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MonitorContext.ShowSignalName + (test ? ".Test" : ""));
         // "--central" opens the Central instead of the panel (a shortcut can point at it).
         using var centralSignal = new EventWaitHandle(false, EventResetMode.AutoReset, MonitorContext.CentralSignalName + (test ? ".Test" : ""));
+        var target = WindowsLaunch.Target(args);
         if (!created)
         {
-            // Already running in the tray: ask that instance to open its panel (and let it take focus).
+            // A login or Windows recovery must not steal focus from an existing session.
+            if (target == LaunchTarget.Tray) return 0;
             AllowSetForegroundWindow(-1);
-            if (args.Contains("--central")) centralSignal.Set(); else showSignal.Set();
+            if (target == LaunchTarget.Central) centralSignal.Set(); else showSignal.Set();
             return 0;
         }
 
@@ -651,7 +653,11 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => ErrorLog.Write("fatal", e.ExceptionObject as Exception);
         TaskScheduler.UnobservedTaskException += (_, e) => { ErrorLog.Write("task", e.Exception); e.SetObserved(); };
         // If Windows closes the app for an update or restart, ask it to start QuotaDesk again afterwards.
-        if (!test) _ = RegisterApplicationRestart("--restarted", 0);
+        if (!test)
+        {
+            _ = RegisterApplicationRestart("--restarted", 0);
+            Startup.MigrateLoginCommand();
+        }
         // Name and logo in the Windows notifications (instead of the blue "?").
         AppIdentity.Register();
 
@@ -659,7 +665,7 @@ internal static class Program
         // a frozen window leaves a trace (error.log line + one dump) instead of nothing.
         using var watchdogProbe = new Control();
         UiWatchdog.Start(watchdogProbe);
-        Application.Run(new MonitorContext(showSignal, args.Contains("--open"), centralSignal, args.Contains("--central")));
+        Application.Run(new MonitorContext(showSignal, target == LaunchTarget.Main, centralSignal, target == LaunchTarget.Central));
         return 0;
     }
 

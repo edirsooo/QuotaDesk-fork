@@ -94,9 +94,11 @@ try {
             $link.Save()
         }
         $run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-        New-Item -Path $run -Force | Out-Null
-        New-ItemProperty -Path $run -Name 'QuotaDesk' -Value ('"' + $exe + '"') -PropertyType String -Force | Out-Null
-        Write-Host 'Instalação concluída. Atalhos criados e início com o Windows ativado.' -ForegroundColor Green
+        if (-not $backup -and $null -eq (Get-ItemProperty -Path $run -Name 'QuotaDesk' -ErrorAction SilentlyContinue)) {
+            New-Item -Path $run -Force | Out-Null
+            New-ItemProperty -Path $run -Name 'QuotaDesk' -Value ('"' + $exe + '" --tray') -PropertyType String | Out-Null
+        }
+        Write-Host 'Instalação concluída. Atalhos criados.' -ForegroundColor Green
         Write-Host 'Para desligar o início automático: engrenagem > Geral.'
         try {
             $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine=('"' + $exe + '" --open'); CurrentDirectory=$dest }

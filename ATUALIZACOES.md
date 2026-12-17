@@ -59,3 +59,10 @@ A pasta de antes fica em `habblaud-docker.anterior-<data>` e a imagem em `habbla
 
 ## O que não é garantido
 Compatibilidade com versões futuras do T3 Code e do Habblaud: cada uma precisa ser conferida. Por isso o pacote fixa a versão do Habblaud que foi testada.
+
+## R13.5 · Correções de bugs, monitoramento e estabilidade
+
+- No Windows, abrir o aplicativo pelo ícone exibe a janela. A inicialização automática permanece na bandeja.
+- O botão de link opcional da Central permite voltar à aba anterior com um segundo clique.
+- O cartão de Mac remoto mostra a temperatura da GPU em equipamentos compatíveis e diferencia uso alto da GPU de uma renderização detectada.
+- A integração opcional de fila exibe o responsável e a ordem de espera. Só aparece porcentagem quando o motor informa um progresso recente.

@@ -89,7 +89,7 @@ Na mesma aba, ajuste a posição, a ordem e a visibilidade dos cartões da Centr
 
 ## Créditos
 
-*Um dia por aqui* é uma produção da Prestes Design com narração de Edilson e trilha *Game Loop* (MyLoot). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Bricolage Grotesque](docs/assets/bricolage-grotesque-LICENSE.txt) e [Manrope](docs/assets/manrope-LICENSE.txt) sob a SIL Open Font License.
+*Um dia por aqui* é uma produção da Prestes Design com trilha *Game Loop* (MyLoot). A licença MIT do código não se estende ao filme, à voz ou à música. A página usa as fontes [Bricolage Grotesque](docs/assets/bricolage-grotesque-LICENSE.txt) e [Manrope](docs/assets/manrope-LICENSE.txt) sob a SIL Open Font License.
 
 O QuotaDesk reúne na mesma janela dois projetos independentes, que são instalados à parte:
 - **[T3 Code](https://github.com/pingdotgg/t3code)**, da T3 Tools Inc. (MIT).
@@ -97,8 +97,22 @@ O QuotaDesk reúne na mesma janela dois projetos independentes, que são instala
 
 O Habblaud é baixado do autor e recebe o nosso `habblaud-quotadesk.patch` (câmera automática, textos maiores, logos, barra simples e aviso de espera do T3), sob a mesma licença MIT. O código do T3 Code não é alterado. O QuotaDesk é um projeto independente, sem vínculo com esses autores nem com as marcas citadas. Veja [TERCEIROS.md](TERCEIROS.md).
 
+## R13.5 no Windows
+
+Abrir o aplicativo manualmente traz a janela para a frente. O início automático mantém a bandeja. Clique novamente no botão de link opcional da Central para voltar à aba anterior.
+
 ## Mac remoto opcional
 Crie uma entrada `Host mac` em `~/.ssh/config`, com HostName e User do seu Mac e autenticação por chave. Teste com `ssh mac`. Para abrir arquivos compartilhados, defina QUOTADESK_MAC_EXCHANGE com o caminho local da pasta. A busca de temporários de projetos no Mac usa ~/Projects.
+
+O cartão exibe a média dos sensores válidos de temperatura da GPU no Apple M4 Pro quando o macOS permite a leitura. Em outras máquinas ou sem leitura aparece `--`. Uso alto da GPU por si só não identifica um render.
+
+### Fila de renderização opcional
+
+Para acompanhar um motor compatível, na conta de acesso do Mac crie o arquivo `~/.config/quotadesk/render-queue.json` com um caminho absoluto, por exemplo `{"directory":"/Volumes/Equipe/Fila"}`. Limite o acesso aos participantes. O QuotaDesk consulta a fila em modo de leitura e não controla a execução dos trabalhos.
+
+- Na raiz, `dono.json` descreve o processo com a vez. Os arquivos `fila/*.json` seguem em ordem de nome. Cada registro contém `pid`, `criado` (início do processo) e `desde` (entrada na fila ou início da atividade), em segundos Unix para os dois horários. O estado `state` pode ser `running` ou `waiting`. Um dono aguardando fica na fila.
+- O proprietário vem do processo ativo no macOS. O arquivo precisa pertencer ao mesmo usuário. O painel descarta registros encerrados e incompatíveis com a hora de criação do processo.
+- O arquivo opcional `render-status/portao-<pid>.json` contém `state` igual a `running`, `startedAt` e `updatedAt` em ISO 8601 com fuso, `progress` de 0 a 1 e, se houver, `etaSeconds`. Leituras com mais de três minutos não mostram porcentagem. A detecção normal de processos continua disponível sem essa integração.
 
 ## Habblaud e T3 Code
 Na Central, os filtros diferenciam os provedores e as máquinas. A etiqueta ao lado do personagem indica a origem. As escolhas do editor de personagens têm prioridade sobre os visuais automáticos.

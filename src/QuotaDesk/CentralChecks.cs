@@ -3020,6 +3020,15 @@ internal static class CentralChecks
         var report = new StringBuilder();
         var failed = 0; var total = 0;
         void Check(string name, bool ok) { total++; if (!ok) failed++; report.AppendLine((ok ? "ok   " : "FAIL ") + name); }
+        Check("início manual abre a janela", WindowsLaunch.Target([]) == LaunchTarget.Main &&
+            WindowsLaunch.Target(["--detached"]) == LaunchTarget.Main);
+        Check("início automático preserva a bandeja", WindowsLaunch.Target(["--tray"]) == LaunchTarget.Tray &&
+            WindowsLaunch.Target(["--restarted"]) == LaunchTarget.Tray);
+        Check("atalho da Central", WindowsLaunch.Target(["--central"]) == LaunchTarget.Central);
+        Check("migração só altera o comando antigo da própria instalação",
+            WindowsLaunch.IsLegacyLogin("\"app.exe\"", "app.exe") && !WindowsLaunch.IsLegacyLogin(null, "app.exe")
+            && !WindowsLaunch.IsLegacyLogin(WindowsLaunch.LoginCommand("app.exe"), "app.exe")
+            && !WindowsLaunch.IsLegacyLogin("\"app.exe\" --central", "app.exe"));
         foreach (var page in new[] { "chat.html", "arsenal.html" })
         {
             var html = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "central", page)).ReplaceLineEndings("\n");

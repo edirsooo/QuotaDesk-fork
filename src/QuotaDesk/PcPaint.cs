@@ -360,7 +360,7 @@ internal static class PcPaint
             var column = Math.Max(104f, new[] { ramText, diskText }.Max(t => Theme.TextWidth(g, t, small)) + 4);
             Row(g, x, right, y, column, "CPU", pc.CpuPercent, $"{pc.CpuPercent:0}%", PcText.Temp(pc.CpuTempC), LoadColor(pc.CpuPercent, MacAccent), TempColor(pc.CpuTempC, lim.CpuTemp));
             y += step;
-            if (pc.GpuPercent is { } gpu) Row(g, x, right, y, column, "GPU", gpu, $"{gpu:0}%", "", LoadColor(gpu, MacAccent), Theme.Text);
+            if (pc.GpuPercent is { } gpu) Row(g, x, right, y, column, "GPU", gpu, $"{gpu:0}%", PcText.Temp(pc.GpuTempC), LoadColor(gpu, MacAccent), TempColor(pc.GpuTempC, lim.GpuTemp));
             else Row(g, x, right, y, column, "GPU", 0, "sem leitura", "", faint, faint);
             y += step;
             Row(g, x, right, y, column, "RAM", pc.RamPercent, ramText, "", LoadColor(pc.RamPercent, MacAccent), Theme.Label);
@@ -392,7 +392,7 @@ internal static class PcPaint
             else MacButton(g, buttons[i], MacActions.Label(id), hotButton == id, buttonFont);
         }
         var box = Theme.FooterBox(r);
-        if (pc is not null) TaskBox(g, box, pc, frame);
+        if (pc is not null) TaskBox(g, box, pc, frame, mac: true);
         else MacOfflineBox(g, box, mac);
     }
 
@@ -497,7 +497,7 @@ internal static class PcPaint
         else Theme.OnBaselineRight(g, value, small, extraColor, right, baseline);
     }
 
-    private static void TaskBox(Graphics g, RectangleF box, PcSnapshot pc, int frame)
+    private static void TaskBox(Graphics g, RectangleF box, PcSnapshot pc, int frame, bool mac = false)
     {
         var now = DateTimeOffset.Now;
         var task = pc.Task;
@@ -531,6 +531,25 @@ internal static class PcPaint
         var right = box.Right - 12;
         var top = Theme.FooterLabelBaseline(box);
         var bottom = Theme.FooterMainBaseline(box);
+        if (mac && alert is null && (pc.GateQueue.Count > 0 || pc.GateOwner is not null || (task is null && pc.GpuPercent >= 90)))
+        {
+            var waiting = pc.GateQueue.Count > 0;
+            var owner = pc.GateOwner?.ToUpperInvariant() ?? (task is not null ? task.Label.ToUpperInvariant()
+                : waiting ? "AGUARDANDO" : "GPU OCUPADA");
+            var percent = task?.Progress is { } progress ? $"{progress * 100:0}%" : "";
+            var detail = waiting ? "Fila · " + pc.GateQueue[0] + (pc.GateQueue.Count > 1 ? $" +{pc.GateQueue.Count - 1}" : "")
+                : task is null ? "Sem render detectado" : $"Render · há {task.Elapsed(now)}";
+            var font = Theme.Font("mono", 11f, FontStyle.Bold);
+            var available = right - x;
+            if (percent.Length > 0)
+            {
+                available -= Theme.TextWidth(g, percent, font) + 6;
+                Theme.OnBaselineRight(g, percent, font, Theme.Label, right, top);
+            }
+            Theme.OnBaseline(g, owner, Theme.FooterLabelFont, Theme.FooterLabelInk, x, top, Math.Max(0, available));
+            Theme.OnBaseline(g, detail, font, Theme.Text, x, bottom, right - x);
+            return;
+        }
         var label = alert is not null ? alert.Title.ToUpperInvariant() : task is not null ? task.Label.ToUpperInvariant() : "TAREFA PESADA";
         var when = task is null ? "" : task.Eta is { } eta ? $"faltam {(task.EtaEstimated ? "~" : "")}{PcText.Span(eta)}" : $"há {task.Elapsed(now)}";
         var whenFont = Theme.Font("mono", 11f);

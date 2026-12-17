@@ -44,6 +44,8 @@ internal sealed record PcSnapshot(DateTimeOffset At, double CpuPercent, double? 
     IReadOnlyList<ProcUse> TopCpu, IReadOnlyList<ProcUse> TopMemory, IReadOnlyList<ProcUse> TopGpu,
     HeavyTask? Task, IReadOnlyList<PcAlert> Alerts, PcVerdict Verdict)
 {
+    public string? GateOwner { get; init; }
+    public IReadOnlyList<string> GateQueue { get; init; } = [];
     public double RamPercent => RamTotalGb <= 0 ? 0 : Math.Clamp(RamUsedGb / RamTotalGb * 100, 0, 100);
     public double? VramPercent => VramUsedMb is { } u && VramTotalMb is { } t && t > 0 ? Math.Clamp(u / t * 100, 0, 100) : null;
 

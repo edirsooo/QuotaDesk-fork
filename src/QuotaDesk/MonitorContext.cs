@@ -183,7 +183,7 @@ internal sealed partial class MonitorContext : ApplicationContext
         _icon.MouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
-            ShowMain();
+            OpenFromShortcut();
         };
         _icon.BalloonTipClicked += (_, _) => OpenNotice(ToolToast.Shown);
         NoticePopup.Clicked = OpenNotice;
@@ -1712,8 +1712,23 @@ internal static class Startup
     public static void Set(bool enabled)
     {
         using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(Key);
-        if (enabled) key.SetValue(Name, $"\"{Environment.ProcessPath}\"");
+        if (enabled) key.SetValue(Name, WindowsLaunch.LoginCommand(Environment.ProcessPath!));
         else key.DeleteValue(Name, false);
+    }
+
+    public static void MigrateLoginCommand()
+    {
+        if (Environment.ProcessPath is not { } exe) return;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(Key, writable: true);
+            if (key is not null && WindowsLaunch.IsLegacyLogin(key.GetValue(Name) as string, exe))
+                key.SetValue(Name, WindowsLaunch.LoginCommand(exe));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            ErrorLog.Write("iniciar com o Windows", ex);
+        }
     }
 }
 
