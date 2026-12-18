@@ -92,12 +92,12 @@ function choose(button) {
   player.classList.toggle('retrato',name === 'vertical');
   player.width = name === 'vertical' ? 720 : 1280;
   player.height = name === 'vertical' ? 1280 : 720;
-  player.poster = 'assets/capa-'+name+'.webp?v=5';
-  player.src = 'assets/'+name+'.mp4?v=5';
+  player.poster = 'assets/capa-'+name+'.webp?v=6';
+  player.src = 'assets/'+name+'.mp4?v=6';
   const download = one('#baixar-filme');
   download.href = player.src;
   download.download = 'QuotaDesk-'+name+'.mp4';
-  download.textContent = 'Baixar vídeo '+name+(name === 'vertical' ? ' (27 MB)' : ' (30 MB)');
+  download.textContent = 'Baixar vídeo '+name+(name === 'vertical' ? ' (36 MB)' : ' (40 MB)');
   error.querySelector('a').href = player.src;
   error.hidden = true;
   if (t > 0) player.currentTime = t;
