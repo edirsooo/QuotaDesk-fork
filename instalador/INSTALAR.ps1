@@ -59,15 +59,6 @@ try {
         }
         throw
     }
-    # Prévias dos vídeos do Arsenal ficam ao lado do app (fora da pasta trocada nas atualizações).
-    $previasSrc = Join-Path $package 'QuotaDesk-previas'
-    if (Test-Path -LiteralPath $previasSrc) {
-        $previas = Full (Join-Path $parent 'QuotaDesk-previas')
-        if (-not (Inside $previas $parent)) { throw 'Destino das prévias inválido.' }
-        New-Item -ItemType Directory -Path $previas -Force | Out-Null
-        Copy-Item -Path (Join-Path $previasSrc '*') -Destination $previas -Recurse -Force
-        Write-Output ('Prévias dos vídeos em: ' + $previas)
-    }
     # Apenas prévia. Nenhum settings.json do Claude é alterado.
     $hooks = [ordered]@{}
     foreach ($name in @('SessionStart','UserPromptSubmit','PreToolUse','PostToolUse','Stop','Notification','SessionEnd','StopFailure')) {

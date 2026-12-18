@@ -26,6 +26,7 @@ internal static class CardCatalog
     public const string DragHint = "Marque para mostrar, desmarque para ocultar. Arraste no painel para mudar a ordem.";
     public const string SaveFailedText = "Não foi possível salvar a configuração dos cartões. Nada mudou.";
     public const string PositionSaveFailedText = "Não foi possível salvar a posição dos cartões. Nada mudou.";
+    public const string SizeSaveFailedText = "Não foi possível salvar o tamanho dos cartões. Nada mudou.";
 
     // Display aliases are local. Billing, data providers and shortcuts still use stable ids.
     private static Dictionary<string, string> _titles = [];

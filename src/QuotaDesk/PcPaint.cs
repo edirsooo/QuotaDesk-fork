@@ -497,6 +497,14 @@ internal static class PcPaint
         else Theme.OnBaselineRight(g, value, small, extraColor, right, baseline);
     }
 
+    private static Font GateFont => Theme.Font("mono", 11f, FontStyle.Bold);
+
+    /// <summary>The gate's text as the Mac's footer shows it in <paramref name="room"/> (TaskFooter.RestWordings).</summary>
+    internal static string GateRest(Graphics g, string rest, float room) => TaskFooter.Fit(rest, room, t => Theme.TextWidth(g, t, GateFont));
+
+    /// <summary>Room for the gate's text on a Mac card of this width (the same box TaskBox draws in).</summary>
+    internal static float MacGateRoom(float cardWidth) => Theme.FooterBox(new RectangleF(0, 0, cardWidth, 296)).Width - Theme.FooterTextX - 12;
+
     private static void TaskBox(Graphics g, RectangleF box, PcSnapshot pc, int frame, bool mac = false)
     {
         var now = DateTimeOffset.Now;
@@ -531,23 +539,23 @@ internal static class PcPaint
         var right = box.Right - 12;
         var top = Theme.FooterLabelBaseline(box);
         var bottom = Theme.FooterMainBaseline(box);
-        if (mac && alert is null && (pc.GateQueue.Count > 0 || pc.GateOwner is not null || (task is null && pc.GpuPercent >= 90)))
+        // The shared render gate (and a render outside it) on the Mac's footer: the wording is TaskFooter.Gate.
+        var gate = mac && alert is null
+            ? TaskFooter.Gate(TaskFooter.Compose(task, null, now, task is null ? null : TaskFooter.Raw(task, now)), pc, now)
+                ?? (task is null && pc.GpuPercent >= 90 ? new TaskFooter.Line("GPU OCUPADA", false, false, null, "", "Sem render detectado") : null)
+            : null;
+        if (gate is not null)
         {
-            var waiting = pc.GateQueue.Count > 0;
-            var owner = pc.GateOwner?.ToUpperInvariant() ?? (task is not null ? task.Label.ToUpperInvariant()
-                : waiting ? "AGUARDANDO" : "GPU OCUPADA");
-            var percent = task?.Progress is { } progress ? $"{progress * 100:0}%" : "";
-            var detail = waiting ? "Fila · " + pc.GateQueue[0] + (pc.GateQueue.Count > 1 ? $" +{pc.GateQueue.Count - 1}" : "")
-                : task is null ? "Sem render detectado" : $"Render · há {task.Elapsed(now)}";
-            var font = Theme.Font("mono", 11f, FontStyle.Bold);
+            var font = GateFont;
             var available = right - x;
-            if (percent.Length > 0)
+            if (gate.Percent.Length > 0)
             {
-                available -= Theme.TextWidth(g, percent, font) + 6;
-                Theme.OnBaselineRight(g, percent, font, Theme.Label, right, top);
+                available -= Theme.TextWidth(g, gate.Percent, font) + 6;
+                Theme.OnBaselineRight(g, gate.Percent, font, Theme.Label, right, top);
             }
-            Theme.OnBaseline(g, owner, Theme.FooterLabelFont, Theme.FooterLabelInk, x, top, Math.Max(0, available));
-            Theme.OnBaseline(g, detail, font, Theme.Text, x, bottom, right - x);
+            Theme.OnBaseline(g, gate.Label, Theme.FooterLabelFont, Theme.FooterLabelInk, x, top, Math.Max(0, available));
+            // A narrow card says a shorter wording whole ("Fora · Fila: Luna") before anything ends in "…".
+            Theme.OnBaseline(g, GateRest(g, gate.Rest, right - x), font, Theme.Text, x, bottom, right - x);
             return;
         }
         var label = alert is not null ? alert.Title.ToUpperInvariant() : task is not null ? task.Label.ToUpperInvariant() : "TAREFA PESADA";

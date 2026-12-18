@@ -72,6 +72,8 @@ internal static class CentralT3Checks
             !CentralT3Look.MatchesState(null, 100, 5000, 200, 9000) &&
             !CentralT3Look.MatchesState("{", 100, 5000, 200, 9000));
         foreach (var check in CentralT3PolicyChecks.Run()) yield return check;
+        // The guide's pure rules also run on Windows (System.Uri parses some inputs differently there).
+        foreach (var check in CentralT3GuideLogicChecks.Run()) yield return check;
         foreach (var check in CentralT3SyncChecks.Run()) yield return check;
         foreach (var check in CentralHabblaudNoticesChecks.Run()) yield return check;
         yield return ("T3: porta sem ninguém = sem dono", CentralT3Discovery.Pick([], 3773) is { Pid: null, Exposed: false });

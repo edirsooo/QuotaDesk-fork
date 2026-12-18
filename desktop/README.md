@@ -6,7 +6,7 @@ A [edição para Windows](../README.md) também inclui o Escritório com persona
 
 ## Central
 
-Escolha **Abrir Central** no menu da bandeja ou do painel. A Central inclui o navegador Electron, atalhos por grupo, abas reordenáveis, biblioteca de links e cartões de consumo. O perfil do navegador é local e independente dos outros navegadores. Entre nas contas neste computador. Atalhos ficam no perfil do usuário, por isso salve apenas endereços sem credenciais.
+Escolha **Abrir Central** no menu da bandeja ou do painel. A Central inclui o navegador Electron, atalhos por grupo, abas reordenáveis, links salvos e cartões de consumo. O perfil do navegador é local e independente dos outros navegadores. Entre nas contas neste computador. Atalhos ficam no perfil do usuário, por isso salve apenas endereços sem credenciais.
 
 O T3 Code e o Habblaud são serviços independentes. Configure o T3 no endereço local ou HTTPS da sua instalação. Ao criar outro atalho do T3, marque a opção de ambiente T3. Faça o pareamento diretamente na página. Para acompanhar uma tarefa, abra a prévia no T3 e escolha **Live View**. Cada ponteiro usa a posição informada pela prévia e tem identificação por sessão quando o provedor não expõe o agente. O botão de organização permite posicionar a prévia sobre o chat.
 

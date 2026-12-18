@@ -91,10 +91,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $arquivo = 'QuotaDesk-20261217-0010.zip'
-          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261217-0010/$arquivo"
+          $arquivo = 'QuotaDesk-20261218-1404.zip'
+          $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/v20261218-1404/$arquivo"
           Invoke-WebRequest -Uri $url -OutFile $arquivo
-          if ((Get-FileHash $arquivo).Hash -ne 'ea40d0f3c917d9207771d55ecf87a997fd95e644b2f2cb7bbb40eab08193824e') { throw 'ZIP divergente' }
+          if ((Get-FileHash $arquivo).Hash -ne 'f01151ecb577e30a4004c2dc4d7deae31013138eea32a7d45ac244ef1ecadbae') { throw 'ZIP divergente' }
           Expand-Archive -Path $arquivo -DestinationPath extraido
       - name: Desenhar exemplos com dados fictícios
         id: exemplos
@@ -107,7 +107,7 @@ jobs:
           $painel = Start-Process $app -ArgumentList '--preview-personalizacao', $fotos.FullName -Wait -PassThru
           $central = Start-Process $app -ArgumentList '--central-shot', $fotos.FullName, 'demonstracao', '--moderno' -Wait -PassThru
           Get-ChildItem $fotos.FullName -Filter 'demonstracao-*.png' | ForEach-Object { Write-Host $_.Name $_.Length }
-          if ($painel.ExitCode -ne 0 -or $central.ExitCode -ne 0 -or !(Test-Path (Join-Path $fotos.FullName 'demonstracao-biblioteca.png'))) {
+          if ($painel.ExitCode -ne 0 -or $central.ExitCode -ne 0 -or !(Test-Path (Join-Path $fotos.FullName 'demonstracao-openbot.png'))) {
             Get-ChildItem $fotos.FullName -Filter '*.txt' | Select-String -Pattern 'FAIL|Exception' | Select-Object -First 6 | ForEach-Object { Write-Host $_.Line }
             throw "Falha na prévia do painel ($($painel.ExitCode)) ou da Central ($($central.ExitCode))"
           }
@@ -115,7 +115,9 @@ jobs:
         if: always()
         with:
           name: telas-demo
-          path: ${{ runner.temp }}/amostras/demonstracao-*.png
+          path: |
+            ${{ runner.temp }}/amostras/demonstracao-central.png
+            ${{ runner.temp }}/amostras/demonstracao-openbot.png
           retention-days: 3
           if-no-files-found: warn
       - name: Rodar testes locais

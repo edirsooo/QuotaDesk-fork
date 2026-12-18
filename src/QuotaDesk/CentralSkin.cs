@@ -4,7 +4,7 @@ namespace AIUsageMonitor;
 
 /// <summary>
 /// 
-/// the Central's own pages (chat, Arsenal, changes, previews) follow the panel model. In the modern panel a small script
+/// the Central's own pages (chat, changes, previews) follow the panel model. In the modern panel a small script
 /// rewrites their style sheets the way <see cref="Theme.Skin"/> treats the native chrome: navy-tinted greys become neutral
 /// greys, the monospace interface face becomes the Windows one (code blocks stay monospace). Saturated colours — each
 /// tool's accent, alerts — pass unchanged. Switching back restores every original value, without reloading the page.

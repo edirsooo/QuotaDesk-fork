@@ -9,7 +9,8 @@ internal sealed partial class CentralSettings
     public Dictionary<string, string> SiteLabels { get; set; } = [];
     public List<string> StartupWebTabs { get; set; } = [];
     public List<string> BarOrder { get; set; } = [];
-    [JsonIgnore] internal bool PreviewLibrary { get; set; }
+    /// <summary>The offline picture of the Central (--central-shot demonstracao): no page is ever loaded.</summary>
+    [JsonIgnore] internal bool OfflinePreview { get; set; }
 
     internal const string WriteProblem = "Não foi possível salvar as preferências da Central. A configuração anterior foi mantida.";
 

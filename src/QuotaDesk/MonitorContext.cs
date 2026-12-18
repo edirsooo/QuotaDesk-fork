@@ -267,8 +267,6 @@ internal sealed partial class MonitorContext : ApplicationContext
             MacUi.Handle(id, CardActionOwner, () => _mac?.Poke());
             if (id == "login") _form.Invalidate();
         };
-        _form.VisibleChanged += (_, _) => ApplyMacForeground();
-        _dock.WatchingChanged += ApplyMacForeground;
         StartMac();
         StartExtras();
         if (PublicRelease.Installed) _releaseTimer.Start();
@@ -302,6 +300,7 @@ internal sealed partial class MonitorContext : ApplicationContext
     private void ApplyForeground()
     {
         var visible = AnyQuotaUiVisible;
+        ApplyMacForeground();
         foreach (var source in _sources) source.SetForeground(visible);
         if (visible) RefreshStaleSources(TimeSpan.FromSeconds(45));
     }
@@ -499,7 +498,7 @@ internal sealed partial class MonitorContext : ApplicationContext
     private void ApplyMacForeground()
     {
         if (_mac is null) return;
-        _mac.Foreground = _form.Visible || _dock.Watching;
+        _mac.Foreground = AnyQuotaUiVisible;
     }
 
     private void UpdateMac()

@@ -51,7 +51,7 @@ info.textContent = tabs[0].querySelector('span').textContent;
 const legends = {
   escritorio: screen.alt,
   moderno:'Seis cartões no painel Moderno, com cotas das ferramentas, rotina e computador',
-  central:'Biblioteca local na Central com um exemplo de prompt e as guias T3 Code e OpenBot',
+  central:'Central com as guias T3 Code e OpenBot',
   habblaud:'Agentes do Habblaud distribuídos pelas salas, com filtros de conta e máquina',
   desktop:'Painel nativo do Mac com os cartões Codex, Claude Code, Antigravity e Computador'
 };
@@ -59,7 +59,7 @@ tabs.forEach(tab => tab.onclick = () => {
   const name = tab.dataset.tela;
   tabs.forEach(x => x.setAttribute('aria-pressed', x === tab));
   info.textContent = tab.querySelector('span').textContent;
-  screen.src = 'assets/' + name + '.webp?r=9';
+  screen.src = 'assets/' + name + '.webp?r=10';
   screen.alt = legends[name];
   screen.removeAttribute('width');
   screen.removeAttribute('height');
@@ -92,12 +92,12 @@ function choose(button) {
   player.classList.toggle('retrato',name === 'vertical');
   player.width = name === 'vertical' ? 720 : 1280;
   player.height = name === 'vertical' ? 1280 : 720;
-  player.poster = 'assets/capa-'+name+'.webp?v=6';
-  player.src = 'assets/'+name+'.mp4?v=6';
+  player.poster = 'assets/capa-'+name+'.webp?v=7';
+  player.src = 'assets/'+name+'.mp4?v=7';
   const download = one('#baixar-filme');
   download.href = player.src;
   download.download = 'QuotaDesk-'+name+'.mp4';
-  download.textContent = 'Baixar vídeo '+name+(name === 'vertical' ? ' (36 MB)' : ' (40 MB)');
+  download.textContent = 'Baixar vídeo '+name+(name === 'vertical' ? ' (37 MB)' : ' (40 MB)');
   error.querySelector('a').href = player.src;
   error.hidden = true;
   if (t > 0) player.currentTime = t;

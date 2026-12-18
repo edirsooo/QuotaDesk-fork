@@ -1631,10 +1631,14 @@ internal sealed partial class MonitorForm : Form
     /// <summary>The footer's size in the single row (0) or in two rows with columns that wide, without changing which is in use.</summary>
     public SizeF SceneStripSizeOf(float card)
     {
-        var keep = FooterCard;
-        FooterCard = card;
+        // By the field, not the property. A size asked for is not a change of the scene, and it
+        // counted as two of them (there and back): the Central measures the other arrangements at every fit, so the
+        // revision was never the one of the picture it kept, and dragging the window's edge or the cards' divider with
+        // the cards on the right drew the whole picture at every move (CentralScene.HoldWhileSizing never held).
+        var keep = _footerCard;
+        _footerCard = card;
         try { return SceneStripSize; }
-        finally { FooterCard = keep; }
+        finally { _footerCard = keep; }
     }
 
     /// <summary>Rooms and cards in the compact layout, whatever shape the panel is in (the Central's footer).</summary>

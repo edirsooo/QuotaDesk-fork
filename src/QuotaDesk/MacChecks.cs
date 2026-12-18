@@ -15,7 +15,7 @@ namespace AIUsageMonitor;
 internal static class MacChecks
 {
     // Synthetic Mac readings and example process list.
-    private const string Sample = """
+    internal const string Sample = """
         @@MEM
         17179869184
         8
@@ -109,6 +109,69 @@ internal static class MacChecks
             Check(watch.Elapsed.TotalSeconds < 6, "offline em poucos segundos");
             Draw(folder, "mac-cartao-offline", offline.Current);
         }
+        // A render that did not go through the gate, as each account reads it (the rows and what the cards say are in
+        // MacGateLogicChecks; here the same readings are drawn, in both looks).
+        foreach (var (name, ok) in MacGateLogicChecks.Run()) Check(ok, "portão: " + name);
+        var unix = now.ToUnixTimeSeconds();
+        var calm = Sample.Split("@@TOP")[0] + "@@TOP\n@@HEAVY\n";
+        var outside = MacMonitor.Parse(calm + $"@@GATE\nme Ana\nworker Bruno {unix - 480} ffmpeg\n@@END", now, [], out _);
+        Check(outside is { GateOwner: "Bruno", GateOutside: true, Verdict: PcVerdict.Rendering, Task: { Label: "Render · Bruno", Process: "ffmpeg", Progress: null, Title: null } },
+            "render de outra conta fora da fila: Renderizando, pelo nome, sem percentual");
+        var mine = MacMonitor.Parse(Sample.Replace("@@END", $"@@GATE\nme Ana\nworker Ana {unix - 192} ffmpeg\n@@END"), now, [], out _);
+        Check(mine is { GateOwner: "Ana", GateOutside: true, Task: { Process: "ffmpeg", Title: "Exemplo A_final" } }, "render próprio fora da fila: o nome do dono e a leitura dos próprios processos");
+        var along = MacMonitor.Parse(calm + $"@@GATE\nme Alex\nactive Luna {unix - 128}\nworker Luna {unix - 120} ffmpeg\nworker Alex {unix - 300} blender\nwait Bia\n@@END", now, [], out _);
+        Check(along is { GateOwner: "Luna", GateOutside: false } && along.GateAlso.SequenceEqual(["Alex"]) && along.GateQueue.SequenceEqual(["Bia"]), "a vez do portão com outro render por fora: \"Também: Alex\"");
+        var pair = MacMonitor.Parse(calm + $"@@GATE\nme Ana\nworker Ana {unix - 192} ffmpeg\nworker Bruno {unix - 3900} blender\n@@END", now, [], out _);
+        Check(pair is { GateOwner: "Bruno", GateOutside: true } && pair.GateAlso.SequenceEqual(["Ana"]), "dois renders fora da fila: o mais antigo primeiro, \"Também: Ana\"");
+        var waited = MacMonitor.Parse(calm + $"@@GATE\nme Ana\nworker Bruno {unix - 480} ffmpeg\nwait Luna\n@@END", now, [], out _);
+        Check(waited is { GateOwner: "Bruno", GateOutside: true, Verdict: PcVerdict.Rendering } && waited.GateQueue.SequenceEqual(["Luna"]) && waited.GateOutsiders.SequenceEqual(["Bruno"]),
+            "render fora da fila com alguém esperando no portão: as duas coisas na leitura");
+        var unlisted = MacMonitor.Parse(Sample.Replace("@@END", "@@GATE\nme Ana\n@@END"), now, [], out _);
+        Check(unlisted is { GateOwner: "Ana", GateOutside: true, Task: { Process: "ffmpeg", Title: "Exemplo A_final" } } && unlisted.GateOutsiders.SequenceEqual(["Ana"]),
+            "render próprio sem linha do portão: o nome do dono, como no cartão da outra conta");
+        var look = Theme.Modern;
+        try
+        {
+            foreach (var modern in new[] { false, true })
+            {
+                Theme.Modern = modern;
+                var suffix = modern ? "-moderno" : "";
+                if (outside is not null) Draw(folder, "mac-fora-da-fila" + suffix, new MacState(true, outside, now, null), 276);
+                if (outside is not null) Draw(folder, "mac-fora-da-fila-estreita" + suffix, new MacState(true, outside, now, null), 222);
+                // Narrow cards with somebody waiting: a shorter wording, whole, that still says "fora da fila" and, while it fits, the queue's name.
+                if (waited is not null && TaskFooter.Gate(TaskFooter.Compose(waited.Task, null, now, null), waited, now) is { } foot)
+                    foreach (var width in new[] { 222f, 235f })
+                    {
+                        Draw(folder, $"mac-fora-da-fila-estreita-fila-{width:0}" + suffix, new MacState(true, waited, now, null), width);
+                        using var probe = new Bitmap(1, 1);
+                        using var pg = Graphics.FromImage(probe);
+                        var room = PcPaint.MacGateRoom(width);
+                        var shown = PcPaint.GateRest(pg, foot.Rest, room);
+                        var whole = Theme.TextWidth(pg, shown, Theme.Font("mono", 11f, FontStyle.Bold)) <= room;
+                        Check(whole && shown.Contains("Fora", StringComparison.Ordinal) && shown.Contains("Fila: Luna", StringComparison.Ordinal),
+                            $"cartão de {width:0} ({(modern ? "Moderno" : "Escritório")}): \"{shown}\" inteiro, fora da fila e com o nome da fila");
+                    }
+                if (mine is not null) Draw(folder, "mac-fora-da-fila-proprio" + suffix, new MacState(true, mine, now, null), 276);
+                if (along is not null) Draw(folder, "mac-fila-tambem" + suffix, new MacState(true, along, now, null), 276);
+                if (pair is not null) Draw(folder, "mac-fora-da-fila-dois" + suffix, new MacState(true, pair, now, null), 235);
+                if (waited is null) continue;
+                var waitedRows = PcPaint.MacSheet(new MacState(true, waited, now, null)).Rows.ToList();
+                var (byName, queueRow) = (waitedRows.FindIndex(r => r is { Label: "Fora da fila", Value: "Bruno", Sub: "render sem passar pela fila" }), waitedRows.FindIndex(r => r is { Label: "Fila de render", Value: "Luna" }));
+                Check(byName >= 0 && queueRow > byName && waitedRows.Any(r => r.Label == "Tarefa" && r.Value == "Render · Bruno · ffmpeg"),
+                    $"\"?\" do Mac ({(modern ? "Moderno" : "Escritório")}): com alguém na fila, \"Fora da fila\" vem antes de \"Fila de render\"");
+            }
+        }
+        finally { Theme.Modern = look; }
+        if (outside is not null)
+        {
+            var sheet = PcPaint.MacSheet(new MacState(true, outside, now, null));
+            Check(sheet.Rows.Any(r => r is { Label: "Fora da fila", Value: "Bruno" }) && sheet.Rows.Any(r => r.Label == "Tarefa" && r.Value == "Render · Bruno · ffmpeg")
+                && !sheet.Rows.Any(r => r.Label == "Fila de render"), "\"?\" do Mac: a tarefa pelo nome e a linha \"Fora da fila\"");
+            Check(MacMonitor.Describe(new MacState(true, outside, now, null)).Contains("Fora da fila · Bruno", StringComparison.Ordinal), "texto da leitura diz quem renderiza fora da fila");
+        }
+        if (waited is not null)
+            Check(MacMonitor.Describe(new MacState(true, waited, now, null)) is var said && said.Contains("Fora da fila · Bruno", StringComparison.Ordinal) && said.Contains("Fila de renderização · Luna", StringComparison.Ordinal),
+                "texto da leitura com fila: quem renderiza fora da fila e quem espera");
         Draw(folder, "mac-cartao-lendo", MacState.Unknown);
         Draw(folder, "mac-cartao-sem-leitura", new MacState(true, null, now.AddMinutes(-3), "SSH recusou a chave"));
         if (pc is not null) Draw(folder, "mac-cartao-renderizando", new MacState(true, pc, now, null));

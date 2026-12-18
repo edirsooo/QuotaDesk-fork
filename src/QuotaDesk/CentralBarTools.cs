@@ -313,6 +313,10 @@ internal sealed partial class CentralForm
     private void AddT3Items(ContextMenuStrip menu, string id)
     {
         AddLiveTools(menu, id);
+        // The T3 page in the Central's colours (while T3's own theme is "System") or left to T3.
+        var follows = CentralT3Guide.Theme(_settings.T3Theme) == CentralT3Guide.Follow;
+        menu.Items.Add(AppMenu.Check(menu, "Cores do T3 acompanham o QuotaDesk", follows, () => SetT3Theme(follows ? CentralT3Guide.Own : CentralT3Guide.Follow),
+            "Ligado: o T3 usa o claro ou escuro da Central enquanto o tema dele estiver em Sistema. Desligado: o T3 decide"));
         if (!UsesT3Mac) return;
         menu.Items.Add(AppMenu.Separator());
         menu.Items.Add(AppMenu.Heading(menu, "Uma aba só para o T3"));
@@ -322,6 +326,15 @@ internal sealed partial class CentralForm
             single ? "A aba do Pc volta ao lado da do Mac" : "Esconde a aba do Pc (a sessão continua viva); antes, entre no T3 Connect na aba T3"));
         menu.Items.Add(AppMenu.Item(menu, "Abrir Ambientes do T3 (entrar no T3 Connect)…", OpenT3Environments,
             "Abre Configurações → Conexões da aba T3: entre com a conta do T3 Connect para o PC aparecer ali"));
+    }
+
+    /// <summary>Saves the T3 colours choice and tells the open T3 pages at once; nothing changes when it cannot be saved.</summary>
+    private void SetT3Theme(string theme)
+    {
+        var before = _settings.T3Theme;
+        _settings.T3Theme = CentralT3Guide.Theme(theme);
+        if (!_settings.Volatile && !_settings.Save()) { _settings.T3Theme = before; ReportBarProblem(); return; }
+        ApplyT3Theme();
     }
 
     // ---------------------------------------------------------------- the update notice

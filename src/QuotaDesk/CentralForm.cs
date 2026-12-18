@@ -39,6 +39,10 @@ internal sealed class CentralTab
     public bool CanBack { get; set; }
     public bool CanForward { get; set; }
     public bool Loading { get; set; }
+    /// <summary>The next navigation is the Central's own notice of a T3 page that did not load (used once).</summary>
+    public bool NoticeNext { get; set; }
+    /// <summary>That notice is the page on screen: loading it again tries the T3 again (the navigation filter).</summary>
+    public bool Notice { get; set; }
     public bool PageReady { get; set; }
     /// <summary>Sleeping tabs: when it was last on screen, whether it sleeps, and where to wake it.</summary>
     public DateTime LastSeen { get; set; } = DateTime.Now;
@@ -61,14 +65,12 @@ internal sealed class CentralTab
     public Queue<DateTime> Falls { get; } = new();
     /// <summary>Downloads still arriving from this page: meanwhile it neither sleeps nor is let go.</summary>
     public HashSet<object> Downloads { get; } = [];
-    public bool IsArsenal => Id == "arsenal";
     public bool IsBrowser => Id == CentralForm.BrowserId;
     public bool IsT3 => Id == CentralForm.T3Id;
     public bool IsHabblaud => Id == CentralForm.HabblaudId;
     /// <summary>Orca's tab: like T3, its page lives only in its own host.</summary>
     public bool IsOrca => Id == CentralForm.OrcaId;
-    public bool IsChat => Url is null && !IsArsenal && !IsT3 && !IsHabblaud && !IsOrca;
-    public string? PendingInsert { get; set; }
+    public bool IsChat => Url is null && !IsT3 && !IsHabblaud && !IsOrca;
     // Following the apps: the conversation on screen and its file, how much of it the page has already
     // shown, and what the sidebar was last told - so both are redrawn when another app writes, and only then.
     public string? OpenId { get; set; }
@@ -145,11 +147,6 @@ internal sealed partial class CentralForm : DarkForm
     private readonly CentralBrowserStore _navStore;
     private BrowserLibraryForm? _library;
     private CentralTab _current;
-    private CentralTab? _arsenal, _previousPage;
-    private readonly Button _arsenalButton = ToolbarButton("Biblioteca", Theme.Cyan);
-    private readonly Button _courseButton = ToolbarButton("Link", Theme.Cyan);
-    internal static string CourseUrl => Uri.TryCreate(Environment.GetEnvironmentVariable("QUOTADESK_LINK_URL"), UriKind.Absolute, out var url) && url.Scheme is "http" or "https" ? url.AbsoluteUri : "";
-    private string? _courseTabId, _beforeCourse;
     private CreativeShelf? _shelf;
     private readonly System.Windows.Forms.Timer _postFlush = new() { Interval = 16 };
     private const int PostChunkLimit = 64;
@@ -172,10 +169,23 @@ internal sealed partial class CentralForm : DarkForm
     internal string T3MacUrl => _t3MacUrl.Value ?? "about:blank";
     private readonly Lazy<string> _t3MacName = new(() => MacConfig.T3Name);
     internal string T3MacName => _t3MacName.Value;
-    internal CentralTabChoice T3MacChoice => new(T3MacId, SingleT3 ? "T3" : T3MacName, Color.FromArgb(236, 238, 242), T3MacUrl);
+    internal CentralTabChoice T3MacChoice => new(T3MacId, SingleT3 ? "T3" : T3MacName, Color.FromArgb(236, 238, 242), T3MacNoticeOnly ? "about:blank" : T3MacUrl);
     /// <summary>Only the real Central (not a check) and only where T3 is adopted.</summary>
-    // Only on a PC that reaches the Mac (SSH alias "mac") and knows its T3 address; elsewhere only the local T3.
-    private bool UsesT3Mac => !_settings.Volatile && _settings.T3Adopted && MacQuota.Enabled && _t3MacUrl.Value is not null;
+    // Only on a PC that reaches the Mac (SSH alias "mac") and knows a T3 address the tab opens; elsewhere only the local T3.
+    private bool UsesT3Mac => !_settings.Volatile && _settings.T3Adopted && MacQuota.Enabled && CentralT3Policy.EnvironmentHostOf(_t3MacUrl.Value) is not null;
+    /// <summary>Whether this PC reaches the Mac at all, read once per Central.</summary>
+    private readonly Lazy<bool> _macHere = new(() => MacQuota.Enabled);
+    /// <summary>The Mac's tab with no address it opens: nothing of the T3 is set up in it, only the notice.</summary>
+    private bool T3MacNoticeOnly => CentralT3Policy.EnvironmentHostOf(_t3MacUrl.Value) is null;
+    /// <summary>
+    /// A PC that reaches the Mac but has no address the tab opens still has the Mac's tab, with the reason and the way
+    /// to the Configurações in it. The rule is <see cref="CentralT3Guide.ExplainsMac"/>.
+    /// </summary>
+    private bool ExplainsT3Mac => !_settings.Volatile && T3MacNoticeOnly && CentralT3Guide.ExplainsMac(_settings.T3Adopted, CentralT3Guide.Mac(_macHere.Value, _t3MacUrl.Value));
+    /// <summary>The Mac's tab is offered in the row: the T3 itself, or the notice of why it cannot open.</summary>
+    private bool HasT3MacTab => UsesT3Mac || ExplainsT3Mac;
+    /// <summary>This PC's own T3 tab: named "T3 · este PC" beside the Mac's.</summary>
+    private CentralTabChoice LocalT3Choice => FixedTabs.First(f => f.Id == T3Id) is var t && (_settings.Volatile || !HasT3MacTab) ? t : t with { Title = CentralT3Guide.LocalName };
     /// <summary>Habblaud's tab. Not one of FixedTabs: it only exists while open, on a computer that has it.</summary>
     public const string HabblaudId = "habblaud";
 
@@ -210,28 +220,17 @@ internal sealed partial class CentralForm : DarkForm
         _startupSites = startup.Where(tab => tab.IsExtra).Select(tab => tab.Id).ToHashSet();
         // with the single "T3" tab the PC's own tab stays out (it would come back as the "first tab" when Orca and Pc are both off).
         var skipPc = SingleT3 && !_settings.HiddenTabs.Contains(T3MacId);
-        foreach (var choice in startup) if (!(skipPc && choice.Id == T3Id)) _tabs.Add(CreateTab(choice));
-        // the T3 on the Mac is the default T3; the local one stays as "T3 (este PC)" (checks keep the old layout).
-        var withMac = UsesT3Mac && !_settings.HiddenTabs.Contains(T3MacId);
+        foreach (var choice in startup) if (!(skipPc && choice.Id == T3Id)) _tabs.Add(CreateTab(choice.Id == T3Id ? LocalT3Choice : choice));
+        // the T3 on the Mac is the default T3; the local one stays as "T3 · este PC" (checks keep the old layout).
+        var withMac = HasT3MacTab && !_settings.HiddenTabs.Contains(T3MacId);
         if (withMac) _tabs.Insert(_tabs.FindIndex(tab => tab.IsT3) is var at and >= 0 ? at : SlotFor(T3Id), CreateTab(T3MacChoice));
         var selectedId = _settings.StartupTabId(startup);
-        if (withMac && (selectedId == T3Id || _settings.LastTab is T3Id or T3MacId)) selectedId = T3MacId;
+        // only a Mac tab that opens the T3 takes the start; the notice stays reachable from its own tab.
+        if (withMac && UsesT3Mac && (selectedId == T3Id || _settings.LastTab is T3Id or T3MacId)) selectedId = T3MacId;
         _current = _tabs.Find(tab => tab.Id == selectedId) ?? _tabs[0];
 
         _strip = new CentralStrip(this) { TabStop = _settings.Accessibility };
         Controls.Add(_strip);
-        Bar.Controls.Add(_arsenalButton);
-        Bar.Controls.Add(_courseButton);
-        _courseButton.Visible = !_settings.PreviewLibrary && CourseUrl.Length > 0;
-        _courseButton.Click += (_, _) =>
-        {
-            if (_courseTabId != _current.Id) { OpenCourse(); return; }
-            var previous = _tabs.FirstOrDefault(t => t.Id == _beforeCourse && t != _current)
-                ?? _tabs.FirstOrDefault(t => t != _current);
-            if (previous is not null) Select(previous);
-            else AddTab(null);
-        };
-        _arsenalButton.Click += (_, _) => ToggleArsenal();
         _shelf = new CreativeShelf(this);
         Bar.Controls.Add(_shelf);
         SetUpBrowser();
@@ -256,6 +255,8 @@ internal sealed partial class CentralForm : DarkForm
             {
                 Visible = _settings.ShowScene, CardsOnly = () => CardsOnlyGet(), Position = () => EffectiveCardsPosition,
                 MissingHeight = () => _strip.AddressRoom, CardMenu = ShowCardMenu,
+                // The divider beside the cards; its size is the user's, saved in central.json.
+                UserShare = side => _settings.CardsSize(side), SaveShare = SaveCardsSize,
             };
             Controls.Add(_scene);
         }
@@ -267,7 +268,7 @@ internal sealed partial class CentralForm : DarkForm
         Place();
         Shown += (_, _) =>
         {
-            if (_settings.PreviewLibrary) OpenArsenal(); else Select(_current);
+            Select(_current);
             ArrangeTitleButtons();
             AfterMove();
             _ = WarmAsync();
@@ -332,7 +333,7 @@ internal sealed partial class CentralForm : DarkForm
     internal bool CanManageRemotes => !_settings.Volatile && RemotePc.Enabled;
     internal bool BrowserSavePasswords => _settings.BrowserSavePasswords;
     internal BrowserLibraryForm? LibraryForTests => _library;
-    internal CentralTab? FindPage(string id) => id == "arsenal" ? _arsenal : _tabs.FirstOrDefault(tab => tab.Id == id);
+    internal CentralTab? FindPage(string id) => _tabs.FirstOrDefault(tab => tab.Id == id);
     internal bool Maximized => _maximized;
     // With T3 the old chat tabs have no place in the row: one that is there anyway can always be closed.
     internal bool CanClose(CentralTab tab) => (tab.Closable || _settings.T3Adopted && CentralSettings.ClassicIds.Contains(tab.Id)) && _tabs.Count > 1;
@@ -374,23 +375,6 @@ internal sealed partial class CentralForm : DarkForm
         FitHabblaud();
     }
 
-    private static Button ToolbarButton(string title, Color accent)
-    {
-        var button = new PillButton
-        {
-            Text = title,
-            AccessibleName = title,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.Skin(Color.FromArgb(29, accent)),
-            ForeColor = accent,
-            UseVisualStyleBackColor = false,
-            Cursor = Cursors.Hand
-        };
-        button.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(160, accent));
-        button.FlatAppearance.MouseOverBackColor = Theme.Skin(Color.FromArgb(51, accent));
-        return button;
-    }
-
     // Recompute from the source colours even when the window was first opened in Moderno.
     // Do not retain disposed tabs, or repaint WebView2 pages belonging to external sites.
     internal void SkinChanged()
@@ -412,44 +396,22 @@ internal sealed partial class CentralForm : DarkForm
 
     private void ArrangeTitleButtons()
     {
-        var height = Px(31);
-        var y = (Bar.Height - height) / 2;
-        var right = Bar.Width - Bar.ButtonsWidth - Px(8);
-        _courseButton.SetBounds(right - Px(92), y, Px(92), height);
-        _arsenalButton.SetBounds((!_settings.PreviewLibrary && CourseUrl.Length > 0 ? _courseButton.Left : right) - Px(118), y, Px(110), height);
-        _arsenalButton.Font = Theme.Font("mono", 14f * _s, FontStyle.Bold);
-        _courseButton.Font = _arsenalButton.Font;
         // T3 Code, Orca and Habblaud stay grouped at the top-left right after the title, separated by a thin divider from the creative tools.
         var left = Bar.TitleEnd() + Px(10);
         left = ArrangeAgentIcons(left, Bar.Height, _s);
-        _shelf?.Fit(left, Math.Max(0, _arsenalButton.Left - Px(12) - left), Bar.Height, _s);
+        _shelf?.Fit(left, Math.Max(0, TitleToolsRight - Px(12) - left), Bar.Height, _s);
         SyncAgentDividerVisibility();
         UpdateTitleButtonStates();
     }
 
-    /// <summary>Which of "Arsenal", agents, and creative logos is in front or active: no geometry here.</summary>
+    /// <summary>Where the agents and the creative tools end in the title bar: just before the window's own buttons.</summary>
+    private int TitleToolsRight => Bar.Width - Bar.ButtonsWidth - Px(8);
+
+    /// <summary>Which of the agents and creative logos is in front or active: no geometry here.</summary>
     private void UpdateTitleButtonStates()
     {
         _shelf?.SyncLit();
         UpdateAgentIconStates();
-        PaintTitleButton(_courseButton, _courseTabId == _current.Id);
-        PaintTitleButton(_arsenalButton, _current.IsArsenal);
-    }
-
-    private static void PaintTitleButton(Button button, bool on)
-    {
-        if (Theme.Modern)
-        {
-            button.BackColor = on ? Theme.ModernSelected : Theme.ModernRaised;
-            button.ForeColor = Theme.ModernText;
-            button.FlatAppearance.BorderColor = on ? Theme.ModernAccent : Theme.ModernEdge;
-            button.FlatAppearance.MouseOverBackColor = Theme.ModernSelected;
-            return;
-        }
-        button.ForeColor = Theme.Cyan;
-        button.FlatAppearance.MouseOverBackColor = Color.FromArgb(51, Theme.Cyan);
-        button.FlatAppearance.BorderColor = Theme.Skin(Color.FromArgb(on ? 255 : 160, Theme.Cyan));
-        button.BackColor = Theme.Skin(Color.FromArgb(on ? 63 : 29, Theme.Cyan));
     }
 
     protected override void OnDpiChanged(DpiChangedEventArgs e)
@@ -590,7 +552,7 @@ internal sealed partial class CentralForm : DarkForm
         _settings.Bounds = [bounds.X, bounds.Y, bounds.Width, bounds.Height];
         _settings.Maximized = _maximized;
         _settings.Screen = System.Windows.Forms.Screen.FromControl(this).DeviceName;
-        var lastTab = _current.IsArsenal ? _previousPage : _current;
+        CentralTab? lastTab = _current;
         if (lastTab is { IsHabblaud: true }) lastTab = HabblaudReturn();
         _settings.LastTab = lastTab is { Closable: false } && _tabs.Contains(lastTab) ? lastTab.Id : _settings.T3Adopted ? T3Id : "claude";
         RememberSites();
@@ -666,11 +628,6 @@ internal sealed partial class CentralForm : DarkForm
         base.OnKeyDown(e);
         if (QuickKey(e)) { e.Handled = true; e.SuppressKeyPress = true; return; }
         if (e.Control && e.KeyCode == Keys.T) { AddTab(null); e.Handled = true; }
-        else if (_current.IsArsenal && (e.KeyCode == Keys.Escape || e.Control && e.KeyCode == Keys.W))
-        {
-            ToggleArsenal();
-            e.Handled = true;
-        }
         else if (e.Control && e.KeyCode == Keys.W && CanClose(_current)) { CloseTab(_current); e.Handled = true; }
         else if (e.Control && e.Shift && e.KeyCode == Keys.B && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud)
         {
@@ -690,7 +647,7 @@ internal sealed partial class CentralForm : DarkForm
             e.Handled = true;
             e.SuppressKeyPress = true;
         }
-        else if (e.Control && e.KeyCode == Keys.L && !_current.IsChat && !_current.IsArsenal && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud && !_current.IsFilePreview && _current.DiffJson is null) { _strip.FocusAddress(); e.Handled = true; }
+        else if (e.Control && e.KeyCode == Keys.L && !_current.IsChat && !_current.IsT3 && !_current.IsOrca && !_current.IsHabblaud && !_current.IsFilePreview && _current.DiffJson is null) { _strip.FocusAddress(); e.Handled = true; }
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
@@ -700,9 +657,7 @@ internal sealed partial class CentralForm : DarkForm
         _ = Task.Run(() => { foreach (var chat in chats) try { chat.Dispose(); } catch (Exception) { } });
         try
         {
-            var pages = AllPages;
-            if (_arsenal is not null) pages = pages.Append(_arsenal);
-            foreach (var tab in pages.ToArray())
+            foreach (var tab in AllPages.ToArray())
             {
                 try { tab.View?.Dispose(); } catch (Exception ex) when (ex is COMException or InvalidOperationException) { }
                 tab.View = null;
@@ -805,10 +760,7 @@ internal sealed partial class CentralForm : DarkForm
 
     internal void Select(CentralTab tab)
     {
-        if (tab.IsHabblaud && !_current.IsHabblaud && (_current.IsArsenal ? _previousPage : _current) is { IsHabblaud: false } from) _beforeHabblaud = from.Id;
-        if (tab.Id == _courseTabId && tab != _current)
-            _beforeCourse = (_current.IsArsenal ? _previousPage : _current)?.Id;
-        if (tab.IsArsenal && !_current.IsArsenal) _previousPage = _current;
+        if (tab.IsHabblaud && !_current.IsHabblaud) _beforeHabblaud = _current.Id;
         _current.LastSeen = tab.LastSeen = DateTime.Now;
         _current = tab;
         // One layout for the whole change: the row (with or without the address bar) and the page that goes
@@ -826,8 +778,7 @@ internal sealed partial class CentralForm : DarkForm
 
     internal void Select(string id)
     {
-        if (id == "arsenal") OpenArsenal();
-        else if (FindPage(id) is { } tab) Select(tab);
+        if (FindPage(id) is { } tab) Select(tab);
         else if (IsWebChatId(id)) SetAgentVisible(id, true);
         else if (Sites.Any(site => site.Id == id)) OpenCreativeSite(id);
         else if (AvailableTabs().FirstOrDefault(choice => choice.Id == id) is { } choice)
@@ -897,26 +848,6 @@ internal sealed partial class CentralForm : DarkForm
         }
         Offer(-1, "Mover guia para a esquerda");
         Offer(1, "Mover guia para a direita");
-    }
-
-    internal void OpenArsenal() =>
-        Select(_arsenal ??= CreateTab(new CentralTabChoice("arsenal", "Biblioteca", Theme.Cyan)));
-
-    internal void OpenCourse()
-    {
-        if (CourseUrl.Length == 0) return;
-        var tab = _tabs.FirstOrDefault(t => t.Id == _courseTabId)
-            ?? _tabs.FirstOrDefault(t => IsRegularBrowsingTab(t) && t.Address == CourseUrl)
-            ?? AddTab(CourseUrl, select: false);
-        _courseTabId = tab.Id;
-        Select(tab);
-    }
-
-    internal void ToggleArsenal()
-    {
-        if (_current.IsArsenal)
-            Select(_previousPage is { } previous && _tabs.Contains(previous) ? previous : _tabs[0]);
-        else OpenArsenal();
     }
 
     internal void OpenCreativeSite(string id)
@@ -1046,7 +977,7 @@ internal sealed partial class CentralForm : DarkForm
     private async Task ShowAsync(CentralTab tab)
     {
         // A form becomes visible before Shown. The isolated preview must never open the selected web account.
-        if (_settings.PreviewLibrary && !tab.IsArsenal) return;
+        if (_settings.OfflinePreview) return;
         if (tab.IsT3) { ShowT3(); UpdateAgentIconStates(); return; }
         if (tab.IsOrca) { ShowOrca(); UpdateAgentIconStates(); return; }
         if (tab.IsHabblaud) { ShowHabblaud(); UpdateAgentIconStates(); return; }
@@ -1075,7 +1006,6 @@ internal sealed partial class CentralForm : DarkForm
             tab.View.BringToFront();
             if (!_strip.AddressFocused) tab.View.Focus();
             foreach (var other in _tabs) if (other.View is { } v && !ReferenceEquals(other, tab)) v.Visible = false;
-            if (!tab.IsArsenal && _arsenal?.View is { } arsenalView) arsenalView.Visible = false;
             LeaveOthers();
             await ArrangeFloatAsync();
         }
@@ -1150,7 +1080,7 @@ internal sealed partial class CentralForm : DarkForm
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
             core.Settings.AreDefaultContextMenusEnabled = true;
             // The chat page and the app's fonts are files next to the exe, served under a name of their own.
-            ConfigureLocalDocument(core, microphone: true);
+            ConfigureLocalDocument(core);
             CentralSkin.Watch(core);
             core.WebMessageReceived += (_, e) => { if (e.Source.Split('?')[0] == "https://central.quotadesk/chat.html") OnChatMessage(tab, e.WebMessageAsJson); };
             core.NewWindowRequested += (_, e) => { e.Handled = true; if (Web(e.Uri)) AddTab(e.Uri); };
@@ -1187,12 +1117,6 @@ internal sealed partial class CentralForm : DarkForm
             if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited || IsDisposed || !IsHandleCreated) return;
             BeginInvoke(() => Fallen(tab, view, usedEnvironment));
         };
-        if (tab.IsArsenal)
-        {
-            ApplyBrowsingSecuritySettings(tab, core);
-            ConfigureArsenal(tab, core);
-            return;
-        }
         if (tab.T3Asset is { } asset)
         {
             ApplyBrowsingSecuritySettings(tab, core);
@@ -1221,10 +1145,30 @@ internal sealed partial class CentralForm : DarkForm
             return;
         }
         ApplyBrowsingSecuritySettings(tab, core);
-        if (tab.Id == T3MacId)
+        if (tab.Id == T3MacId && !T3MacNoticeOnly)   // With no address the tab opens, only the notice (below)
         {
             _macRoute = null;
             _ = IdentifyEnvironmentsAsync();
+            // The page follows the Central's colours, and a page that did not load says why in the tab (CentralT3Guide has the words).
+            bool Alive() => !IsDisposed && !view.IsDisposed && ReferenceEquals(tab.View, view);
+            var started = "";
+            var askedAgain = false;
+            await PreferSchemeAsync(core, T3Scheme);
+            if (!Alive()) return;
+            core.NavigationStarting += (_, e) =>
+            {
+                started = e.Uri;
+                _ = PreferSchemeAsync(core, T3Scheme);
+            };
+            core.NavigationCompleted += (_, e) =>
+            {
+                if (!Alive()) return;
+                var own = CentralT3Policy.ToEnvironment(CentralT3Policy.EnvironmentHostOf(T3MacUrl) ?? "", started);
+                // Only what means "nobody answered there": a cancelled or replaced navigation and a download are not it.
+                if (own && CentralT3Guide.IsDown(e.IsSuccess, e.WebErrorStatus.ToString(), e.HttpStatusCode)) ShowT3MacDown(tab, core);
+                // The Mac was off when the tab was made: once its page loads, ask again which T3 it is, so the tab gets its name.
+                else if (own && e.IsSuccess && _macEnvironment is null && !askedAgain) { askedAgain = true; _ = IdentifyEnvironmentsAsync(); }
+            };
             core.SourceChanged += (_, _) =>
             {
                 if (IsDisposed || view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
@@ -1234,19 +1178,38 @@ internal sealed partial class CentralForm : DarkForm
             await DressT3MacAsync(core, () => !IsDisposed && !view.IsDisposed && ReferenceEquals(tab.View, view));
             if (view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
         }
-        core.SourceChanged += (_, _) => { tab.Address = core.Source == "about:blank" ? "" : core.Source; if (ReferenceEquals(_current, tab)) _strip.ShowAddress(); SiteMoved(tab); };
+        // Under the notice the address box keeps the T3's own address, never the notice's "data:…".
+        core.SourceChanged += (_, _) => { tab.Address = tab.Notice ? CentralT3Guide.NoticeAddress(_t3MacUrl.Value) : core.Source == "about:blank" ? "" : core.Source; if (ReferenceEquals(_current, tab)) _strip.ShowAddress(); SiteMoved(tab); };
         core.HistoryChanged += (_, _) => { tab.CanBack = core.CanGoBack; tab.CanForward = core.CanGoForward; _strip.Invalidate(); };
         core.Settings.AreHostObjectsAllowed = false;
         core.Settings.AreDevToolsEnabled = false;
         core.PermissionRequested += (_, e) => e.SavesInProfile = false;
         core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
         core.FrameNavigationStarting += (_, e) => { if (!OpensWindow(e.Uri) && e.Uri != "about:srcdoc") e.Cancel = true; };
-        core.NavigationStarting += (_, e) => { if (!OpensWindow(e.Uri)) { e.Cancel = true; return; } tab.Loading = true; _strip.Invalidate(); };
+        core.NavigationStarting += (_, e) =>
+        {
+            // The one page not from the web is the Central's notice in the Mac's T3 tab (ShowT3MacDown,
+            // ShowT3MacNotice), let through once. Review of the same day: loaded again (the reload button, F5, Ctrl+R)
+            // it used to die here in silence; now that means "try the T3 again", and its link to the Configurações
+            // opens them. The rule is CentralT3Guide.Navigation; a tab that never showed a notice is filtered as before.
+            var step = CentralT3Guide.Navigation(tab.NoticeNext, tab.Notice, e.Uri, OpensWindow(e.Uri));
+            tab.NoticeNext = false;
+            if (step is CentralT3Guide.NoticeNav.Web or CentralT3Guide.NoticeNav.Show)
+            {
+                tab.Notice = step == CentralT3Guide.NoticeNav.Show;
+                tab.Loading = true; _strip.Invalidate();
+                return;
+            }
+            e.Cancel = true;
+            bool Here() => !view.IsDisposed && ReferenceEquals(tab.View, view);
+            if (step == CentralT3Guide.NoticeNav.Retry) Ui(() => { if (Here()) RetryT3Mac(tab, core); });
+            else if (step == CentralT3Guide.NoticeNav.Settings) Ui(() => { if (Here()) OpenAppSettings?.Invoke(); });
+        };
         core.NavigationCompleted += (_, e) =>
         {
             tab.Loading = false;
             if (e.IsSuccess && !tab.IsBrowser) _navStore.RecordVisit(core.Source, core.DocumentTitle);
-            if (e.IsSuccess && tab.Id == T3MacId) _ = ProbeT3MacAsync();
+            if (e.IsSuccess && tab.Id == T3MacId && !tab.Notice) _ = ProbeT3MacAsync();   // the notice is not the Mac's page: nothing to prove on it
             _strip.Invalidate();
         };
         core.DocumentTitleChanged += (_, _) =>
@@ -1336,7 +1299,12 @@ internal sealed partial class CentralForm : DarkForm
         var watched = await WatchEditsAsync(tab, view, core);
         if (view.IsDisposed || !ReferenceEquals(tab.View, view)) return;
         tab.Unwatched = !watched;
-        if (navigate)
+        if (navigate && tab.Id == T3MacId && T3MacNoticeOnly)
+        {
+            ShowT3MacNotice(tab, core);   // No address the tab opens: why, and where to fix it
+            tab.ResumeAddress = null;
+        }
+        else if (navigate)
         {
             // A tab let go while asleep comes back on the page it was showing, not on its home.
             var to = Web(tab.ResumeAddress) ? tab.ResumeAddress! : tab.Url!;
@@ -1407,7 +1375,7 @@ internal sealed partial class CentralForm : DarkForm
     private readonly Queue<DateTime> _fallen = new();
 
     /// <summary>
-    /// A site, the Navegador, the Arsenal or a preview whose browser process is gone: its dead view is let go
+    /// A site, the Navegador or a preview whose browser process is gone: its dead view is let go
     /// and the tab opens again when chosen; the one in front, at once (at most three times a minute).
     /// </summary>
     private void Fallen(CentralTab tab, WebView2 view, CoreWebView2Environment? environment)
@@ -1440,7 +1408,7 @@ internal sealed partial class CentralForm : DarkForm
 
     internal void Navigate(string text)
     {
-        if (_current.IsChat || _current.IsArsenal || _current.IsT3 || _current.IsOrca || _current.IsHabblaud || _current.IsFilePreview || _current.DiffJson is not null || CoreOf(_current) is not { } core) return;
+        if (_current.IsChat || _current.IsT3 || _current.IsOrca || _current.IsHabblaud || _current.IsFilePreview || _current.DiffJson is not null || CoreOf(_current) is not { } core) return;
         text = text.Trim();
         if (text.Length == 0) return;
         var url = Web(text) ? text
@@ -1452,7 +1420,8 @@ internal sealed partial class CentralForm : DarkForm
 
     internal void Back() => OnPage(core => { if (core.CanGoBack) core.GoBack(); });
     internal void Forward() => OnPage(core => { if (core.CanGoForward) core.GoForward(); });
-    internal void Reload() => OnPage(core => { if (_current.Loading) core.Stop(); else core.Reload(); });
+    // On the notice of the Mac's T3, "reload" is "try the T3 again" (before, it reloaded the notice, which the filter refused).
+    internal void Reload() => OnPage(core => { if (_current.Loading) core.Stop(); else if (_current.Notice) RetryT3Mac(_current, core); else core.Reload(); });
     internal void Home() { if (!_current.Closable && _current.Url is { } url) OnPage(core => core.Navigate(url)); }
 
     /// <summary>A browser button on the page in front; one that just died does nothing.</summary>
@@ -1469,16 +1438,15 @@ internal sealed partial class CentralForm : DarkForm
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
-    private static void ConfigureLocalDocument(CoreWebView2 core, bool microphone)
+    private static void ConfigureLocalDocument(CoreWebView2 core)
     {
         core.Settings.AreHostObjectsAllowed = false;
         core.SetVirtualHostNameToFolderMapping("central.quotadesk", Path.Combine(AppContext.BaseDirectory, "central"), CoreWebView2HostResourceAccessKind.Deny);
-        if (microphone)
-            core.SetVirtualHostNameToFolderMapping("fonts.quotadesk", Path.Combine(AppContext.BaseDirectory, "fonts"), CoreWebView2HostResourceAccessKind.Allow);
+        core.SetVirtualHostNameToFolderMapping("fonts.quotadesk", Path.Combine(AppContext.BaseDirectory, "fonts"), CoreWebView2HostResourceAccessKind.Allow);
         core.PermissionRequested += (_, e) =>
         {
             e.SavesInProfile = false;
-            e.State = microphone && e.PermissionKind == CoreWebView2PermissionKind.Microphone &&
+            e.State = e.PermissionKind == CoreWebView2PermissionKind.Microphone &&
                 Uri.TryCreate(e.Uri, UriKind.Absolute, out var origin) && origin.GetLeftPart(UriPartial.Authority) == "https://central.quotadesk"
                 ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
             e.Handled = true;
@@ -1489,7 +1457,7 @@ internal sealed partial class CentralForm : DarkForm
     }
 
     internal static bool IsRegularBrowsingTab(CentralTab tab) =>
-        !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && !tab.IsFilePreview && tab.DiffJson is null;
+        !tab.IsChat && !tab.IsBrowser && !tab.IsT3 && !tab.IsOrca && !tab.IsHabblaud && !tab.IsFilePreview && tab.DiffJson is null;
 
     private void ApplyBrowsingSecuritySettings(CentralTab tab, CoreWebView2 core)
     {
@@ -2350,11 +2318,6 @@ internal sealed partial class CentralForm : DarkForm
                     {
                         tab.PendingOpen = null;
                         _ = mesa is null ? OpenSessionAsync(tab, open.Id, open.Cwd, open.File) : OpenMesaAsync(tab, mesa, open.Id, open.Cwd, open.File);
-                    }
-                    if (tab.PendingInsert is { Length: > 0 } insertText)
-                    {
-                        tab.PendingInsert = null;
-                        Post(tab, new { t = "insert", text = insertText });
                     }
                     PostOthers(tab.Id);
                     if (ReferenceEquals(tab, _floated)) PostFloat(focus: true);
@@ -3404,11 +3367,13 @@ internal sealed record PanelScene(Func<float, SizeF> Size, Action<float> Stack, 
 {
     /// <summary>The "?" of a card under a point of the footer: its sheet, a key and the icon (panel units).</summary>
     public Func<PointF, (InfoSheet Sheet, string Key, RectangleF Icon)?>? Info { get; init; }
-    /// <summary>Monotonic revision bumped when scene inputs change.</summary>
+    /// <summary>Monotonic revision bumped when scene inputs change. A size
+    /// asked for (<c>Size</c>) is not one of them, only the arrangement really put in use (<c>Stack</c>): the footer measures
+    /// the arrangements it is not using at every fit, and keeps its picture while the revision holds.</summary>
     public Func<long>? Revision { get; init; }
     /// <summary>True when active motion/countdowns warrant fast animation ticks.</summary>
     public Func<bool>? IsAnimated { get; init; }
-    /// <summary>How many cards the panel shows.</summary>
+    /// <summary>How many cards the panel shows (the footer of only the cards picks its columns by it).</summary>
     public Func<int>? Items { get; init; }
     /// <summary>False when the panel draws only the cards: the right column then has no rooms.</summary>
     public Func<bool>? Rooms { get; init; }
@@ -3453,7 +3418,9 @@ internal sealed class CentralScene : Control
     private const float Beside = -1, Tower = -2, Tower3 = -3, Tower1 = -4;
     private static float TowerShare(float card) => card == Tower3 ? 0.44f : card == Tower1 ? 0.26f : 0.34f;
     /// <summary>The widest part of the window the column of only the cards takes: one column of them, or two.</summary>
-    private static float CardsShare(float card) => (int)(card / MonitorForm.FooterGridCode) <= 1 ? 0.26f : 0.37f;
+    private static float CardsShare(float card) => CentralCardsSize.CardsShare((int)(card / MonitorForm.FooterGridCode));
+    /// <summary>The footer's code for only the cards in that many columns, each card at its own width (the column on the right).</summary>
+    private static float GridCode(int columns) => columns * MonitorForm.FooterGridCode + MonitorForm.GridCellMin;
 
     /// <summary>"bottom" or "right" (Settings → Aparência and the gear): set by the Central.</summary>
     internal Func<string> Position = () => "bottom";
@@ -3464,30 +3431,83 @@ internal sealed class CentralScene : Control
     private float ColumnHeight => Math.Max(1, Height - MissingHeight() - 2 * Pad);
     internal string? DockForTests => Dock.ToString();
 
-    /// <summary>The whole width when that fits in the share of the window the arrangement may take; otherwise as tall as that allows, centred.</summary>
+    /// <summary>
+    /// Along the bottom: the whole width when that fits in the share of the window's height the arrangement may take;
+    /// otherwise as tall as that allows, centred. On the right: as
+    /// tall as the column really is, up to the share of the window's width the arrangement may take and to
+    /// CentralCardsSize.MaxZoom; the cards alone no longer stop at 90% of their own size there, which left a tall window
+    /// with a band above and another below them (four cards or more; up to three keep that reading size while the size is
+    /// automatic, CentralCardsSize.AutoZoom). With the divider dragged (<see cref="_room"/>), the size the user chose
+    /// replaces the built-in share on either side, and nothing else stops the cards.
+    /// </summary>
     private float ZoomOf(float card)
     {
         var size = _panel.Size(card);
         if (size.Width <= 0 || size.Height <= 0 || Parent is null) return 0;
-        float zoom;
-        if (card >= MonitorForm.FooterGridCode && Dock == DockStyle.Right)
-            zoom = Math.Min(ColumnHeight / size.Height, (Parent.ClientSize.Width * CardsShare(card) - 2 * Pad) / size.Width);
-        else if (card <= Tower)
+        // Only the cards along the bottom: the zoom FitCards chose with the arrangement (CentralFooterFit.CardsBottom).
+        if (card >= MonitorForm.FooterGridCode && Dock == DockStyle.Bottom && card == _cardsCode && _cardsZoom > 0) return _cardsZoom;
+        var grid = card >= MonitorForm.FooterGridCode && Dock == DockStyle.Right;
+        if (grid || card <= Tower)
         {
-            zoom = Math.Min(ColumnHeight / size.Height, (Parent.ClientSize.Width * TowerShare(card) - 2 * Pad) / size.Width);
-            if (card == Tower1) zoom = Math.Min(zoom, 0.95f * _s);   // one or two cards alone stay at reading size
+            if (_roomRight && _room > 0) return CentralCardsSize.ZoomRight(size, ColumnHeight, _room, Pad, float.MaxValue);
+            // Three cards alone or fewer stay at the reading size, as before (CentralCardsSize.AutoZoom).
+            var most = grid ? CentralCardsSize.AutoZoom(_panel.Items?.Invoke() ?? 6) : CentralCardsSize.MaxZoom;
+            var zoom = CentralCardsSize.ZoomRight(size, ColumnHeight, Parent.ClientSize.Width * (grid ? CardsShare(card) : TowerShare(card)), Pad, most * _s);
+            return card == Tower1 ? Math.Min(zoom, 0.95f * _s) : zoom;   // one or two cards alone stay at reading size
         }
-        else zoom = Math.Min((Width - 2 * Pad) / size.Width, Math.Max(150 * _s, Parent.ClientSize.Height * (card != 0 ? 0.42f : 0.36f)) / size.Height);
+        if (!_roomRight && _room > 0) return Math.Min((Width - 2 * Pad) / size.Width, (_room - 2 * Pad) / size.Height);
+        var fit = Math.Min((Width - 2 * Pad) / size.Width, Math.Max(150 * _s, Parent.ClientSize.Height * (card != 0 ? 0.42f : 0.36f)) / size.Height);
         // Only the cards: they stop a little under their own size, so the footer gets smaller instead of the cards bigger.
-        return CardsAlone ? Math.Min(zoom, CardsZoom * _s) : zoom;
+        return CardsAlone ? Math.Min(fit, CardsZoom * _s) : fit;
     }
 
-    /// <summary>No rooms: the cards-only choice, the Moderno, or a panel with no rooms to draw.</summary>
-    private bool CardsAlone => CardsOnly() || _panel.Rooms?.Invoke() == false;
+    /// <summary>
+    /// What the divider gave the cards on the side they are on, padding included (the column's width
+    /// on the right, the footer's height along the bottom); 0 = automatic. Worked out by <see cref="Fit"/> for the window as
+    /// it is, between the least the cards are read at and what leaves the page its own (CentralCardsSize).
+    /// </summary>
+    private float _room;
+    private bool _roomRight;   // the side it was worked out for
+
+    private float RoomNow()
+    {
+        if (Parent is null) return 0;
+        var right = _roomRight = OnRight;
+        var share = _gripShare ?? UserShare(right ? "right" : "bottom");
+        // On the other side still (the move is on its way, Redock): measured right after it.
+        if (!(share > 0) || Dock != (right ? DockStyle.Right : DockStyle.Bottom)) return 0;
+        var (window, alone) = (Parent.ClientSize, CardsAlone && _panel.Items is not null);
+        if (right)
+            return CentralCardsSize.RoomRight(share, window.Width, ColumnHeight, _s, Pad,
+                alone ? new[] { 1, 2 }.Select(columns => _panel.Size(GridCode(columns))) : new[] { Tower1, Tower, Tower3 }.Select(_panel.Size));
+        var items = Math.Max(1, _panel.Items?.Invoke() ?? 1);
+        // The page starts under whatever is docked at the top (the title, the tabs with the address row).
+        var top = Parent.Controls.Cast<Control>().Where(c => c.Visible && c.Dock == DockStyle.Top).Select(c => c.Bottom).DefaultIfEmpty(Parent.Padding.Top).Max();
+        // The cards alone never go under the size they are read at, so their least is the height their
+        // arrangement needs at this width (two rows on a narrow window), not one row's: under it they were cut off.
+        return CentralCardsSize.RoomBottom(share, window.Height, window.Height - top - Parent.Padding.Bottom - MissingHeight(), _s,
+            alone ? CentralFooterFit.LeastBottom(items, window.Width - 2 * Pad, _s, Pad, MonitorForm.GridCellMin, MonitorForm.GridCellMax, GridOf(items))
+                : CentralCardsSize.MinHeight(new[] { 0f, Beside }.Select(_panel.Size), _s, Pad));
+    }
+
+    /// <summary>The grid's picture by its sums: asking the panel for each try would make it draw the footer again.</summary>
+    private static Func<int, float, SizeF> GridOf(int items) =>
+        (columns, cell) => CentralFooterFit.GridPicture(items, columns, MathF.Floor(cell), MonitorForm.FooterGridCardHeight, MonitorForm.CardsGap);
+
+    /// <summary>
+    /// No rooms: the cards-only choice, the Moderno, or a panel with no rooms to draw. What the panel really draws
+    /// decides (CentralFooterFit.CardsAlone); the choice alone gave the rooms the grid's code.
+    /// </summary>
+    private bool CardsAlone => CentralFooterFit.CardsAlone(_panel.Rooms?.Invoke(), CardsOnly());
 
     /// <summary>The panel shows only the cards (no rooms): set by the Central.</summary>
     internal Func<bool> CardsOnly = () => false;
     private const float CardsZoom = 0.9f;
+    /// <summary>The arrangement of only the cards along the bottom and its zoom (FitCards).</summary>
+    private float _cardsCode = float.NaN, _cardsZoom;
+    /// <summary>The height of the rooms' footer and the window it was for: "only the cards" stays shorter in that window.</summary>
+    private int _roomsHeight;
+    private Size _roomsFor;
 
     private float Zoom() => ZoomOf(_card);
 
@@ -3499,6 +3519,7 @@ internal sealed class CentralScene : Control
     public void Fit(float scale)
     {
         _s = scale;
+        _room = RoomNow();
         if (CardsAlone && Parent is not null && _panel.Items is not null) { if (OnRight) FitCardsRight(); else FitCards(); return; }
         var card = 0f;
         if (OnRight && Parent is not null)
@@ -3512,9 +3533,13 @@ internal sealed class CentralScene : Control
             {
                 float z2 = ZoomOf(Tower), z3 = ZoomOf(Tower3);
                 // The page keeps a wide share; when two columns would be too small to read, it gives up some of it.
+                // (with the divider dragged the user already said how much the page keeps.)
                 var page = z2 < 0.6f * _s ? 760 : 980;
-                if (z3 > z2 * 1.15f && Parent.ClientSize.Width - _panel.Size(Tower3).Width * z3 >= page * _s) card = Tower3;
+                if (z3 > z2 * 1.15f && (_room > 0 || Parent.ClientSize.Width - _panel.Size(Tower3).Width * z3 >= page * _s)) card = Tower3;
             }
+            // Dragged too narrow for that arrangement to be read: the one that still is, if there is one.
+            if (_room > 0 && items > 1 && ZoomOf(card) < CentralFooterFit.MinUsefulZoom * _s
+                && (items > 3 ? new[] { Tower1, Tower, Tower3 } : [Tower1, Tower]).MaxBy(ZoomOf) is var read && ZoomOf(read) >= CentralFooterFit.MinUsefulZoom * _s) card = read;
         }
         // A room is 285 of the panel's units wide in the row and 387 beside its card (as tall as the card).
         else if (Parent is not null && _panel.Size(Beside) != _panel.Size(0) && ZoomOf(Beside) * 387 > ZoomOf(0) * 285 * 1.15f) card = Beside;
@@ -3526,7 +3551,10 @@ internal sealed class CentralScene : Control
         if (card <= Tower) { FitWidth(switched); return; }
         var zoom = Zoom();
         if (zoom <= 0) return;
-        var height = (int)Math.Ceiling(_panel.Size(_card).Height * zoom + 2 * Pad);
+        var height = CentralCardsSize.Ended(_panel.Size(_card).Height * zoom + 2 * Pad, _roomRight ? 0 : _room);
+        // The rooms' footer for this window: "only the cards" stays shorter than it (CentralFooterFit.CardsBottom).
+        // (Its own height, not one the user dragged it to.)
+        if (_room <= 0) (_roomsHeight, _roomsFor) = (height, Parent?.ClientSize ?? Size.Empty);
         if (height != Height)
         {
             Height = height;      // (resizing draws the new arrangement)
@@ -3545,13 +3573,14 @@ internal sealed class CentralScene : Control
         if (IsHandleCreated) BeginInvoke(() => { if (IsDisposed || Parent is null) return; Parent.PerformLayout(); Fit(_s); Next(false); });
     }
 
-    /// <summary>The column on the right is exactly as wide as its picture.</summary>
+    /// <summary>The column on the right is exactly as wide as its picture (with the divider dragged, never so narrow that it
+    /// is not drawn: CentralCardsSize.ColumnWidth).</summary>
     private void FitWidth(bool switched)
     {
         var size = _panel.Size(_card);
         var fit = ZoomOf(_card);
         if (fit <= 0) return;
-        var width = (int)Math.Ceiling(size.Width * fit + 2 * Pad);
+        var width = CentralCardsSize.ColumnWidth(size.Width * fit + 2 * Pad, _roomRight ? _room : 0);
         if (width != Width)
         {
             Width = width;
@@ -3564,19 +3593,15 @@ internal sealed class CentralScene : Control
     /// <summary>
     /// Only the cards on the right: two columns of them on a wide window with more than three, one column otherwise,
     /// never so wide that the page or the chat beside it is squeezed, and never taller than the window.
+    /// The choice and its sums are CentralCardsSize.CardsRight, the same ones <see cref="ZoomOf"/> uses, so
+    /// they also run without a window; the cards take the column's height instead of stopping at 90% of their size.
     /// </summary>
     private void FitCardsRight()
     {
         if (Dock != DockStyle.Right) { Redock(DockStyle.Right); return; }
         var items = Math.Max(1, _panel.Items!());
-        float Code(int columns) => columns * MonitorForm.FooterGridCode + MonitorForm.GridCellMin;
-        var columns = items > 3 && Parent!.ClientSize.Width >= 1100 * _s ? 2 : 1;
-        if (items > 1)
-        {
-            var other = columns == 2 ? 1 : 2;
-            if (ZoomOf(Code(other)) > ZoomOf(Code(columns)) * 1.15f) columns = other;
-        }
-        var card = Code(columns);
+        var fit = CentralCardsSize.CardsRight(items, Parent!.ClientSize.Width, ColumnHeight, _s, Pad, _room, columns => _panel.Size(GridCode(columns)));
+        var card = GridCode(fit.Columns);
         var switched = card != _card;
         if (switched) SwitchTo(card);
         _panel.Stack(_card);
@@ -3592,21 +3617,21 @@ internal sealed class CentralScene : Control
         if (Dock != DockStyle.Bottom) { Redock(DockStyle.Bottom); return; }
         var items = Math.Max(1, _panel.Items!());
         var avail = Parent!.ClientSize.Width - 2 * Pad;
-        var zoom = CardsZoom * _s;
-        float CellAt(int columns, float z) => (avail / z - 2 * MonitorForm.CardsMargin - (columns - 1) * MonitorForm.CardsGap) / columns;
-        // The most columns whose cards keep at least their own width at reading size.
-        var columns = new[] { items, 3, 2, 1 }.Where(c => c <= items).Distinct().FirstOrDefault(c => CellAt(c, zoom) >= MonitorForm.GridCellMin, 1);
-        // Very narrow: the zoom gives way so a card keeps its own width.
-        if (CellAt(columns, zoom) < MonitorForm.GridCellMin)
-            zoom = avail / (2 * MonitorForm.CardsMargin + columns * MonitorForm.GridCellMin + (columns - 1) * MonitorForm.CardsGap);
-        var cell = Math.Min(MonitorForm.GridCellMax, CellAt(columns, zoom));
-        var card = columns * MonitorForm.FooterGridCode + MathF.Floor(cell);
+        // Two rows of three at reading size made "only the cards" taller than the rooms
+        // with their cards. The arrangement that shows the cards largest under a height shorter than the rooms' footer
+        // (CentralFooterFit.CardsBottom); never smaller than a useful size.
+        var rooms = _roomsFor == Parent.ClientSize ? _roomsHeight : 0;
+        // With the divider dragged, the height chosen replaces both limits and the 90% of the cards' size.
+        var fit = CentralFooterFit.CardsBottom(items, avail, Parent.ClientSize.Height, rooms, _s, Pad,
+            MonitorForm.GridCellMin, MonitorForm.GridCellMax, _room > 0 ? float.MaxValue : CardsZoom * _s, GridOf(items), _room);
+        var card = fit.Columns * MonitorForm.FooterGridCode + fit.Cell;
+        (_cardsCode, _cardsZoom) = (card, fit.Zoom);
         var switched = card != _card;
         if (switched) SwitchTo(card);
         _panel.Stack(_card);
         var z2 = Zoom();
         if (z2 <= 0) return;
-        var height = (int)Math.Ceiling(_panel.Size(_card).Height * z2 + 2 * Pad);
+        var height = CentralCardsSize.Ended(_panel.Size(_card).Height * z2 + 2 * Pad, _roomRight ? 0 : _room);
         if (height != Height)
         {
             Height = height;
@@ -3640,7 +3665,7 @@ internal sealed class CentralScene : Control
 
     private void Next(bool tick)
     {
-        if (!Visible || Width < 80 || IsDisposed) return;
+        if (!Visible || Width < CentralCardsSize.DrawnWidth || IsDisposed) return;
         // Each frame redraws every room and card, which is the Central's main cost: when active & animated it runs smoothly,
         // when idle it slows down to ambient ticks, and identical non-tick redraws reuse the cached bitmap.
         var form = FindForm();
@@ -3659,12 +3684,12 @@ internal sealed class CentralScene : Control
             if (_stale) { _stale = false; Invalidate(); }   // back at the size the picture was drawn for
             return;
         }
-        // while the window's edge is being dragged every size event asked for the whole picture again
+        // While the window's edge is being dragged every size event asked for the whole picture again
         // (every room and card, dozens of times a second). Now it is drawn at most every SizingGapMs during the drag;
         // between two drawings the last one is shown stretched to the new size, and stopping or letting go draws the
         // exact one. Only for a change of size: new numbers (another revision) are drawn at once, as before.
         var sameContent = _frame is not null && rev >= 0 && rev == _renderedRev && _renderedZoom > 0 && (_card == _renderedCard || SameGrid(_card, _renderedCard));
-        if (!tick && HoldWhileSizing(_sizing, sameContent, (DateTime.UtcNow - _renderedTickUtc).TotalMilliseconds))
+        if (!tick && HoldWhileSizing(Sizing, sameContent, (DateTime.UtcNow - _renderedTickUtc).TotalMilliseconds))
         {
             _stale = true;
             Settle();
@@ -3709,6 +3734,8 @@ internal sealed class CentralScene : Control
     /// <summary>The least time between two drawings of the whole picture while the window is being sized by hand.</summary>
     internal const int SizingGapMs = 120;
     private bool _sizing, _stale;   // _stale: the picture kept was drawn for another size
+    /// <summary>The window's edge is being dragged, or the divider beside the cards: the same economy of drawings.</summary>
+    private bool Sizing => _sizing || _gripMoved;
     private Form? _sizingForm;
     private System.Windows.Forms.Timer? _settle;
 
@@ -3721,7 +3748,7 @@ internal sealed class CentralScene : Control
     /// <summary>Another arrangement: the picture goes, except in the middle of a drag of the edge, where it stands in for a moment.</summary>
     private void SwitchTo(float card)
     {
-        var keep = _sizing && _frame is not null && SameGrid(card, _renderedCard);
+        var keep = Sizing && _frame is not null && SameGrid(card, _renderedCard);
         _card = card;
         if (keep) { _stale = true; return; }
         _frame?.Dispose();
@@ -3774,6 +3801,7 @@ internal sealed class CentralScene : Control
         using (var back = new SolidBrush(Theme.Skin(Color.FromArgb(9, 11, 19)))) g.FillRectangle(back, ClientRectangle);
         using (var line = new Pen(Theme.Skin(Color.FromArgb(30, 36, 54))))
             if (Dock == DockStyle.Right) g.DrawLine(line, 0, 0, 0, Height); else g.DrawLine(line, 0, 0, Width, 0);
+        PaintGrip(g);
         if (_frame is not { } frame) return;
         if (_stale)
         {
@@ -3794,10 +3822,14 @@ internal sealed class CentralScene : Control
     private RectangleF OnScreen(string id, Point origin, float zoom) =>
         _panel.CardBounds?.Invoke(id) is { IsEmpty: false } r ? new RectangleF(origin.X + r.X * zoom, origin.Y + r.Y * zoom, r.Width * zoom, r.Height * zoom) : RectangleF.Empty;
 
-    /// <summary>Where the picture goes: centred; in the column on the right, centred in the height it has with the address row.</summary>
+    /// <summary>
+    /// Where the picture goes: centred along the bottom; in the column on the right, at its top, under the height kept for
+    /// the address row. It was centred there too, so when the width (or the largest zoom) stopped the
+    /// cards the room left over was split above and below them; now it is all under them (CentralCardsSize.TopOf).
+    /// </summary>
     private Point Origin(Bitmap frame) => Origin(frame.Size);
     private Point Origin(Size frame) => new((Width - frame.Width) / 2,
-        Dock == DockStyle.Right ? Math.Max(0, MissingHeight() + (Height - MissingHeight() - frame.Height) / 2) : (Height - frame.Height) / 2);
+        Dock == DockStyle.Right ? CentralCardsSize.TopOf(MissingHeight(), Pad) : (Height - frame.Height) / 2);
 
     /// <summary>A point of this control as a point of the picture, in the panel's own units.</summary>
     private PointF? ToPanel(Point p)
@@ -3836,11 +3868,112 @@ internal sealed class CentralScene : Control
 
     private string? CardAt(Point p, bool rooms) => ToPanel(p) is { } point ? _panel.CardAt?.Invoke(point, rooms) : null;
 
+    // ---------------------------------------------------------------- the divider beside the cards
+
+    /// <summary>
+    /// The share of the window the user gave the cards on a side ("right": of its
+    /// width; "bottom": of its height; 0 = automatic). Set by the Central, from its settings.
+    /// </summary>
+    internal Func<string, double> UserShare = _ => 0;
+    /// <summary>
+    /// The divider was let go at a share of the window (0: two clicks on it, back to automatic): the Central saves it.
+    /// False when it could not be saved: the cards go back to the size that is saved. Without it there is no divider.
+    /// </summary>
+    internal Func<string, double, bool>? SaveShare;
+
+    private bool _gripHot, _gripPress, _gripMoved;
+    private Point? _gripFrom;      // where on the screen the divider was taken; null: this press does not drag (two clicks)
+    private Point _gripFar;        // the cards' far corner on the screen then (it stays put), plus where in the divider the press was
+    private double? _gripShare;    // the share under the pointer while the divider is dragged (nothing is saved yet)
+
+    private string Side => Dock == DockStyle.Right ? "right" : "bottom";
+    private int GripSize => Math.Max(4, (int)MathF.Round(CentralCardsSize.Grip * _s));
+    /// <summary>The divider: the padding on the cards' inner edge (their left edge on the right, their top edge along the
+    /// bottom), a few pixels with nothing of a card in them, so every click, drag and wheel on a card is as before.</summary>
+    private Rectangle GripRect => SaveShare is null ? Rectangle.Empty
+        : Dock == DockStyle.Right ? new Rectangle(0, 0, GripSize, Height) : new Rectangle(0, 0, Width, GripSize);
+    internal Rectangle GripRectForTests => GripRect;
+    internal bool GripDraggingForTests => _gripMoved;
+    internal float RoomForTests => _room;
+
+    private void PaintGrip(Graphics g)
+    {
+        var grip = GripRect;
+        if (grip.IsEmpty) return;
+        var active = _gripHot || _gripPress;
+        var right = Dock == DockStyle.Right;
+        // Under the pointer or held: the whole edge lights up a little; at rest only a short handle in its middle says it moves.
+        if (active)
+            using (var edge = new SolidBrush(Theme.Skin(_gripMoved ? Color.FromArgb(78, 92, 130) : Color.FromArgb(52, 62, 90))))
+                g.FillRectangle(edge, right ? new RectangleF(0, 0, 2 * _s, Height) : new RectangleF(0, 0, Width, 2 * _s));
+        var (length, thick) = (36 * _s, Math.Max(2, 2 * _s));
+        var handle = right ? new RectangleF((grip.Width - thick) / 2, (Height - length) / 2, thick, length) : new RectangleF((Width - length) / 2, (grip.Height - thick) / 2, length, thick);
+        using var dash = new SolidBrush(Theme.Skin(active ? Color.FromArgb(132, 146, 184) : Color.FromArgb(52, 62, 90)));
+        g.FillRectangle(dash, handle);
+    }
+
+    private void GripDown(MouseEventArgs e)
+    {
+        (_pressed, _suppressed, _gripPress, _gripMoved) = (false, false, true, false);
+        HideInfo();
+        // Two clicks: back to the automatic size (the release that follows is not a click on what lands under the pointer).
+        if (e.Clicks >= 2) { _gripFrom = null; ResetShare(); return; }
+        // In screen points: this control's own edge moves under the pointer as the cards are sized.
+        _gripFrom = PointToScreen(e.Location);
+        var far = PointToScreen(new Point(Width, Height));
+        _gripFar = new Point(far.X + e.X, far.Y + e.Y);
+        Invalidate();
+    }
+
+    /// <summary>The pointer is the cards' inner edge: what lies between it and the window's far edge is theirs.</summary>
+    private void GripTo(Point p)
+    {
+        if (_gripFrom is not { } from || Parent is null) return;
+        var (right, at) = (Dock == DockStyle.Right, PointToScreen(p));
+        if (!_gripMoved)
+        {
+            // A click on the divider is not a size: it moves only after a few pixels along its way.
+            if (Math.Abs(right ? at.X - from.X : at.Y - from.Y) <= 3 * _s) return;
+            _gripMoved = true;
+            Focus();   // so Esc reaches this control while the button is down (as when a card is dragged)
+        }
+        var share = right ? CentralCardsSize.ShareOf(_gripFar.X - at.X, Parent.ClientSize.Width) : CentralCardsSize.ShareOf(_gripFar.Y - at.Y, Parent.ClientSize.Height);
+        if (share == _gripShare) return;
+        _gripShare = share;
+        // The cards and the rooms are fitted again to that size, live; the pictures at most every SizingGapMs (Sizing).
+        Fit(_s);
+        Invalidate();
+    }
+
+    private void GripUp()
+    {
+        var moved = _gripMoved;
+        (_gripPress, _gripMoved, _gripFrom) = (false, false, null);
+        if (moved && Parent is not null && !IsDisposed)
+        {
+            // What is saved is what is seen: the column's height (or the page's least) may have stopped the cards before the pointer.
+            var share = Dock == DockStyle.Right ? CentralCardsSize.ShareOf(Width, Parent.ClientSize.Width) : CentralCardsSize.ShareOf(Height, Parent.ClientSize.Height);
+            SaveShare?.Invoke(Side, share);
+        }
+        _gripShare = null;
+        _settle?.Stop();
+        if (moved && !IsDisposed) { Fit(_s); Next(false); }   // (a size that could not be saved goes back to the saved one)
+        Invalidate();
+    }
+
+    private void ResetShare()
+    {
+        _gripShare = null;
+        if (UserShare(Side) > 0 && SaveShare?.Invoke(Side, 0) == true) Relayout();
+        Invalidate();
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         if (e.Button != MouseButtons.Left) return;
         CancelDrag();
+        if (GripRect.Contains(e.Location)) { GripDown(e); return; }
         (_pressed, _suppressed) = (true, false);
         _dragStart = e.Location;
         _dragId = CardAt(e.Location, rooms: false);
@@ -3877,6 +4010,8 @@ internal sealed class CentralScene : Control
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (keyData == Keys.Escape && _dragging) { SuppressGesture(); return true; }
+        // Esc with the divider held: the size goes back to the saved one and nothing is saved.
+        if (keyData == Keys.Escape && _gripMoved) { (_gripFrom, _gripMoved, _gripShare) = (null, false, null); Fit(_s); Next(false); Invalidate(); return true; }
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
@@ -3885,7 +4020,11 @@ internal sealed class CentralScene : Control
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         base.OnMouseCaptureChanged(e);
-        if (!Capture && (HeldButtons() & MouseButtons.Left) != 0) SuppressGesture();
+        if (!Capture && (HeldButtons() & MouseButtons.Left) != 0)
+        {
+            SuppressGesture();
+            if (_gripPress) GripUp();   // the divider stays where it was taken to
+        }
     }
 
     /// <summary>The press under way is given up (Esc, the mouse taken away, the cards or their place changed): letting go does nothing.</summary>
@@ -3898,6 +4037,8 @@ internal sealed class CentralScene : Control
 
     protected override void OnMouseUp(MouseEventArgs e)
     {
+        // The divider let go: its size is saved, and this release is not a click on a card.
+        if (_gripPress && e.Button == MouseButtons.Left) { GripUp(); base.OnMouseUp(e); return; }
         var (id, dragged, suppressed) = (_dragId, _dragging, _suppressed);
         // The destination is the card under the pointer now, not the one of the last move.
         var target = e.Button == MouseButtons.Left && dragged && !suppressed ? CardAt(e.Location, rooms: true) : null;
@@ -3933,10 +4074,20 @@ internal sealed class CentralScene : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_gripPress)
+        {
+            // (The button let go outside the window: the release never came.)
+            if ((e.Button & MouseButtons.Left) == 0) GripUp(); else GripTo(e.Location);
+            return;
+        }
         if (DragTo(e)) return;
+        // Over the divider (and no card held), the cursor says which way it moves.
+        var grip = !_pressed && GripRect.Contains(e.Location);
+        if (grip != _gripHot) { _gripHot = grip; Invalidate(); }
+        if (grip) { Cursor = Dock == DockStyle.Right ? Cursors.SizeWE : Cursors.SizeNS; HideInfo(); return; }
         var point = ToPanel(e.Location);
         Cursor = point is { } p && _panel.Hot(p) ? Cursors.Hand : Cursors.Default;
-        // the cards' "?" work here too (the same sheet as on the panel).
+        // The cards' "?" work here too (the same sheet as on the panel).
         if (point is { } q && _panel.Info?.Invoke(q) is { } info && _frame is { } frame)
         {
             var zoom = Zoom();
@@ -3952,7 +4103,12 @@ internal sealed class CentralScene : Control
         if (_info is { Visible: true }) _info.Hide();
     }
 
-    protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); HideInfo(); }
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        HideInfo();
+        if (_gripHot) { _gripHot = false; Invalidate(); }
+    }
 
     protected override void Dispose(bool disposing)
     {
@@ -4244,7 +4400,7 @@ internal sealed partial class CentralStrip : Control
     private float S => _form.UiScale;
     /// <summary>How much taller this row would be with the address under the tabs (0 while it is showing).</summary>
     internal int AddressRoom => Math.Max(0, (int)Math.Round((TabsH + AddressH) * S) - Height);
-    private bool Browsing => !_form.Current.IsChat && !_form.Current.IsArsenal && !_form.Current.IsT3 && !_form.Current.IsOrca && !_form.Current.IsHabblaud && !_form.Current.IsFilePreview && _form.Current.DiffJson is null;
+    private bool Browsing => !_form.Current.IsChat && !_form.Current.IsT3 && !_form.Current.IsOrca && !_form.Current.IsHabblaud && !_form.Current.IsFilePreview && _form.Current.DiffJson is null;
     public bool AddressFocused => _address.Focused;
     public void FocusAddress() { if (Browsing) { _address.Focus(); _address.SelectAll(); } }
     public void ShowAddress() { if (!_address.Focused || _address.Text.Length == 0) _address.Text = _form.Current.Address; Invalidate(); }
@@ -4984,23 +5140,6 @@ internal sealed partial class CentralStrip : Control
                 g.DrawEllipse(globe, c.X - 6, c.Y - 6, 12, 12);
                 g.DrawEllipse(globe, c.X - 2.8f, c.Y - 6, 5.6f, 12);
                 g.DrawLine(globe, c.X - 6, c.Y, c.X + 6, c.Y);
-                return;
-            }
-            case "arsenal":
-            {
-                using var tile = Theme.Rounded(box, 5);
-                using (var fill = new SolidBrush(Theme.Skin(Color.FromArgb(16, 36, 52)))) g.FillPath(fill, tile);
-                using (var edge = new Pen(tab.Accent, 1.3f)) g.DrawPath(edge, tile);
-                var c = Center(box);
-                using var bolt = new SolidBrush(tab.Accent);
-                g.FillPolygon(bolt, [
-                    new PointF(c.X + 1f, c.Y - 5.5f),
-                    new PointF(c.X - 4f, c.Y + 0.5f),
-                    new PointF(c.X - 0.5f, c.Y + 0.5f),
-                    new PointF(c.X - 1.5f, c.Y + 5.5f),
-                    new PointF(c.X + 4f, c.Y - 0.5f),
-                    new PointF(c.X + 0.5f, c.Y - 0.5f),
-                ]);
                 return;
             }
             case "mesa":

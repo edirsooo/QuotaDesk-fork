@@ -1789,7 +1789,6 @@ internal sealed partial class CentralForm
         if (!_strip.AddressFocused) _orcaHost.FocusPage();
         if (_t3Host is not null) _t3Host.Visible = false;
         foreach (var other in _tabs) if (other.View is { } v) v.Visible = false;
-        if (_arsenal?.View is { } arsenalView) arsenalView.Visible = false;
         _habblaud?.Put(false);
     }
 }

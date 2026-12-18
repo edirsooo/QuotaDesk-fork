@@ -41,10 +41,59 @@ internal static class CentralT3PolicyChecks
         yield return ("T3 regra: pedidos e quadros só da própria origem", CentralT3Policy.MayRequest(o, at + "/x") && CentralT3Policy.MayRequest(o, "data:image/png;base64,x") && CentralT3Policy.MayRequest(o, "blob:" + at + "/1") && !CentralT3Policy.MayRequest(o, "blob:null/1") && !CentralT3Policy.MayRequest(o, "https://x.com/a.png") && !CentralT3Policy.MayRequest(o, "http://127.0.0.1:3774/")
             && CentralT3Policy.MayFrame(o, "blob:" + at + "/1") && CentralT3Policy.MayFrame(o, "about:srcdoc") && !CentralT3Policy.MayFrame(o, "blob:null/1") && !CentralT3Policy.MayFrame(o, "http://localhost:3773/") && !CentralT3Policy.MayFrame(o, "https://x.com/"));
         yield return ("T3 regra: ambiente remoto só o nome do Mac no Tailscale, https, sem navegar", CentralT3Policy.EnvironmentHostOf("https://mac-mini.exemplo.ts.net/") == "mac-mini.exemplo.ts.net"
-            && new[] { "http://mac.exemplo.ts.net/", "https://exemplo.com/", "https://x.ts.net.evil.com/", "https://a:b@mac.exemplo.ts.net/", "https://mac.exemplo.ts.net:8443/", "https://-a.ts.net/", null, "" }.All(a => CentralT3Policy.EnvironmentHostOf(a) is null)
+            && new[] { "http://mac.exemplo.ts.net/", "https://exemplo.com/", "https://x.ts.net.evil.com/", "https://a:b@mac.exemplo.ts.net/", "https://mac.exemplo.ts.net:0/", "https://mac.exemplo.ts.net:65536/", "https://-a.ts.net/", null, "" }.All(a => CentralT3Policy.EnvironmentHostOf(a) is null)
             && CentralT3Policy.ToEnvironment("mac.exemplo.ts.net", "https://mac.exemplo.ts.net/.well-known/t3/environment") && CentralT3Policy.ToEnvironment("mac.exemplo.ts.net", "https://MAC.exemplo.ts.net/api/x")
             && !new[] { "http://mac.exemplo.ts.net/", "https://outro.exemplo.ts.net/", "https://mac.exemplo.ts.net.evil.com/", "https://mac.exemplo.ts.net:8443/", "https://u@mac.exemplo.ts.net/" }.Any(a => CentralT3Policy.ToEnvironment("mac.exemplo.ts.net", a))
             && !CentralT3Policy.MayNavigate(o, "https://mac.exemplo.ts.net/", false) && CentralT3Policy.ForPopup(o, "https://mac.exemplo.ts.net/", true, at + "/") is not CentralT3Policy.Popup.App);
+        const string secondary = mac + ":8443";
+        const string url = "https://" + secondary;
+        const string assetPath = "/api/assets/claim.sig/painel.html";
+        yield return ("T3 Mac: conserva porta explícita e normaliza 443", MacConfig.Normalize(secondary) == url + "/"
+            && CentralT3Policy.EnvironmentHostOf(url + "/") == secondary
+            && CentralT3Policy.EnvironmentHostOf("https://" + mac + ":443/") == mac
+            && CentralT3Policy.ToEnvironment(mac, "https://" + mac + ":443/"));
+        yield return ("T3 Mac: API e arquivos só na porta configurada",
+            CentralT3Policy.ToEnvironment(secondary, url + "/.well-known/t3/environment")
+            && CentralT3FileLinks.AssetAddress(o, secondary, url + assetPath)?.Port == 8443
+            && CentralT3FileLinks.AssetAddress(o, secondary, "https://" + mac + assetPath) is null
+            && Asset(url + assetPath) is null);
+        var isolated = true;
+        foreach (var candidate in new[] { "https://" + mac, "https://" + mac + ":9443", "https://user@" + secondary,
+            "http://" + secondary, "https://outro.exemplo.ts.net:8443" })
+            isolated &= !CentralT3Policy.ToEnvironment(secondary, candidate);
+        yield return ("T3 Mac: rejeita porta, protocolo, usuário e endereço diferentes", isolated);
+        yield return ("T3 Mac: a navegação não mistura contas", CentralT3Policy.IsAppPage(new Uri(url), url + "/")
+            && !CentralT3Policy.MayNavigate(new Uri(url), "https://" + mac + "/", true));
+        // The address rule lives in CentralT3Guide (its own cases run anywhere); here, each address with the answer it must give.
+        yield return ("T3 Mac: a regra do endereço dá a resposta esperada para cada endereço (a mesma na Central e no CentralT3Guide)",
+            new (string? Address, string? Host)[] { (url + "/", secondary), (url + "/a/b?c#d", secondary), ("https://" + mac + "/", mac), ("https://" + mac + ":443/", mac),
+                ("http://" + secondary, null), ("https://mac.exemplo:8443/", null), ("https://u@" + secondary + "/", null), ("https://" + mac + ":0/", null), ("", null), (null, null) }
+            .All(c => CentralT3Policy.EnvironmentHostOf(c.Address) == c.Host && CentralT3Guide.Authority(c.Address) == c.Host));
+        var macId = Guid.Parse("11111111-2222-3333-4444-555555555555");
+        var otherId = Guid.Parse("99999999-2222-3333-4444-555555555555");
+        yield return ("T3 Mac na 8443: a conversa é lida só no endereço do próprio T3",
+            T3Executor.Read(url + "/" + otherId.ToString("D") + "/thread-1", new Uri(url)) == otherId
+            && T3Executor.Read(url + "/" + macId.ToString("D") + "/thread-1", new Uri(url)) == macId
+            && T3Executor.Read("https://" + mac + "/" + macId.ToString("D") + "/thread-1", new Uri(url)) is null);
+        yield return ("T3 Mac na 8443: a página de aviso (data:) não é conversa de ninguém e «Tentar de novo» é do próprio T3",
+            T3Executor.Read("data:text/html;charset=utf-8;base64,PGh0bWw+", new Uri(url)) is null
+            && T3Executor.Read("about:blank", new Uri(url)) is null
+            && CentralT3Guide.Page("t", "m", url + "/x").Contains("href='" + url + "/'", StringComparison.Ordinal));
+        // The notice loaded again (reload button, F5, Ctrl+R) is "try again", with the Central's own
+        // filter (OpensWindow) saying what is allowed; its link to the Configurações is never an address to visit or keep.
+        const string notice = "data:text/html;charset=utf-8;base64,PGh0bWw+";
+        yield return ("T3 Mac: o filtro das abas recusa «data:», então o aviso só passa pedido e, recarregado, vira nova tentativa",
+            !CentralForm.OpensWindow(notice)
+            && CentralT3Guide.Navigation(true, false, notice, CentralForm.OpensWindow(notice)) == CentralT3Guide.NoticeNav.Show
+            && CentralT3Guide.Navigation(false, true, notice, CentralForm.OpensWindow(notice)) == CentralT3Guide.NoticeNav.Retry
+            && CentralT3Guide.Navigation(false, false, notice, CentralForm.OpensWindow(notice)) == CentralT3Guide.NoticeNav.Refuse
+            && CentralT3Guide.Navigation(false, true, url + "/", CentralForm.OpensWindow(url + "/")) == CentralT3Guide.NoticeNav.Web);
+        yield return ("T3 Mac: o link «Abrir Configurações» do aviso não é página, nem conversa, nem entra no histórico",
+            CentralT3Guide.Navigation(false, true, CentralT3Guide.SettingsLink, CentralForm.OpensWindow(CentralT3Guide.SettingsLink)) == CentralT3Guide.NoticeNav.Settings
+            && CentralBrowserStore.SanitizeForHistory(CentralT3Guide.SettingsLink) is null && CentralBrowserStore.SanitizeForHistory(notice) is null
+            && CentralT3Policy.EnvironmentHostOf(CentralT3Guide.SettingsLink) is null);
+        yield return ("T3 Mac: sem endereço que a aba abra, a aba não guarda endereço nenhum e a caixa fica vazia",
+            CentralT3Guide.NoticeAddress("http://" + secondary) == "" && CentralT3Guide.NoticeAddress(url + "/x") == url + "/" && CentralForm.OpensWindow("about:blank"));
         yield return ("T3 regra: microfone e colar só para o T3; câmera, local e avisos não", CentralT3Policy.MayUse(o, at, CoreWebView2PermissionKind.Microphone) && CentralT3Policy.MayUse(o, at + "/", CoreWebView2PermissionKind.ClipboardRead) && !CentralT3Policy.MayUse(o, "https://x.com", CoreWebView2PermissionKind.Microphone)
             && !new[] { CoreWebView2PermissionKind.Camera, CoreWebView2PermissionKind.Geolocation, CoreWebView2PermissionKind.Notifications, CoreWebView2PermissionKind.FileReadWrite }.Any(k => CentralT3Policy.MayUse(o, at, k)));
         yield return ("T3 regra: nome de arquivo seguro para salvar", CentralT3Policy.SafeName(@"C:\x\..\a<b>:c.png") is var n && n.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 && n.EndsWith(".png", StringComparison.Ordinal) && CentralT3Policy.SafeName("..") == "arquivo" && CentralT3Policy.SafeName(null) == "arquivo" && CentralT3Policy.SafeName(new string('a', 400) + ".md") is { Length: <= 120 } l && l.EndsWith(".md", StringComparison.Ordinal));

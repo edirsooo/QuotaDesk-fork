@@ -113,7 +113,47 @@ internal sealed partial class CentralForm
             var target = id;
             position.DropDownItems.Add(AppMenu.Radio(position.DropDown, name, _settings.CardsPosition == id, () => SetCardsPosition(target)));
         }
+        // The size the divider gave the cards, in here and not beside this submenu: the gear's menu
+        // has no line to spare (it has to fit a 1080 px screen at 150%).
+        position.DropDownItems.Add(AppMenu.Separator());
+        position.DropDownItems.Add(CardsSizeMenuItem(position.DropDown));
         return position;
+    }
+
+    /// <summary>
+    /// The size the divider beside the cards was left at, on a side ("right" or "bottom"), as a share
+    /// of the window; 0 = automatic. Saved first, as the position is; false when it could not be saved: the cards go back.
+    /// </summary>
+    internal bool SaveCardsSize(string side, double share)
+    {
+        if (_settings.TrySetCardsSize(side, share)) return true;
+        CardCatalog.Warn?.Invoke(CardCatalog.SizeSaveFailedText);
+        return false;
+    }
+
+    internal CentralSettings SettingsForTests => _settings;
+
+    /// <summary>The cards have a size chosen with the divider on the side they are on now.</summary>
+    internal bool CardsSizeManual => _settings.CardsSize(EffectiveCardsPosition) > 0;
+
+    /// <summary>Back to the automatic size on the side the cards are on (the same as two clicks on the divider).</summary>
+    internal bool ResetCardsSize()
+    {
+        if (!SaveCardsSize(EffectiveCardsPosition, 0)) return false;
+        if (_scene is null) return true;
+        _scene.Relayout();
+        AfterMove();
+        return true;
+    }
+
+    /// <summary>Under the three positions (the gear's menu and a card's right click): gives the automatic size back; off while it is automatic.</summary>
+    internal ToolStripMenuItem CardsSizeMenuItem(ToolStrip parent)
+    {
+        var manual = CardsSizeManual;
+        var item = AppMenu.Item(parent, "Tamanho dos cartões: automático", () => ResetCardsSize(),
+            manual ? "Desfaz o tamanho escolhido na barra de divisão (dois cliques nela fazem o mesmo)" : "Já está automático. Para mudar, arraste a barra entre os cartões e a página");
+        item.Enabled = manual;
+        return item;
     }
 
     /// <summary>One check per card, kept open while choosing, and the way back to the six in the default order.</summary>

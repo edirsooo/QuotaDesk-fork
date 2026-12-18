@@ -507,14 +507,33 @@ internal sealed partial class SettingsForm : DarkForm
                     rows.Add(Section(MacConfig.Name));
                     rows.Add(Info("Endereço do Mac", $"{MacConfig.Host}{(MacConfig.User is { } u ? " · usuário " + u : "")} (do ssh config, alias \"mac\")"));
                     var t3 = MacConfig.Normalize(s.MacT3Url);
-                    rows.Add(ActionRow("Endereço do T3 do Mac", t3 ?? "Automático pelo Tailscale (aba T3 Mac na Central)", "Alterar", () =>
+                    // An address saved that the Central's tab will not open says why, here and in the tab itself (CentralT3Guide).
+                    var t3Shown = t3 is null ? "Automático pelo Tailscale (aba T3 Mac na Central)" : CentralT3Guide.AddressProblem(t3) is { } problem ? t3 + " · " + problem : t3;
+                    rows.Add(ActionRow("Endereço do T3 do Mac", t3Shown, "Alterar", () =>
                     {
-                        var typed = TextPrompt.Ask(this, "T3 do Mac", "Endereço do T3 do Mac (ex.: https://nome-do-mac.exemplo.ts.net). Vazio = achar pelo Tailscale.", s.MacT3Url ?? "");
+                        var typed = TextPrompt.Ask(this, "T3 do Mac", $"Endereço do T3 do Mac (ex.: {CentralT3Guide.AddressExample}, com :porta se houver). Vazio = achar pelo Tailscale.", s.MacT3Url ?? "");
                         if (typed is null) return;
-                        if (typed.Length > 0 && MacConfig.Normalize(typed) is null) { MessageBox.Show(this, "Endereço inválido.", "QuotaDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-                        s.MacT3Url = MacConfig.Normalize(typed);
-                        s.Save();
+                        typed = typed.Trim();
+                        // Judged after normalizing (a name without https:// is completed), and saved even when the tab will not open it.
+                        var url = typed.Length == 0 ? null : MacConfig.Normalize(typed);
+                        if (typed.Length > 0 && url is null)
+                        {
+                            MessageBox.Show(this, "Endereço inválido.", "QuotaDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
+                        var before = s.MacT3Url;
+                        s.MacT3Url = url;
+                        if (!s.Save())
+                        {
+                            s.MacT3Url = before;
+                            MessageBox.Show(this, "Não foi possível salvar a configuração. Nada mudou.", "QuotaDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
                         Rebuild(() => { });
+                        if (CentralT3Guide.AddressProblem(url) is { } refusal)
+                            MessageBox.Show(this, refusal + " O endereço foi salvo assim mesmo. Reabra a Central para aplicar.", "QuotaDesk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        else if (url != MacConfig.Normalize(before))
+                            MessageBox.Show(this, "Reabra a Central para a aba usar o novo endereço.", "QuotaDesk", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     }));
                 }
                 rows.Add(Section("Armazenamento"));

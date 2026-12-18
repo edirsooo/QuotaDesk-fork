@@ -66,3 +66,11 @@ Compatibilidade com versões futuras do T3 Code e do Habblaud: cada uma precisa 
 - O botão de link opcional da Central permite voltar à aba anterior com um segundo clique.
 - O cartão de Mac remoto mostra a temperatura da GPU em equipamentos compatíveis e diferencia uso alto da GPU de uma renderização detectada.
 - A integração opcional de fila exibe o responsável e a ordem de espera. Só aparece porcentagem quando o motor informa um progresso recente.
+
+## R14 · Central sem Biblioteca e T3 do Mac por conta
+
+- A Biblioteca e o botão Link saíram da Central. A variável QUOTADESK_LINK_URL deixou de ter efeito. Os itens próprios da Biblioteca em `%LOCALAPPDATA%\AIUsageMonitor` e a pasta `QuotaDesk-previas` de instalações anteriores continuam no disco. Nada é apagado: quem não precisa mais deles pode apagá-los à mão.
+- A aba do T3 do Mac só abre endereços `https://<nome>.ts.net`, com `:porta` quando o T3 daquela conta usa outra porta. Um nome digitado sem `https://` é completado. Com outro endereço (rede local, outro túnel), a aba mostra o motivo em vez da página e o T3 deste PC continua como padrão. Corrija em **Configurações → PC → Endereço do T3 do Mac** e reabra a Central.
+- No cartão estreito do Mac, o rodapé de um render fora da fila usa uma forma curta ("Fora · Fila: <nome>") e mantém o nome de quem espera.
+- Na beta para macOS e Linux, a lista de links da Central passou a se chamar **Links salvos**, para não ser confundida com a Biblioteca removida.
+- A imagem da Central na página e no README passou a mostrar a aba do T3. A apresentação em vídeo foi reeditada: a cena “Tudo na Central” mostra a aba do T3 e o trecho que mostrava a Biblioteca saiu. O filme agora tem 4min3s, e as legendas e os capítulos acompanham os novos tempos.

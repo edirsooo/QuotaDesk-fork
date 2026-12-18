@@ -670,8 +670,11 @@ internal static class CreditsUiChecks
         Check("TryDate recusa 31/02 e aceita os formatos antigos", !CreditsDialog.TryDate("31/02/2026", out _) && !CreditsDialog.TryDate("310226", out _) &&
             CreditsDialog.TryDate("5/1/2027 7:05", out var old) && old?.LocalDateTime == new DateTime(2027, 1, 5, 7, 5, 0) && CreditsDialog.TryDate("", out var none) && none is null);
 
-        var refill = DateTimeOffset.Parse("2026-11-18T12:00:00Z");
-        var reset = DateTimeOffset.Parse("2026-12-18T12:00:00Z");
+        // Dates relative to today so the check does not expire: the service renews in 20 days, the typed renewal is 10 days ahead.
+        var reset = new DateTimeOffset(DateTime.UtcNow.Date.AddDays(20).AddHours(12), TimeSpan.Zero);
+        var refill = reset.AddMonths(-1);
+        var typedDate = reset.LocalDateTime.Date.AddDays(-10);
+        var typedDigits = typedDate.ToString("ddMMyy");
         var root = TestRoot("renovacao-" + Guid.NewGuid().ToString("N")[..6]);
         var facts = new CreditBalanceFacts(2427.50, 3000, 612.50, "ultra", true, refill, reset) { ResetEstimated = true, CycleSource = "histórico de transações" };
         File.WriteAllText(Path.Combine(root, "higgsfield-reading.json"), System.Text.Json.JsonSerializer.Serialize(new CreditReading(facts, DateTimeOffset.UtcNow.AddMinutes(-1))));
@@ -733,12 +736,12 @@ internal static class CreditsUiChecks
                 Check($"ciclo {pct}%: a franquia salva (1.200) volta escrita como antes", boxes[0].Text == "1.200");
                 boxes[0].Text = "";
                 InputMask.TypeForTests(boxes[0], "3000");
-                InputMask.TypeForTests(boxes[2], "301226");
-                Check($"ciclo {pct}%: digitando, 3000 → 3.000 e 301226 → 30/12/26: {boxes[0].Text} · {boxes[2].Text}", boxes[0].Text == "3.000" && boxes[2].Text == "30/12/26");
+                InputMask.TypeForTests(boxes[2], typedDigits);
+                Check($"ciclo {pct}%: digitando, 3000 → 3.000 e {typedDigits} → {typedDate:dd/MM/yy}: {boxes[0].Text} · {boxes[2].Text}", boxes[0].Text == "3.000" && boxes[2].Text == typedDate.ToString("dd/MM/yy"));
                 var heightBefore = boxes[2].Height;
                 Shoot(d, $"creditos-higgsfield-ciclo-{pct}-digitando");
                 InputMask.TypeForTests(boxes[2], " 0513");
-                Check($"ciclo {pct}%: mesmo campo, mesma altura, com data e hora completas", boxes[2].Text == "30/12/2026 05:13" && boxes[2].Height == heightBefore);
+                Check($"ciclo {pct}%: mesmo campo, mesma altura, com data e hora completas", boxes[2].Text == typedDate.ToString("dd/MM/yyyy") + " 05:13" && boxes[2].Height == heightBefore);
                 Shoot(d, $"creditos-higgsfield-ciclo-{pct}-data-e-hora");
                 d.Close();
             }
@@ -754,23 +757,23 @@ internal static class CreditsUiChecks
                 boxes[0].Text = "";
                 boxes[1].Text = "";
                 boxes[2].Text = "";
-                InputMask.TypeForTests(boxes[2], "301226");
+                InputMask.TypeForTests(boxes[2], typedDigits);
                 d.SaveCycleForTests();
                 var saved = agent.GetCycle("higgsfield");
                 var serviceTime = reset.LocalDateTime;
                 Check("só a renovação digitada, com o início vindo do serviço, é aceita",
-                    saved.StartsAt == refill && saved.ResetsAt?.LocalDateTime == new DateTime(2026, 12, 30, serviceTime.Hour, serviceTime.Minute, 0) &&
+                    saved.StartsAt == refill && saved.ResetsAt?.LocalDateTime == typedDate.AddHours(serviceTime.Hour).AddMinutes(serviceTime.Minute) &&
                     d.NoteText?.StartsWith("Ciclo salvo") == true);
-                Check("depois de salvar, o campo mostra a data completa", boxes[2].Text == new DateTime(2026, 12, 30, serviceTime.Hour, serviceTime.Minute, 0).ToString("dd/MM/yyyy HH:mm"));
+                Check("depois de salvar, o campo mostra a data completa", boxes[2].Text == typedDate.AddHours(serviceTime.Hour).AddMinutes(serviceTime.Minute).ToString("dd/MM/yyyy HH:mm"));
                 var card = agent.Snapshot("higgsfield", DateTimeOffset.Now);
                 Check("o cartão usa a renovação digitada (ainda à frente) no lugar da estimativa",
-                    DateTimeOffset.Now >= new DateTimeOffset(2026, 12, 30, 0, 0, 0, TimeSpan.Zero) || card.RenewsAt?.LocalDateTime.Date == new DateTime(2026, 12, 30));
+                    card.RenewsAt?.LocalDateTime.Date == typedDate);
                 d.SelectService("magnific");
                 d.OpenPanels(false, true);
                 boxes[0].Text = "";
                 boxes[1].Text = "";
                 boxes[2].Text = "";
-                InputMask.TypeForTests(boxes[2], "301226");
+                InputMask.TypeForTests(boxes[2], typedDigits);
                 d.SaveCycleForTests();
                 Check("sem início do serviço, só a renovação ainda pede o início", d.NoteText?.StartsWith("Preencha também o Início") == true && agent.GetCycle("magnific").ResetsAt is null);
                 d.Close();

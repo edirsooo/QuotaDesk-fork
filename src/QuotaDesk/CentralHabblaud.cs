@@ -976,7 +976,6 @@ internal sealed partial class CentralForm
         if (_t3Host is not null) _t3Host.Visible = false;
         if (_orcaHost is not null) _orcaHost.Visible = false;
         foreach (var other in _tabs) if (other.View is { } v) v.Visible = false;
-        if (_arsenal?.View is { } arsenal) arsenal.Visible = false;
     }
 
     private void FitHabblaud() => _habblaud?.Fit(_s);
@@ -984,8 +983,8 @@ internal sealed partial class CentralForm
     /// <summary>Check: the page has the whole area of its tab and T3 is put away behind it.</summary>
     internal bool HabblaudPlaced => HabblaudShown && _habblaud is { Visible: true } p && ReferenceEquals(p.Parent, _host) && p.Bounds == _host.ClientRectangle && _t3Host is not { Visible: true };
     internal string HabblaudBounds => $"painel {_habblaud?.Bounds} página {_host.Bounds} área {DisplayRectangle}";
-    /// <summary>Check: the title's name, the grouped agent icons, the divider, the creative logos and Arsenal, without overlap.</summary>
-    internal bool HabblaudInRow => AgentsGroupInRow && (!HasHabblaud || _habblaudButton.Left >= Bar.TitleEnd() && (_shelf is not { Visible: true } || _habblaudButton.Right <= _shelf.Left && _shelf.Right <= _arsenalButton.Left));
+    /// <summary>Check: the title's name, the grouped agent icons, the divider and the creative logos, without overlap.</summary>
+    internal bool HabblaudInRow => AgentsGroupInRow && (!HasHabblaud || _habblaudButton.Left >= Bar.TitleEnd() && (_shelf is not { Visible: true } || _habblaudButton.Right <= _shelf.Left && _shelf.Right <= TitleToolsRight));
 
     private void SleepHabblaud(DateTime now, bool away, TimeSpan awayFor)
     {

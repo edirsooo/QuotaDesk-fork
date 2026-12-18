@@ -11,7 +11,7 @@ namespace AIUsageMonitor;
 //   - not shown for 30 minutes, or the Central away (tray or minimized) for 10 minutes, its page is let go entirely
 //     and the process ends; the tab stays in the row, dimmed, and a click opens it again on the page it was showing.
 // Never put to sleep: the chats and the Mesa (they receive answers), Flow (its credits are read from the page), the
-// AI's browser (an agent may be driving it), the Arsenal, previews and changes, a page still loading, one playing sound
+// AI's browser (an agent may be driving it), previews and changes, a page still loading, one playing sound
 // or still downloading, and, for ten minutes, a page and the new tab it opened (a sign-in may be under way; on another
 // site, up to two hours). A page with something typed in it or a file chosen may be suspended, but is not let go until it
 // goes to another page or the tab is closed.
@@ -34,7 +34,7 @@ internal sealed partial class CentralForm
     internal bool HasDrafts => AllPages.Any(t => t.View is { IsDisposed: false } && (t.EditedAt != DateTime.MinValue || t.Unwatched || t.ChatDraft));
 
     private bool CanSleep(CentralTab tab) =>
-        !HasTurn(tab) && !tab.IsT3 && tab.Id is not (T3MacId or ClaudeWebId or ChatGptId or OpenBotId) &&!tab.IsOrca && !tab.IsHabblaud && !tab.IsChat && !tab.IsArsenal && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && !tab.IsFilePreview && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
+        !HasTurn(tab) && !tab.IsT3 && tab.Id is not (T3MacId or ClaudeWebId or ChatGptId or OpenBotId) &&!tab.IsOrca && !tab.IsHabblaud && !tab.IsChat && !tab.IsBrowser && !IsFlow(tab) && !tab.IsPopup && !tab.IsFilePreview && tab.DiffJson is null && !tab.Loading && tab.Downloads.Count == 0 && !MaySignIn(tab) && !(DateTime.Now - tab.SentAt < SignInTime);
 
     /// <summary>
     /// Web AI tabs (Claude, ChatGPT, T3 Mac) may be suspended (never released/closed) while out of sight
@@ -156,8 +156,7 @@ internal sealed partial class CentralForm
     /// <summary>Every page whose process ended unheard, treated like one whose notice came (the same limits).</summary>
     private void BuryDead()
     {
-        var pages = _arsenal is { } arsenal ? AllPages.Append(arsenal) : AllPages;
-        foreach (var tab in pages.ToArray())
+        foreach (var tab in AllPages.ToArray())
         {
             if (!Dead(tab) || tab.View is not { } view) continue;
             if (tab.IsChat) ChatFallen(tab, view, tab.Host); else Fallen(tab, view, tab.Host);

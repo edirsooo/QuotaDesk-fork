@@ -52,8 +52,8 @@ internal sealed partial class CentralForm
     {
         var id = tab.Id switch { T3Id => _localRoute, T3MacId => _macRoute, _ => null };
         if (id == null) return tab.Title;
-        if (id == _localEnvironment && id != _macEnvironment) return "T3 · Local";
-        if (id == _macEnvironment && id != _localEnvironment) return "T3 · Mac";
+        if (id == _localEnvironment && id != _macEnvironment) return CentralT3Guide.LocalName;
+        if (id == _macEnvironment && id != _localEnvironment) return CentralT3Guide.MacName;
         return "T3 · Remoto";
     }
 }

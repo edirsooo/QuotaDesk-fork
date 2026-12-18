@@ -179,7 +179,7 @@ internal sealed partial class CentralForm
     internal static readonly CentralTabChoice[] WebChatChoices = [ClaudeWebChoice, ChatGptChoice, OpenBotChoice];
     internal static bool IsWebChatId(string id) => id is ClaudeWebId or ChatGptId or OpenBotId;
     private readonly Dictionary<string, CentralTab> _hiddenPages = new(StringComparer.Ordinal);
-    private bool UsesWebChats => !_settings.Volatile || _settings.PreviewLibrary;
+    private bool UsesWebChats => !_settings.Volatile || _settings.OfflinePreview;
     private static bool IsParkable(string id) => id is T3MacId || IsWebChatId(id);
 
     private static Image? _openBotLogo;
@@ -331,7 +331,7 @@ internal sealed partial class CentralForm
     {
         var x = startX;
         var any = false;
-        var limit = _arsenalButton.Left - Px(12);
+        var limit = TitleToolsRight - Px(12);
         var shelfNeeds = _shelf is not null && TopSites.Length > 0 ? (int)Math.Round(20 * scale) : 0;
         var agentLimit = limit - shelfNeeds - (shelfNeeds > 0 || _wisprButton != null && ToolOn(WisprToolId) ? Px(14) : 0);
         var icons = OrderedAgentIcons().ToArray();
@@ -367,7 +367,7 @@ internal sealed partial class CentralForm
             x = _agentDivider.Right + Px(4);
         }
         // The creative tools: Wispr Flow first, then the sites (the shelf). (CEN-01): nothing goes behind
-        // "Biblioteca"/"Arsenal" any more. In a narrow window Wispr steps out first, and the shelf keeps at least the room
+        // the window's own buttons. In a narrow window Wispr steps out first, and the shelf keeps at least the room
         // of its "…" (with every site in it) instead of a zero-width row.
         if (_wisprButton is { } wispr)
         {
@@ -403,7 +403,7 @@ internal sealed partial class CentralForm
         _wisprButton?.SetState(Running("Wispr Flow"), false, false);
     }
 
-    /// <summary>The T3 icon opens the Mac's T3; a check keeps the local one.</summary>
+    /// <summary>The T3 icon opens the Mac's T3 when it opens; otherwise (no address, a notice only, a check) the local one.</summary>
     private string T3ButtonId => UsesT3Mac ? T3MacId : T3Id;
 
     internal static bool IsTopAgentId(string id) => id is T3Id or T3MacId or OrcaId or HabblaudId || IsWebChatId(id);
@@ -434,7 +434,7 @@ internal sealed partial class CentralForm
             if (id == HabblaudId && !HasHabblaud) return;
             if (id == OrcaId && !HasOrca) return;
             if (id is T3Id or T3MacId && !HasT3) return;
-            if (id == T3MacId && !UsesT3Mac) return;
+            if (id == T3MacId && !HasT3MacTab) { ExplainT3Mac(); return; }
             if (IsWebChatId(id) && !UsesWebChats) return;
             if (id is T3Id or T3MacId or OrcaId && _settings.HiddenTabs.RemoveAll(h => h == id) > 0 && !_settings.Volatile)
                 _settings.Save();
@@ -462,7 +462,7 @@ internal sealed partial class CentralForm
             }
             else
             {
-                var choice = id == T3MacId ? T3MacChoice : FixedTabs.First(f => f.Id == id);
+                var choice = id == T3MacId ? T3MacChoice : id == T3Id ? LocalT3Choice : FixedTabs.First(f => f.Id == id);
                 tab = CreateTab(choice);
                 // T3 Mac goes right before T3 (este PC) (or where T3 would be).
                 _tabs.Insert(id == T3MacId ? (_tabs.FindIndex(t => t.IsT3) is var localPc and >= 0 ? localPc : SlotFor(T3Id)) : SlotFor(id), tab);
@@ -531,7 +531,7 @@ internal sealed partial class CentralForm
         }
         else if (IsTopAgentId(id))
         {
-            var label = id switch { T3Id => UsesT3Mac ? "T3 (este PC)" : "T3 Code", T3MacId => SingleT3 ? "T3" : T3MacName, OrcaId => "Orca", ClaudeWebId => "Claude (claude.ai)", ChatGptId => "ChatGPT (chatgpt.com)", OpenBotId => "OpenBot (openbot.run)", _ => "Habblaud" };
+            var label = id switch { T3Id => HasT3MacTab ? CentralT3Guide.LocalName : "T3 Code", T3MacId => SingleT3 ? "T3" : T3MacName, OrcaId => "Orca", ClaudeWebId => "Claude (claude.ai)", ChatGptId => "ChatGPT (chatgpt.com)", OpenBotId => "OpenBot (openbot.run)", _ => "Habblaud" };
             menu.Items.Add(AppMenu.Heading(menu, label));
             var shown = IsAgentVisible(id);
             menu.Items.Add(AppMenu.Item(menu, shown ? "Ocultar aba (manter sessão)" : "Mostrar aba",
@@ -540,7 +540,7 @@ internal sealed partial class CentralForm
             if (id == T3MacId)
             {
                 var localPc = IsAgentVisible(T3Id);
-                menu.Items.Add(AppMenu.Item(menu, localPc ? "Ocultar T3 (este PC)" : "Mostrar T3 (este PC)",
+                menu.Items.Add(AppMenu.Item(menu, localPc ? "Ocultar " + CentralT3Guide.LocalName : "Mostrar " + CentralT3Guide.LocalName,
                     () => SetAgentVisible(T3Id, !localPc), "O T3 que roda neste computador, numa aba ao lado"));
             }
             if (id is T3Id or T3MacId) AddT3Items(menu, id);
@@ -582,7 +582,7 @@ internal sealed partial class CentralForm
                 if (div.Left < groupRight) return false;
                 if (_shelf is { Visible: true } shelf && shelf.Left < div.Right) return false;
             }
-            if (_shelf is { Visible: true } cr && cr.Right > _arsenalButton.Left) return false;
+            if (_shelf is { Visible: true } cr && cr.Right > TitleToolsRight) return false;
             return true;
         }
     }

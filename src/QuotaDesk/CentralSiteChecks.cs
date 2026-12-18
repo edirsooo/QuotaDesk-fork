@@ -559,9 +559,9 @@ internal static class CentralSiteChecks
         form.FloatOpen = false;
         await form.ArrangeFloatAsync();
         Check("minimizar devolve a página inteira", form.FloatButtonShown && tab.View!.Dock == DockStyle.Fill);
-        form.Select("arsenal");
+        form.Select("claude");
         await Task.Delay(800);
-        Check("sem botão no Arsenal", !form.FloatButtonShown);
+        Check("sem botão no chat da Central", !form.FloatButtonShown);
         form.Select(tab);
         await Task.Delay(500);
         Check("de volta ao site, o botão volta", form.FloatButtonShown);
@@ -574,7 +574,7 @@ internal static class CentralSiteChecks
             Check("balão: arrastar muda de lugar e não abre o chat", Math.Abs(moved.X - (corner.X - 300)) <= 2 && Math.Abs(moved.Y - (corner.Y - 250)) <= 2 &&
                 !form.FloatOpen && form.FloatButtonShown, $"canto {corner} depois {moved}");
             Save("balao-movido");
-            form.Select("arsenal");
+            form.Select("claude");
             await Task.Delay(500);
             form.Select(tab);
             await Task.Delay(500);

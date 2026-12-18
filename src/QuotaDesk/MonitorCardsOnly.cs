@@ -78,6 +78,8 @@ internal sealed partial class MonitorForm
     private int GridWidth => (int)Math.Ceiling(2 * Margin + _grid * GridCell + (_grid - 1) * CardGap);
     /// <summary>A card of the grid: 12 units shorter in the modern panel (Theme.BodyLift).</summary>
     private float GridCardHeight => CardHeight - Theme.BodyLift;
+    /// <summary>A card's height in the footer's grid, for the Central's sums (CentralFooterFit.GridPicture).</summary>
+    internal static float FooterGridCardHeight => CardHeight - Theme.BodyLift;
     private int GridHeight => (int)Math.Ceiling(TitleHeight + GridRows * GridCardHeight + Math.Max(0, GridRows - 1) * CardGap + 16);
 
     /// <summary>The Central's arrangement turned into columns of cards: the row stays a row, the column on the right is two wide, the rest three.</summary>

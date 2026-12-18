@@ -101,24 +101,19 @@ internal static class CentralT3Policy
     /// </summary>
     internal static string? EnvironmentHost { get; private set; }
 
-    /// <summary>A Tailscale (MagicDNS) name, lowercase letters/digits/hyphens, as the Mac's T3 address gives it; anything else → null.</summary>
-    internal static string? EnvironmentHostOf(string? t3Url)
-    {
-        if (!Uri.TryCreate(t3Url, UriKind.Absolute, out var u) || u.Scheme != Uri.UriSchemeHttps || u.UserInfo.Length > 0 || !u.IsDefaultPort) return null;
-        var h = u.IdnHost.ToLowerInvariant();
-        if (!h.EndsWith(".ts.net", StringComparison.Ordinal) || h.Length is < 12 or > 120 || h.Split('.').Any(l => l.Length == 0 || l[0] == '-' || l[^1] == '-' || !l.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-'))) return null;
-        return h;
-    }
+    /// <summary>Canonical HTTPS authority for the configured MagicDNS service. The default port is implicit.</summary>
+    // The rule lives in CentralT3Guide (no browser types there, so the Mac checks it too).
+    internal static string? EnvironmentHostOf(string? t3Url) => CentralT3Guide.Authority(t3Url);
 
     internal static bool ToEnvironment(string host, string? address) =>
-        Uri.TryCreate(address, UriKind.Absolute, out var u) && u.Scheme == Uri.UriSchemeHttps && u.IsDefaultPort && u.UserInfo.Length == 0
-        && string.Equals(u.IdnHost, host, StringComparison.OrdinalIgnoreCase);
+        EnvironmentHostOf(address) is { } authority && string.Equals(authority, host, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The browser arguments of a T3 page: <see cref="BrowserArguments"/> plus the Mac's name, when it has one; also fixes <see cref="EnvironmentHost"/>.</summary>
     internal static string BrowserArgumentsFor(string? macT3Url)
     {
         EnvironmentHost = EnvironmentHostOf(macT3Url);
-        return EnvironmentHost is { } h ? BrowserArguments.Replace("EXCLUDE 127.0.0.1", "EXCLUDE 127.0.0.1 , EXCLUDE " + h, StringComparison.Ordinal) : BrowserArguments;
+        // The resolver only needs the DNS name. Requests still have to match the exact HTTPS port.
+        return EnvironmentHost is { } h ? BrowserArguments.Replace("EXCLUDE 127.0.0.1", "EXCLUDE 127.0.0.1 , EXCLUDE " + h.Split(':')[0], StringComparison.Ordinal) : BrowserArguments;
     }
 
     /// <summary>

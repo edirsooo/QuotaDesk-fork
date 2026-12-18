@@ -64,7 +64,7 @@
             const url = new URL(value, options.origin);
             if (!url.pathname.startsWith("/api/assets/") || url.username || url.password) return "";
             if (url.origin === options.origin ||
-                (options.macHost && url.protocol === "https:" && !url.port && url.hostname === options.macHost)) return url.href;
+                (options.macHost && url.protocol === "https:" && url.host === options.macHost)) return url.href;
         } catch {}
         return "";
     }

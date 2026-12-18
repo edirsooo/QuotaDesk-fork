@@ -575,6 +575,105 @@ internal static class CardsChecks
         Mouse("OnMouseUp", Card("creative"), MouseButtons.Right);
         panel.CreditsSettingsRequested -= Asked;
         check("Central: clique direito no Criativos continua abrindo Créditos", menuFor is null && asked == 1);
+
+        // Only the cards on the right of a huge window stop at the
+        // largest zoom, and what is left over is all under them (it was split above and below).
+        Theme.Modern = true;
+        position = "right";
+        host.ClientSize = new Size(3840, 2160);
+        Settle();
+        var (first, last) = (scene.CardRectForTests(panel.ShownCards[0]), scene.CardRectForTests(panel.ShownCards[^1]));
+        check($"Moderno, janela 3840x2160 à direita: zoom no máximo, cartões no alto e a sobra só embaixo (de {first.Top:0} a {last.Bottom:0} px de {scene.Height}; coluna de {scene.Width} px)",
+            scene.Dock == DockStyle.Right && first.Top is >= 0 and < 40 && last.Bottom < scene.Height - 500 && scene.Width < 3840 * 0.3f && AllInside(panel.ShownCards));
+        host.ClientSize = new Size(1920, 1040);
+        Settle();
+        (first, last) = (scene.CardRectForTests(panel.ShownCards[0]), scene.CardRectForTests(panel.ShownCards[^1]));
+        check($"Moderno, janela 1920x1040 à direita: os cartões vão de cima a baixo da coluna (de {first.Top:0} a {last.Bottom:0} px de {scene.Height})",
+            first.Top is >= 0 and < 30 && last.Bottom > scene.Height - 30 && scene.Width <= 1920 * 0.37f + 1 && AllInside(panel.ShownCards));
+
+        // The divider (same day, "arrastando essa barrinha de divisão"), with the rooms and their cards: the column ends no
+        // wider than the size chosen, that size is what is saved, every card stays whole in it, and a card's own right
+        // click and drag are as before.
+        Theme.Modern = false;
+        var chosen = 0.0;
+        scene.UserShare = side => side == "right" ? chosen : 0;
+        scene.SaveShare = (side, share) => { if (side == "right") chosen = share; return true; };
+        Settle();
+        var wide = scene.Width;
+        Point OnGrip() => new(scene.GripRectForTests.Width / 2, scene.Height / 2);
+        // (In points of the screen: the column's own edge moves under the pointer as it is sized.)
+        var edge = scene.PointToScreen(OnGrip());
+        void Pull(string method, int dx) { Mouse(method, scene.PointToClient(new Point(edge.X + dx, edge.Y))); Application.DoEvents(); }
+        Pull("OnMouseDown", 0);
+        Pull("OnMouseMove", 60);
+        var (pulled, carriedGrip) = (scene.Width, scene.GripDraggingForTests);
+        Pull("OnMouseUp", 60);
+        Settle();
+        check($"Escritório, divisor à direita: 60 px para dentro, a coluna vai de {wide} para {pulled} px, fica nela ({scene.Width}) e é gravada ({chosen:0.####})",
+            carriedGrip && pulled <= wide - 59 && Math.Abs(scene.Width - pulled) <= 1 && chosen > 0 && Math.Abs(chosen * 1920 - pulled) <= 1.5 && AllInside(panel.ShownCards) && !CardCatalog.IsCustom);
+
+        // At every fit the Central asks the panel for the size of the arrangements it is not using. Each
+        // of those sizes counted as two changes of the scene (there and back), so the picture kept was never of the
+        // revision in use and a drag of the divider, or of the window's edge, drew every room and card at every move.
+        var (revision, inUse) = (panel.SceneRevision, panel.FooterCard);
+        var measured = new[] { 0f, -1f, -2f, -3f, -4f, 2 * MonitorForm.FooterGridCode + MonitorForm.GridCellMin }.Select(panel.SceneStripSizeOf).ToList();
+        check("painel: medir um arranjo do rodapé que não está em uso não conta como desenho novo (mesma revisão, mesmo arranjo)",
+            panel.SceneRevision == revision && panel.FooterCard == inUse && measured.All(size => size.Width > 0 && size.Height > 0) && measured.Distinct().Count() > 1);
+        panel.FooterCard = inUse == -3f ? -2f : -3f;
+        var counted = panel.SceneRevision > revision;
+        panel.FooterCard = inUse;
+        check("painel: trocar de fato o arranjo do rodapé continua sendo um desenho novo", counted && panel.FooterCard == inUse);
+        Settle();
+        edge = scene.PointToScreen(OnGrip());
+        var before = scene.Width;
+        // Outwards, back towards the automatic width: every size on the way is one the column can have.
+        Pull("OnMouseDown", 0);
+        Pull("OnMouseMove", -8);
+        var drawn = scene.RenderCountForTests;
+        // (Not pumped: the eight moves come within CentralScene.SizingGapMs of each other, as under a real pointer.)
+        for (var step = 2; step <= 9; step++) Mouse("OnMouseMove", scene.PointToClient(new Point(edge.X - step * 4, edge.Y)));
+        var (during, sized) = (scene.RenderCountForTests - drawn, scene.Width);
+        Pull("OnMouseUp", -36);
+        Settle();
+        check($"Escritório, divisor à direita, painel de verdade: oito passos do arraste não redesenham tudo a cada um ({during} de 8) e a coluna acompanha ({before} → {sized} px)",
+            during < 8 && sized >= before + 30 && sized <= wide && Math.Abs(scene.Width - sized) <= 1 && AllInside(panel.ShownCards) && !CardCatalog.IsCustom);
+        menuFor = null;
+        Mouse("OnMouseUp", Card("claude"), MouseButtons.Right);
+        var menuOpened = menuFor == "claude";
+        Mouse("OnMouseDown", Card("pc"));
+        Mouse("OnMouseMove", Card("codex"));
+        Mouse("OnMouseUp", Card("codex"));
+        check("Escritório, divisor à direita: com o tamanho escolhido, o clique direito e o arraste de um cartão continuam os mesmos", menuOpened && panel.ShownCards[0] == "pc");
+        CardCatalog.Reset();
+        Settle();
+        Mouse("OnMouseDown", OnGrip());
+        Mouse("OnMouseUp", OnGrip());
+        typeof(CentralScene).GetMethod("OnMouseDown", Hidden)!.Invoke(scene, [new MouseEventArgs(MouseButtons.Left, 2, OnGrip().X, OnGrip().Y, 0)]);
+        Mouse("OnMouseUp", OnGrip());
+        Settle();
+        check($"Escritório, divisor à direita: dois cliques voltam ao tamanho automático ({scene.Width} px)", chosen == 0 && scene.Width == wide && !CardCatalog.IsCustom);
+
+        // A narrow window, only the cards along the bottom, the divider pulled all the way down. The
+        // footer stops at the height its two rows need; it stopped at one row's, with the cards cut off at the top and bottom.
+        Theme.Modern = true;
+        position = "bottom";
+        host.ClientSize = new Size(860, 900);
+        var kept = 0.0;
+        scene.UserShare = side => side == "bottom" ? kept : 0;
+        scene.SaveShare = (side, share) => { if (side == "bottom") kept = share; return true; };
+        Settle();
+        var tallest = scene.Height;
+        var bar = scene.PointToScreen(new Point(scene.Width / 2, scene.GripRectForTests.Height / 2));
+        void Drop(string method, int dy) { Mouse(method, scene.PointToClient(new Point(bar.X, bar.Y + dy))); Application.DoEvents(); }
+        Drop("OnMouseDown", 0);
+        Drop("OnMouseMove", 2000);
+        var lowest = scene.Height;
+        Drop("OnMouseUp", 2000);
+        Settle();
+        check($"Moderno, janela 860x900, divisor embaixo puxado até o fim: o rodapé para em {lowest} px (o automático tem {tallest}), fica nele ({scene.Height}) e os 6 cartões continuam inteiros",
+            scene.Dock == DockStyle.Bottom && lowest <= tallest && lowest >= 250 && Math.Abs(scene.Height - lowest) <= 1 && kept > 0 && AllInside(panel.ShownCards));
+        Theme.Modern = false;
+        (scene.UserShare, scene.SaveShare) = (_ => 0, null);
         window.Close();
     }
 #endif

@@ -36,9 +36,13 @@ internal static class MacConfig
     {
         get
         {
-            try { if (Normalize(AppSettings.Load().MacT3Url) is { } chosen) return chosen; }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
-            return Detected.Value;
+            try
+            {
+                var configured = AppSettings.Load().MacT3Url;
+                // A bad explicit port must never silently select another account on 443.
+                return string.IsNullOrWhiteSpace(configured) ? Detected.Value : Normalize(configured);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { return null; }
         }
     }
 
@@ -61,7 +65,7 @@ internal static class MacConfig
         var t = url?.Trim();
         if (string.IsNullOrEmpty(t)) return null;
         if (!t.Contains("://", StringComparison.Ordinal)) t = "https://" + t;
-        return Uri.TryCreate(t, UriKind.Absolute, out var u) && u.Scheme is "https" or "http" && u.Host.Length > 0 ? u.GetLeftPart(UriPartial.Authority) + "/" : null;
+        return Uri.TryCreate(t, UriKind.Absolute, out var u) && u.Scheme is "https" or "http" && u.UserInfo.Length == 0 && u.Port > 0 && u.Host.Length > 0 ? u.GetLeftPart(UriPartial.Authority) + "/" : null;
     }
 
     private static string? DetectT3Url()
@@ -148,7 +152,7 @@ internal static class MacConfig
     }
 }
 
-/// <summary>Reads the Mac every 15 s while a window shows it (60 s otherwise). One SSH call per reading, script on stdin.</summary>
+/// <summary>Pause five seconds between visible samples, one minute when hidden. One SSH call per reading.</summary>
 internal sealed class MacMonitor : IDisposable
 {
     // One shell script, sections marked, so a single connection answers everything (about 1.5 s, most of it top's 1 s sample).
@@ -160,8 +164,8 @@ internal sealed class MacMonitor : IDisposable
         echo @@VOLS; df -k 2>/dev/null | grep '^/dev/' | grep ' /Volumes/'
         echo @@GPU; ioreg -r -d 1 -w 0 -c IOAccelerator | grep -o '"Device Utilization %"=[0-9]*' | head -1
         echo @@TEMP; /usr/bin/python3 -c "import ctypes; cf=ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation'); io=ctypes.CDLL('/System/Library/Frameworks/IOKit.framework/IOKit'); cf.CFNumberCreate.restype=ctypes.c_void_p; cf.CFNumberCreate.argtypes=[ctypes.c_void_p,ctypes.c_int,ctypes.c_void_p]; cf.CFStringCreateWithCString.restype=ctypes.c_void_p; cf.CFStringCreateWithCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_uint32]; cf.CFDictionaryCreate.restype=ctypes.c_void_p; cf.CFDictionaryCreate.argtypes=[ctypes.c_void_p,ctypes.POINTER(ctypes.c_void_p),ctypes.POINTER(ctypes.c_void_p),ctypes.c_long,ctypes.c_void_p,ctypes.c_void_p]; cf.CFArrayGetCount.restype=ctypes.c_long; cf.CFArrayGetCount.argtypes=[ctypes.c_void_p]; cf.CFArrayGetValueAtIndex.restype=ctypes.c_void_p; cf.CFArrayGetValueAtIndex.argtypes=[ctypes.c_void_p,ctypes.c_long]; cf.CFStringGetCString.restype=ctypes.c_bool; cf.CFStringGetCString.argtypes=[ctypes.c_void_p,ctypes.c_char_p,ctypes.c_long,ctypes.c_uint32]; io.IOHIDEventSystemClientCreate.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCreate.argtypes=[ctypes.c_void_p]; io.IOHIDEventSystemClientSetMatching.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDEventSystemClientCopyServices.restype=ctypes.c_void_p; io.IOHIDEventSystemClientCopyServices.argtypes=[ctypes.c_void_p]; io.IOHIDServiceClientCopyProperty.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyProperty.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; io.IOHIDServiceClientCopyEvent.restype=ctypes.c_void_p; io.IOHIDServiceClientCopyEvent.argtypes=[ctypes.c_void_p,ctypes.c_int64,ctypes.c_int32,ctypes.c_int64]; io.IOHIDEventGetFloatValue.restype=ctypes.c_double; io.IOHIDEventGetFloatValue.argtypes=[ctypes.c_void_p,ctypes.c_int32]; cs=lambda s:cf.CFStringCreateWithCString(None,s.encode(),0x08000100); k=(ctypes.c_void_p*2)(cs('PrimaryUsagePage'),cs('PrimaryUsage')); v1,v2=ctypes.c_int(0xff00),ctypes.c_int(5); v=(ctypes.c_void_p*2)(cf.CFNumberCreate(None,3,ctypes.byref(v1)),cf.CFNumberCreate(None,3,ctypes.byref(v2))); kd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryKeyCallBacks'); vd=ctypes.c_void_p.in_dll(cf,'kCFTypeDictionaryValueCallBacks'); c=io.IOHIDEventSystemClientCreate(None); io.IOHIDEventSystemClientSetMatching(c,cf.CFDictionaryCreate(None,k,v,2,ctypes.byref(kd),ctypes.byref(vd))); sv=io.IOHIDEventSystemClientCopyServices(c); pk=cs('Product'); b=ctypes.create_string_buffer(128); [print(f'{b.value.decode()}\t{t:.1f}') for i in range(cf.CFArrayGetCount(sv) if sv else 0) if (s:=cf.CFArrayGetValueAtIndex(sv,i)) and (p:=io.IOHIDServiceClientCopyProperty(s,pk)) and cf.CFStringGetCString(p,b,128,0x08000100) and (e:=io.IOHIDServiceClientCopyEvent(s,15,0,0)) and 5<(t:=io.IOHIDEventGetFloatValue(e,15<<16))<130]" 2>/dev/null || true
-        echo @@TOP; ps -Ao pid=,pcpu=,rss=,etime=,args= -r | head -8 | cut -c1-300
-        echo @@HEAVY; ps -Ao pid=,pcpu=,rss=,etime=,args= | grep -Ei 'ffmpeg|blender|headless|remotion' | grep -v grep | cut -c1-300
+        echo @@TOP; ps -U "$(id -un)" -o pid=,pcpu=,rss=,etime=,args= -r | head -8 | cut -c1-300
+        echo @@HEAVY; ps -U "$(id -un)" -o pid=,pcpu=,rss=,etime=,args= | grep -Ei 'ffmpeg|blender|headless|remotion' | grep -v grep | cut -c1-300
         /usr/bin/python3 -I - <<'QD_SENSOR' 2>/dev/null || true
         import pwd,time,json,os,stat,subprocess,datetime
         from pathlib import Path
@@ -175,12 +179,59 @@ internal sealed class MacMonitor : IDisposable
                         if isinstance(data,dict):return data
             except (OSError,ValueError,RecursionError):pass
             return {}
+        def shared_workers(root,env):
+            # Only gate participants. Never request another user's arguments, files or project names.
+            # People are matched by uid (a number is never shortened by ps), a name is checked
+            # before it is printed, "me <Who>" tells the reader which row is its own, and the lines are cut only at
+            # '\n' (ps under LC_ALL=C writes any other control character of a program's name as text, e.g. \012).
+            # What crosses between accounts is only: who, start, ffmpeg|blender.
+            import pwd,re
+            lock=(root/'portao.lock').lstat()
+            if not stat.S_ISREG(lock.st_mode):return
+            names={pwd.getpwuid(lock.st_uid).pw_name}
+            acl=subprocess.check_output(['/bin/ls','-lde',str(root/'portao.lock')],env=env,text=True,errors='replace',timeout=2)
+            for line in acl.split('\n')[1:]:
+                m=re.fullmatch(r'\s*\d+: user:([A-Za-z0-9_-]{1,32}) (?:inherited )?allow (\S+)',line)
+                if m and {'read','write'}<=set(m[2].split(',')):names.add(m[1])
+            people={}
+            for name in names:
+                if not re.fullmatch(r'[A-Za-z0-9_-]{1,32}',name):continue
+                try:people[str(pwd.getpwnam(name).pw_uid)]=name.capitalize()
+                except KeyError:pass
+            me=people.get(str(os.getuid()))
+            if me is None:return
+            print('me',me)
+            rows=subprocess.check_output(['/bin/ps','-A','-o','uid=,pcpu=,lstart=,comm='],env=env,text=True,errors='replace',timeout=3)
+            active={}
+            now=time.time()
+            for line in rows.split('\n'):
+                row=line.split(None,7)
+                if len(row)!=8 or row[0] not in people:continue
+                engine=row[7].rsplit('/',1)[-1].lower()
+                if engine not in ('ffmpeg','blender'):continue
+                try:
+                    cpu=float(row[1])
+                    born=int(time.mktime(time.strptime(' '.join(row[2:7]),'%a %b %d %H:%M:%S %Y')))
+                except (ValueError,OverflowError):continue
+                if not cpu>=0 or not 0<born<=now+1:continue
+                # The same tolerance as the reader's own card (Detect keeps a quiet ffmpeg it saw
+                # in the reading before). There is no memory here and ps gives the CPU of this instant (an encoder
+                # fed frame by frame sits near 0% between two frames), so an ffmpeg counts from 5% CPU or, at any
+                # CPU, once it is ten seconds old. Blender only from one full core: without its arguments a render
+                # in the background cannot be told from the open app (a dip under the cut is bridged by the reader).
+                if not (cpu>=100 if engine=='blender' else cpu>=5 or now-born>=10):continue
+                key=(people[row[0]],engine)
+                active[key]=min(born,active.get(key,born))
+            for (who,engine),born in sorted(active.items(),key=lambda x:(x[1],x[0])):
+                print('worker',who,born,engine)
         def gate(root):
             if root.is_symlink() or not root.is_dir():return
+            env=dict(os.environ,LC_ALL='C',LANG='C')
+            try:shared_workers(root,env)
+            except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
             wait=root/'fila'
             tickets=[] if wait.is_symlink() else sorted(wait.glob('*.json'))
             if not tickets and not (root/'dono.json').exists():return
-            env=dict(os.environ,LC_ALL='C',LANG='C')
             processes={}
             for line in subprocess.check_output(['/bin/ps','-A','-o','pid=,uid=,lstart='],env=env,text=True,timeout=3).splitlines():
                 row=line.split(None,2)
@@ -258,7 +309,7 @@ internal sealed class MacMonitor : IDisposable
             finally:lib.IOServiceClose(conn)
             return values
         try:
-            if subprocess.check_output(['/usr/sbin/sysctl','-n','machdep.cpu.brand_string'],text=True).strip()=='Apple M4 Pro':
+            if subprocess.check_output(['/usr/sbin/sysctl','-n','machdep.cpu.brand_string'],text=True,timeout=2).strip()=='Apple M4 Pro':
                 values=sensors()
                 if values:print(round(sum(values.values())/len(values),1))
         except Exception:pass
@@ -308,6 +359,7 @@ internal sealed class MacMonitor : IDisposable
         };
         lines.AddRange(pc.Disks.Skip(1).Select(d => $"{d.Letter} {d.FreeGb:0.0} GB livres de {d.TotalGb:0.0}"));
         if (pc.GpuTempC is { } temp) lines.Add($"Temperatura GPU (média SMC) {temp:0}°C");
+        if (pc.GateOutsiders.Count > 0) lines.Add("Fora da fila · " + string.Join(", ", pc.GateOutsiders));
         if (pc.GateQueue.Count > 0) lines.Add("Fila de renderização · " + string.Join(" → ", pc.GateQueue));
         lines.Add($"Tarefa: {(pc.Task is { } t ? $"{t.Label} · {t.Process} {t.Title}" : "nenhuma no momento")}");
         lines.Add("Top: " + string.Join(", ", pc.TopCpu.Select(p => $"{p.Name} {p.CpuPercent:0.0}%")));
@@ -328,7 +380,7 @@ internal sealed class MacMonitor : IDisposable
             }
             catch (OperationCanceledException) { return; }
             catch (Exception ex) { ErrorLog.Write("mac", ex); }
-            try { await _wake.WaitAsync(Foreground ? TimeSpan.FromSeconds(15) : TimeSpan.FromSeconds(60), _stop.Token).ConfigureAwait(false); }
+            try { await _wake.WaitAsync(Foreground ? TimeSpan.FromSeconds(5) : TimeSpan.FromSeconds(60), _stop.Token).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -582,8 +634,10 @@ internal sealed class MacMonitor : IDisposable
         var top = (s.TryGetValue("TOP", out var t) ? t : []).Select(ParseProc).OfType<MacProc>().ToList();
         var heavy = (s.TryGetValue("HEAVY", out var h) ? h : []).Select(ParseProc).OfType<MacProc>().ToList();
         var task = Detect(heavy, top, Math.Max(1, cores), now, before, seen);
-        string? owner = null;
+        string? owner = null, me = null;
         var queue = new List<string>();
+        var workers = new List<GateWorker>();
+        var local = task;
         if (s.TryGetValue("GATE", out var gate))
         {
             foreach (var row in gate)
@@ -598,8 +652,10 @@ internal sealed class MacMonitor : IDisposable
                                 ? TimeSpan.FromSeconds(eta) : null };
                     continue;
                 }
-                if (parts[1].Length > 32 || !parts[1].All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')) continue;
+                if (!GateName(parts[1])) continue;
                 if (parts[0] == "wait" && parts.Length == 2) queue.Add(parts[1]);
+                if (parts[0] == "me" && parts.Length == 2) me = parts[1];
+                if (parts[0] == "worker" && workers.Count < MaxWorkers && Worker(parts, now) is { } worker) workers.Add(worker);
                 if (parts[0] != "active" || parts.Length != 3 || !long.TryParse(parts[2], out var sec)
                     || sec <= 0 || sec > now.ToUnixTimeSeconds() + 90) continue;
                 owner = parts[1];
@@ -607,6 +663,27 @@ internal sealed class MacMonitor : IDisposable
                     DateTimeOffset.FromUnixTimeSeconds(sec), FromScript: true);
             }
         }
+        Hold(workers, now, before, seen);
+        // A render that did not go through the gate. With nobody holding the gate, the oldest
+        // worker is shown as the one rendering, on both accounts' cards; the others come after it like the queue.
+        var (outside, also) = (false, (IReadOnlyList<string>)[]);
+        if (Outside(owner, workers, me, local) is { } seenOutside)
+        {
+            also = seenOutside.Also;
+            if (seenOutside.First is { } first)
+            {
+                (owner, outside) = (first.Who, true);
+                // The reader's own render keeps what its own processes say (file, the script's percentage); another
+                // account's is only a name, a start and an engine: no title, no percentage.
+                if (!(SameName(first.Who, me) && local is { Kind: TaskKind.Render or TaskKind.Export }))
+                    task = new HeavyTask(TaskKind.Render, "Render · " + first.Who, first.Engine == "blender" ? "Blender" : "ffmpeg", MacConfig.Name, first.Since);
+            }
+        }
+        // The reader's own render that no row lists (a tool the script does not list, an engine under its cut at this
+        // instant, only the script's report): with nobody at the gate's turn it carries the reader's name like the
+        // row would ("ANA | Render fora da fila · 3min"), so both accounts' cards read the same; the task stays
+        // what the reader's own processes say (file, the script's percentage).
+        else if (OwnOutside(owner, me, local)) (owner, outside) = (me, true);
         double? gpuTemp = s.TryGetValue("GPUTEMP", out var temperatures)
             && double.TryParse(temperatures.FirstOrDefault(), NumberStyles.Float, Inv, out var sensor)
             && sensor is > 5 and < 130 ? sensor : null;
@@ -619,8 +696,91 @@ internal sealed class MacMonitor : IDisposable
         if (disks.FirstOrDefault() is { FreeGb: < 30 } low) alerts.Add(new PcAlert("disk", "Pouco espaço", $"SSD do Mac com {PcText.Gb(low.FreeGb)} GB livres"));
         var verdict = PcSnapshot.Judge(cpu, gpu, ramPercent, task, alerts);
         return new PcSnapshot(now, cpu, null, cpuTempC, gpu is not null, "Mac", gpu, gpuTemp, null, null, null, 0,
-            usedGb, totalGb, disks, null, null, topCpu, [], [], task, alerts, verdict) { GateOwner = owner, GateQueue = queue };
+            usedGb, totalGb, disks, null, null, topCpu, [], [], task, alerts, verdict) { GateOwner = owner, GateQueue = queue, GateOutside = outside, GateAlso = also };
     }
+
+    /// <summary>
+    /// One render engine at work of a gate participant, as the Mac's script lists it (ffmpeg from
+    /// 5% CPU or ten seconds old, Blender from one full core). Everything that crosses between the two accounts of
+    /// the Mac is here: who, since when, ffmpeg or Blender.
+    /// </summary>
+    internal sealed record GateWorker(string Who, DateTimeOffset Since, string Engine);
+
+    /// <summary>More rows than people could ever share the Mac are not read.</summary>
+    internal const int MaxWorkers = 8;
+
+    /// <summary>A person of the gate, as the script prints it: 1 to 32 ASCII letters, digits, '-' or '_'.</summary>
+    internal static bool GateName(string name) => name.Length is >= 1 and <= 32 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
+
+    private static bool SameName(string? a, string? b) => a is not null && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// "worker &lt;Who&gt; &lt;unix start&gt; &lt;ffmpeg|blender&gt;", as strict as the gate's other rows: exactly four fields, the name
+    /// of the gate's charset, a start made only of digits that is neither in the future (90 s of the other
+    /// clock's drift) nor older than a year, and one of the two engines. Anything else is not a worker.
+    /// </summary>
+    internal static GateWorker? Worker(string[] parts, DateTimeOffset now)
+    {
+        if (parts.Length != 4 || parts[0] != "worker" || !GateName(parts[1]) || parts[3] is not ("ffmpeg" or "blender")) return null;
+        if (parts[2].Length is < 1 or > 11 || !parts[2].All(char.IsAsciiDigit) || !long.TryParse(parts[2], NumberStyles.None, Inv, out var seconds)) return null;
+        var unix = now.ToUnixTimeSeconds();
+        return seconds <= 0 || seconds > unix + 90 || seconds < unix - 366L * 86400 ? null : new GateWorker(parts[1], DateTimeOffset.FromUnixTimeSeconds(seconds), parts[3]);
+    }
+
+    /// <summary>A worker stays this many readings after the last one that listed it, and never longer than HoldSeconds.</summary>
+    internal const int HoldReadings = 2, HoldSeconds = 90;
+
+    /// <summary>
+    /// The Mac's script has no memory and ps answers with the CPU of that instant (measured on the
+    /// Mac mini: a process that stops reads 0% one second later). An engine that dips under its cut at the moment of
+    /// a reading would make the other account's card say "livre" in the middle of a render, while the owner's own card
+    /// keeps it (Detect). So a worker stays for HoldReadings readings after the last one that listed it, never past
+    /// HoldSeconds (hidden, the readings are a minute apart): about fifteen seconds with the panel open. The memory
+    /// travels in Detect's own set, as "worker:Who:engine:start:last listed:readings missed", read back as strictly
+    /// as a row of the script. A newer row of the same person and engine replaces the one remembered.
+    /// </summary>
+    internal static void Hold(List<GateWorker> workers, DateTimeOffset now, HashSet<string> before, HashSet<string> seen)
+    {
+        var unix = now.ToUnixTimeSeconds();
+        var listed = workers.ToList();
+        foreach (var w in listed) seen.Add($"worker:{w.Who}:{w.Engine}:{w.Since.ToUnixTimeSeconds()}:{unix}:0");
+        foreach (var key in before.Where(k => k.StartsWith("worker:", StringComparison.Ordinal)).Order(StringComparer.Ordinal))
+        {
+            var k = key.Split(':');
+            if (k.Length != 6 || workers.Count >= MaxWorkers || Worker(["worker", k[1], k[3], k[2]], now) is not { } kept) continue;
+            if (!long.TryParse(k[4], NumberStyles.None, Inv, out var last) || !int.TryParse(k[5], NumberStyles.None, Inv, out var missed)) continue;
+            if (missed >= HoldReadings || last > unix || unix - last > HoldSeconds) continue;
+            if (listed.Any(w => SameName(w.Who, kept.Who) && w.Engine == kept.Engine)) continue;
+            workers.Add(kept);
+            seen.Add($"worker:{kept.Who}:{kept.Engine}:{k[3]}:{last}:{missed + 1}");
+        }
+    }
+
+    /// <summary>
+    /// Who renders outside the gate, one entry per person (the oldest engine), the oldest person first. The gate's own
+    /// <paramref name="owner"/> is not repeated (its ffmpeg is the gate's render). With no owner, First is the one the
+    /// card shows as rendering; Also lists the rest. The reader's own render seen only by its own processes (a tool the
+    /// script does not list, like headless Chrome) stays on its own card as one more name. Null: nobody.
+    /// </summary>
+    internal static (GateWorker? First, IReadOnlyList<string> Also)? Outside(string? owner, IReadOnlyList<GateWorker> workers, string? me, HeavyTask? local)
+    {
+        var people = workers.GroupBy(w => w.Who, StringComparer.OrdinalIgnoreCase).Select(g => g.MinBy(w => w.Since)!)
+            .Where(w => !SameName(w.Who, owner)).OrderBy(w => w.Since).ThenBy(w => w.Who, StringComparer.OrdinalIgnoreCase).ToList();
+        if (people.Count == 0) return null;
+        var first = owner is null ? people[0] : null;
+        var also = people.Skip(first is null ? 0 : 1).Select(w => w.Who).ToList();
+        if (first is not null && me is not null && !SameName(first.Who, me) && local is { Kind: TaskKind.Render or TaskKind.Export } && !also.Any(a => SameName(a, me)))
+            also.Add(me);
+        return (first, also);
+    }
+
+    /// <summary>
+    /// The reader renders (its own processes or its script's report say so), the gate gave the
+    /// turn to nobody and the reader is one of the gate's people ("me"): that render is outside the gate, by the
+    /// reader's name. Without the "me" row (a Mac without the gate) nothing is named.
+    /// </summary>
+    internal static bool OwnOutside(string? owner, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? me, HeavyTask? local) =>
+        owner is null && me is not null && local is { Kind: TaskKind.Render or TaskKind.Export };
 
     internal static double? ParseTemp(IReadOnlyList<string>? lines)
     {

@@ -32,6 +32,14 @@ internal sealed partial class CentralSettings
     public string CardsPosition { get; set; } = "auto";
     /// <summary>an earlier fixed choice became "auto" once, as asked; a later choice of the user stays.</summary>
     public bool CardsAutoAdopted { get; set; }
+    /// <summary>The divider beside the cards, dragged: the share of the window's width the cards take
+    /// on the right and of its height along the bottom (CentralCardsSize); 0 = automatic. Anything that is not a share
+    /// (NaN, negative, too large: a file edited by hand) becomes 0 as it is read.</summary>
+    public double CardsSizeRight { get => _cardsSizeRight; set => _cardsSizeRight = CentralCardsSize.Normalize(value); }
+    public double CardsSizeBottom { get => _cardsSizeBottom; set => _cardsSizeBottom = CentralCardsSize.Normalize(value); }
+    private double _cardsSizeRight, _cardsSizeBottom;
+    /// <summary>The share saved for a side ("right" or "bottom"); 0 = automatic.</summary>
+    internal double CardsSize(string side) => side == "right" ? CardsSizeRight : CardsSizeBottom;
 
     /// <summary>Landscape screen: cards on the right (along the bottom they squeeze the page); portrait: along the bottom.</summary>
     internal static string CardsFor(Rectangle screen) => screen.Height > screen.Width ? "bottom" : "right";
@@ -105,6 +113,8 @@ internal sealed partial class CentralSettings
     public bool BarDefaultsApplied { get; set; }
     /// <summary>One "T3" tab (the Mac's page, which also sees this PC through T3 Connect); the PC's own T3 tab is parked, never closed.</summary>
     public bool SingleT3 { get; set; }
+    /// <summary>The T3 page prefers the Central's colours ("follow", the default) or is left to T3 ("t3"). See <see cref="CentralT3Guide.Scheme"/>.</summary>
+    public string T3Theme { get; set; } = CentralT3Guide.Follow;
     /// <summary>
     /// The sidebar of each chat tab as the user arranged it: own sections, pinned and unread
     /// conversations, hidden sections, grouping. Kept as the page writes it, one entry per tab kind (claude, codex, mesa).
@@ -202,6 +212,7 @@ internal sealed partial class CentralSettings
         settings.SiteLabels = (settings.SiteLabels ?? []).Where(p => p.Key.StartsWith("extra-", StringComparison.Ordinal) && Label(p.Value) != null)
             .ToDictionary(p => p.Key, p => p.Value.Trim());
         settings.CreativeStartupTabs ??= [];
+        settings.T3Theme = CentralT3Guide.Theme(settings.T3Theme);
         settings.Sidebar = settings.Sidebar is null ? new(StringComparer.Ordinal) : new(settings.Sidebar.Where(p => p.Value.ValueKind == JsonValueKind.Object), StringComparer.Ordinal);
         if (settings.ExtraTabIds.Count == 0 && settings.ExtraTabs.Count > 0)
         {
@@ -294,6 +305,19 @@ internal sealed partial class CentralSettings
         CardsPosition = position;
         if (Save()) return true;
         CardsPosition = before;
+        return false;
+    }
+
+    /// <summary>Keeps the size the divider gave the cards on a side (0 = automatic) only if it can be
+    /// written; otherwise the last saved one stays.</summary>
+    internal bool TrySetCardsSize(string side, double share)
+    {
+        share = CentralCardsSize.Normalize(share);
+        var (right, before) = (side == "right", CardsSize(side));
+        if (before == share) return true;
+        if (right) CardsSizeRight = share; else CardsSizeBottom = share;
+        if (Save()) return true;
+        if (right) CardsSizeRight = before; else CardsSizeBottom = before;
         return false;
     }
 }

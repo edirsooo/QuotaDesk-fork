@@ -1,14 +1,14 @@
 # QuotaDesk
 
-Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, a Biblioteca, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz a Central com abas e Live View, o painel Moderno, avisos e histórico.
+Acompanhe as cotas e a atividade das suas ferramentas de IA. A edição completa para Windows inclui a Central, o navegador e o monitor do PC. A [beta para macOS e Linux](desktop/README.md) traz a Central com abas e Live View, o painel Moderno, avisos e histórico.
 
 [Windows](https://github.com/edirsooo/QuotaDesk-fork/releases/latest) · [macOS e Linux](https://github.com/edirsooo/QuotaDesk-fork/releases/tag/v20261216-1315)
 
-[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=5#filme)
+[![Três personagens do QuotaDesk pulam e batem as mãos. Assista ao filme Um dia por aqui.](docs/assets/filme.jpg)](https://edirsooo.github.io/QuotaDesk-fork/?v=7#filme)
 
-[**Assistir à apresentação de 3min41s com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/?v=5#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=5) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=5) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/?v=5#baixar)
+[**Assistir à apresentação de 4min3s com legendas e capítulos**](https://edirsooo.github.io/QuotaDesk-fork/?v=7#filme) · [MP4 horizontal](https://edirsooo.github.io/QuotaDesk-fork/assets/horizontal.mp4?v=7) · [MP4 vertical](https://edirsooo.github.io/QuotaDesk-fork/assets/vertical.mp4?v=7) · [Escolher o download](https://edirsooo.github.io/QuotaDesk-fork/?v=7#baixar)
 
-A demonstração percorre a montagem do painel, a Rotina, a revisão de arquivos, os atalhos locais e remotos, os projetos do T3, o OpenBot e a Biblioteca. A partir de **2min11s**, veja como acompanhar o agente com o chat aberto e duas prévias em mosaico.
+A demonstração percorre a montagem do painel, a Rotina, a revisão de arquivos, os atalhos locais e remotos, os projetos do T3 e o OpenBot. A partir de **2min11s**, veja como acompanhar o agente com o chat aberto e duas prévias em mosaico.
 
 ## Por dentro do QuotaDesk
 
@@ -18,7 +18,7 @@ No Windows, escolha o visual que combina com o seu jeito de trabalhar. Clique em
 |:---:|:---:|
 | [![Salas das ferramentas e consumo por conta](docs/assets/escritorio.webp)](docs/assets/escritorio.webp) | [![Cartões de uso e renovação das cotas](docs/assets/moderno.webp)](docs/assets/moderno.webp) |
 | **Central** | **Habblaud** |
-| [![OpenBot, T3 Code e Biblioteca local na Central](docs/assets/central.webp)](docs/assets/central.webp) | [![Agentes trabalhando no escritório](docs/assets/habblaud.webp)](docs/assets/habblaud.webp) |
+| [![Guias de OpenBot e T3 Code na Central](docs/assets/central.webp)](docs/assets/central.webp) | [![Agentes trabalhando no escritório](docs/assets/habblaud.webp)](docs/assets/habblaud.webp) |
 
 <details>
 <summary>Ver o painel nativo para macOS e Linux em beta</summary>
@@ -35,7 +35,7 @@ Consulte [os recursos e os requisitos da beta](desktop/README.md). Use **Abrir C
 - **Cartões por linha** tem modo automático, uma, duas ou três colunas e a fileira anterior. O automático usa até três colunas e organiza quatro cartões em dois pares. Ao atualizar, a disposição anterior é mantida.
 - **Configurações → PC** permite nomear a máquina, ordenar os volumes locais e escolher os atalhos. A detecção automática lista volumes fixos montados com letra no Windows. Duas partições do mesmo disco podem aparecer separadas. Um perfil que já escolheu letras conserva a lista.
 - **Desktop** mostra ou restaura a área de trabalho. **Telas** abre as configurações de vídeo do Windows. **Limpar** abre a revisão de arquivos. Escolha o que fazer antes de confirmar.
-- **Central** permite incluir, editar, reordenar e remover sites, escolher quais guias abrem junto e acessar o OpenBot. Clique com o botão direito em uma ferramenta da barra para mudar sua posição ou ocultá-la. Na Biblioteca, consulte seus prompts e habilidades.
+- **Central** permite incluir, editar, reordenar e remover sites, escolher quais guias abrem junto e acessar o OpenBot. Clique com o botão direito em uma ferramenta da barra para mudar sua posição ou ocultá-la.
 - **Rotina** continua disponível com ou sem Mac. O cartão de Mac depende do perfil SSH opcional. Para acessar outras telas pelo RustDesk, configure os destinos em **Remoto**.
 
 ## Acompanhar o T3 na Central do Windows
@@ -76,7 +76,7 @@ No Windows instalado pelo pacote oficial deste fork, a partir da R6, clique no a
 Cada pessoa entra com as próprias contas. Nenhuma chave, conta ou configuração vem no repositório.
 
 ## Aparência e cartões
-Em **Configurações → Aparência → Modelo de painel**, escolha **Escritório** para ver salas e personagens ou **Moderno** para usar cartões, menus e Biblioteca com a mesma paleta. No Moderno, escolha Grafite, Meia-noite, Floresta, Ameixa ou Café. Também dá para personalizar o fundo e o destaque. As opções do Escritório ficam guardadas.
+Em **Configurações → Aparência → Modelo de painel**, escolha **Escritório** para ver salas e personagens ou **Moderno** para usar cartões e menus com a mesma paleta. No Moderno, escolha Grafite, Meia-noite, Floresta, Ameixa ou Café. Também dá para personalizar o fundo e o destaque. As opções do Escritório ficam guardadas.
 
 Na mesma aba, ajuste a posição, a ordem e a visibilidade dos cartões da Central. Use **Ctrl+Shift+P** para alternar os cartões no Moderno ou os personagens no Escritório.
 
@@ -99,10 +99,16 @@ O Habblaud é baixado do autor e recebe o nosso `habblaud-quotadesk.patch` (câm
 
 ## R13.5 no Windows
 
-Abrir o aplicativo manualmente traz a janela para a frente. O início automático mantém a bandeja. Clique novamente no botão de link opcional da Central para voltar à aba anterior.
+Abrir o aplicativo manualmente traz a janela para a frente. O início automático mantém a bandeja.
+
+## R14 no Windows
+
+A Biblioteca e o botão Link saíram da Central, e QUOTADESK_LINK_URL deixou de ter efeito. Os arquivos antigos da Biblioteca ficam onde estavam e podem ser apagados à mão. A aba do T3 do Mac passou a exigir um endereço `https://<nome>.ts.net[:porta]`. Veja [ATUALIZACOES.md](ATUALIZACOES.md).
 
 ## Mac remoto opcional
 Crie uma entrada `Host mac` em `~/.ssh/config`, com HostName e User do seu Mac e autenticação por chave. Teste com `ssh mac`. Para abrir arquivos compartilhados, defina QUOTADESK_MAC_EXCHANGE com o caminho local da pasta. A busca de temporários de projetos no Mac usa ~/Projects.
+
+A aba do T3 do Mac na Central abre só um nome do Tailscale com HTTPS: `https://<nome>.ts.net`, com `:porta` se o T3 daquela conta usar outra porta. Vazio, o endereço é achado pelo Tailscale. Com outro endereço, a aba explica o motivo e o T3 deste PC continua como padrão. Corrija em **Configurações → PC → Endereço do T3 do Mac** e reabra a Central.
 
 O cartão exibe a média dos sensores válidos de temperatura da GPU no Apple M4 Pro quando o macOS permite a leitura. Em outras máquinas ou sem leitura aparece `--`. Uso alto da GPU por si só não identifica um render.
 
@@ -123,9 +129,6 @@ A conexão SSH do Mac também pode manter **cópias locais de trechos das conver
 
 ## PC remoto opcional
 Com o RustDesk instalado, o cartão do PC mostra **Remoto**. Use **Ctrl + clique** para adicionar, renomear, ordenar ou remover computadores. Com um destino, o clique abre direto. Com vários, você escolhe na lista. A autenticação fica no RustDesk. O ID da configuração anterior é preservado.
-
-## Configuração local
-Para mostrar o botão Link, defina QUOTADESK_LINK_URL com uma URL HTTP ou HTTPS e reinicie o aplicativo.
 
 ## Sons
 Os sons e as músicas não vêm no pacote. Para usar os seus, compile com arquivos `.mp3` em `src/QuotaDesk/assets/sounds` (nomes em `PanelSound.cs`).

@@ -242,13 +242,8 @@ internal sealed partial class CentralT3Host : Panel
             DropView();
             _found = null;
             var installed = File.Exists(CentralT3Discovery.DesktopExe);
-            var (title, message) = found.State switch
-            {
-                CentralT3Discovery.T3State.NotInstalled => ("T3 Code não encontrado", "Instale o T3 Code para usar suas conversas aqui, no celular e no app, todas juntas."),
-                CentralT3Discovery.T3State.NotRunning => ("O T3 Code está fechado", "Abra o app do T3 Code; a Central se conecta a ele sozinha. " + found.Detail),
-                _ when found.Detail == CentralT3Discovery.NetworkHelp => ("O T3 está aberto para a rede", found.Detail),
-                _ => ("Não deu para conectar ao T3 Code", found.Detail)
-            };
+            // Every state that is not "ready" has its title and next step in CentralT3Guide (checked on the Mac too).
+            var (title, message) = CentralT3Guide.Local(found.Origin is null && found.State == CentralT3Discovery.T3State.Ready ? CentralT3Discovery.T3State.Stale : found.State, found.Detail);
             ShowState(title, message, canOpen: installed, canDownload: !installed);
             if (found.State != CentralT3Discovery.T3State.NotInstalled) KeepLooking(slower: quiet && found.State != CentralT3Discovery.T3State.NotRunning);   // it connects once the app opens or settles
             return;
@@ -323,6 +318,9 @@ internal sealed partial class CentralT3Host : Panel
                 BeginInvoke(() => Fell(kind, generation));
             };
             await ForgetDenialsAsync(core, origin);
+            if (!Alive()) return;
+            await CentralForm.PreferSchemeAsync(core, Scheme?.Invoke());   // The Central's colours, while T3's theme is "System"
+            core.NavigationStarting += (_, _) => _ = CentralForm.PreferSchemeAsync(core, Scheme?.Invoke());   // again on each load: asked of the browser, not kept by T3
             if (!Alive()) return;
             await core.AddScriptToExecuteOnDocumentCreatedAsync(CentralT3Policy.NoBlankWindow);
             if (!Alive()) return;
@@ -438,6 +436,16 @@ internal sealed partial class CentralT3Host : Panel
 
     internal void FocusPage() { if (_view is { Visible: true } v) v.Focus(); }
 
+    /// <summary>What the page is told the system prefers ("dark", "light", null = T3 decides); the Central gives it.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    internal Func<string?>? Scheme { get; set; }
+
+    internal void PreferScheme(string? scheme)
+    {
+        try { if (_view is { IsDisposed: false } v) _ = CentralForm.PreferSchemeAsync(v.CoreWebView2, scheme); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException or ObjectDisposedException) { }
+    }
+
     private void OpenDesktop()
     {
         if (!StartDesktop()) return;
@@ -542,6 +550,7 @@ internal sealed partial class CentralForm
                 ? new CentralT3Host { Dock = DockStyle.Fill, Visible = false, ProfileRoot = root, OpenLocalFile = OpenLocalT3File, OpenAssetTab = OpenT3Asset }
                 : new CentralT3Host { Dock = DockStyle.Fill, Visible = false, SyncFolder = Path.GetDirectoryName(CentralT3Look.UserFile), OpenLocalFile = OpenLocalT3File, OpenAssetTab = OpenT3Asset };
             _t3Host.ExecutorChanged += id => { _localRoute = id; _strip.Invalidate(); };
+            _t3Host.Scheme = () => T3Scheme;
             _ = IdentifyEnvironmentsAsync();
             _host.Controls.Add(_t3Host);
             FormClosed += (_, _) => _t3Host?.Dispose();
@@ -556,7 +565,6 @@ internal sealed partial class CentralForm
         if (!_strip.AddressFocused) _t3Host.FocusPage();   // before the others go, or the keyboard would land on some button
         if (_orcaHost is not null) _orcaHost.Visible = false;
         foreach (var other in _tabs) if (other.View is { } v) v.Visible = false;
-        if (_arsenal?.View is { } arsenalView) arsenalView.Visible = false;
         _habblaud?.Put(false);
     }
 }

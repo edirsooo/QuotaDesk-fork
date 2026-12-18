@@ -142,6 +142,8 @@ internal static class InfoSheets
         if (pc.Task is { } task)
             rows.Add(new InfoRow("Tarefa", task.Line, $"há {task.Elapsed(now)}" + (task.Eta is { } eta ? $" · faltam {(task.EtaEstimated ? "~" : "")}{PcText.Span(eta)}" : "") +
                 (task.Origin is { } o ? " · via " + o : ""), OrgPaint.Accent));
+        // Whoever renders on the Mac without a ticket of the gate, by name only.
+        if (pc.GateOutsiders.Count > 0) rows.Add(new InfoRow("Fora da fila", string.Join(", ", pc.GateOutsiders), "render sem passar pela fila", Theme.Amber));
         if (pc.GateQueue.Count > 0) rows.Add(new InfoRow("Fila de render", string.Join(" → ", pc.GateQueue)));
         if (pc.TopCpu.Count > 0) rows.Add(new InfoRow("Mais CPU", string.Join(", ", pc.TopCpu.Take(3).Select(p => $"{p.Name} {p.CpuPercent:0}%"))));
         if (pc.TopMemory.Count > 0) rows.Add(new InfoRow("Mais RAM", string.Join(", ", pc.TopMemory.Take(3).Select(p => $"{p.Name} {PcText.Mb(p.MemoryMb)}"))));

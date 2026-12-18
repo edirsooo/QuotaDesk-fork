@@ -1,4 +1,4 @@
-/* Only the four internal WebViews opt in. The host supplies the same RGB palette as WinForms. */
+/* Only the internal WebViews (chat, changes, previews) opt in. The host supplies the same RGB palette as WinForms. */
 html.qd-modern {
   color-scheme: dark;
   --bg: var(--qd-bg);
@@ -53,79 +53,17 @@ html.qd-modern :is(button, input, textarea, select, a, [tabindex]):focus-visible
 .qd-modern #hero h2 { font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
 .qd-modern #box:focus-within { border-color: var(--accent); }
 .qd-modern .session.on, .qd-modern .seg button.on { background: var(--accent-soft); }
-.qd-modern #send:enabled:not(.stop), .qd-modern #nSave:enabled {
+.qd-modern #send:enabled:not(.stop) {
   color: var(--bg); background: var(--accent); border-color: transparent;
 }
-.qd-modern #send:enabled:not(.stop):hover, .qd-modern #nSave:enabled:hover { filter: brightness(1.1); }
+.qd-modern #send:enabled:not(.stop):hover { filter: brightness(1.1); }
 
-/* Biblioteca */
-.qd-modern .brand-row { padding: 14px; border: 0; }
-.qd-modern .brand-title { font-size: 17px; letter-spacing: -.02em; font-weight: 600; }
-.qd-modern .brand-mark { border: 0; color: var(--accent); background: var(--accent-soft); box-shadow: none; }
-.qd-modern .search-wrap { padding-top: 2px; }
-.qd-modern .search-ico { top: 12px; }
-.qd-modern #clearQ { top: 9px; }
-.qd-modern #q { border-radius: 10px; font-size: 13px; }
-.qd-modern #q:focus { box-shadow: none; }
-.qd-modern .filters { gap: 2px; background: var(--input); padding: 3px; margin: 4px 12px 8px; border-radius: 11px; }
-.qd-modern .flt { border: 0; background: transparent; }
-.qd-modern .flt span { font-size: 10.5px; }
-.qd-modern .flt b { font-size: 13px; }
-html.qd-modern .flt[data-t].on, .qd-modern .sec-bar .mode-switch button.on,
-.qd-modern .inject-mode button.on, .qd-modern #barSlug, .qd-modern .icon-btn.accent {
-  background: var(--accent-soft); color: var(--accent); border-color: transparent;
-}
-html.qd-modern .flt[data-t].on :is(b, span) { color: var(--accent); }
-.qd-modern .cat-group, .qd-modern .cat-head { background: transparent; border: 0; }
-.qd-modern .cat-head { padding-inline: 6px; font-size: 12px; font-weight: 600; }
-.qd-modern .cat-head:hover, .qd-modern .card:hover { background: var(--card-hi); }
-.qd-modern .cat-body { padding: 0; }
-.qd-modern .card { padding: 10px 12px; border-radius: 10px; min-width: 0; }
-html.qd-modern .card[data-tipo].on { background: var(--accent-soft); border-color: transparent; box-shadow: none; }
-.qd-modern .card b { font-size: 14px; }
-.qd-modern .card span { font-size: 12px; }
-.qd-modern .card .pill { font-size: 10px; }
-.qd-modern .pill, .qd-modern .hero-origin, .qd-modern .tag { background: var(--card-hi); color: var(--dim); }
-.qd-modern .hero-card, .qd-modern .action-dock, .qd-modern .content-box,
-.qd-modern .sheet, .qd-modern #toast { background: var(--card); border-color: var(--line); border-radius: 14px; box-shadow: none; }
-.qd-modern .hero-card::before { display: none; }
-.qd-modern #dTitle { font-weight: 600; font-size: 23px; text-wrap: balance; }
-.qd-modern #dDesc, .qd-modern .dock-hint { color: var(--dim); text-wrap: pretty; }
-.qd-modern .dock-label, .qd-modern .sheet label { font-weight: 600; font-size: 13px; text-transform: none; letter-spacing: normal; }
-.qd-modern .ag-btn:not(.fail):not(.done) { background: var(--card-hi); border-color: var(--line); color: var(--text); min-height: 36px; }
-.qd-modern .ag-btn:enabled:hover { border-color: var(--accent); }
-.qd-modern #dFormatted { font-size: 14px; }
-.qd-modern #dFormatted :is(h2,h3) { color: var(--text); }
-.qd-modern #dFormatted :is(pre,code,th) { background: var(--card-hi); border-color: var(--line); }
-.qd-modern #dFormatted :is(a,code) { color: var(--accent); }
-.qd-modern #dFormatted pre code { color: var(--text); }
+/* Pills, status and focus */
+.qd-modern .pill { background: var(--card-hi); color: var(--dim); }
 .qd-modern #status { box-shadow: none; }
-.qd-modern .sec-bar .mode-switch button { min-height: 26px; font-size: 11px; }
-.qd-modern #barSlug { min-height: 26px; font-size: 11.5px; }
-.qd-modern #barSlug:hover { color: var(--text); border-color: var(--accent); }
-html.qd-modern :is(#nSave,#send):enabled:not(.stop):focus-visible { outline-color: var(--bg); outline-offset: -4px; }
-@media (max-width: 660px) {
-  /* The title already opens the detail card. Give the copyable identifier the whole remaining line. */
-  .qd-modern #bTitle { display: none; }
-  .qd-modern #barCrumb { justify-content: flex-end; }
-  .qd-modern #barSlug { min-width: 0; max-width: 100%; }
-  .qd-modern #bar .icon-btn, .qd-modern .view-toggle button { min-height: 32px; }
-  .qd-modern .agent-btns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr)); }
-  .qd-modern .agent-btns .ag-btn { justify-content: center; padding-inline: 5px; white-space: normal; height: auto; min-height: 38px; }
-}
-@media (max-width: 480px) {
-  .qd-modern .agent-btns .ag-btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
-}
+html.qd-modern #send:enabled:not(.stop):focus-visible { outline-color: var(--bg); outline-offset: -4px; }
 @media (forced-colors: active) {
   html.qd-modern :is(button, a, input, textarea, select, [tabindex]):focus-visible { outline-color: Highlight !important; }
-  html.qd-modern :is(.flt, .card, .mode-switch button).on { outline: 1px solid SelectedItem; outline-offset: -1px; }
-}
-@media (min-width: 1000px) {
-  html.qd-modern body:has(.brand-row) { grid-template-columns: clamp(320px, 26vw, 384px) minmax(0,1fr); }
-  .qd-modern #detailScroll { padding: 24px; gap: 16px; }
-  .qd-modern #detailScroll > * { max-width: 1060px; }
-  .qd-modern .left-stack { gap: 16px; }
-  .qd-modern :is(.hero-card,.action-dock,.content-box) { padding: 20px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .qd-modern *, .qd-modern *::before, .qd-modern *::after { transition: none !important; animation: none !important; }

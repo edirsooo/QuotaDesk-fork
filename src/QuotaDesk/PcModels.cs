@@ -46,6 +46,13 @@ internal sealed record PcSnapshot(DateTimeOffset At, double CpuPercent, double? 
 {
     public string? GateOwner { get; init; }
     public IReadOnlyList<string> GateQueue { get; init; } = [];
+    /// <summary><see cref="GateOwner"/> renders without a ticket of the gate (seen by its engine,
+    /// ffmpeg or Blender, among the gate's participants). Between accounts only the name, the start and the engine cross.</summary>
+    public bool GateOutside { get; init; }
+    /// <summary>Who else renders at the same time without a ticket, the oldest first ("Também: Bruno").</summary>
+    public IReadOnlyList<string> GateAlso { get; init; } = [];
+    /// <summary>Everybody rendering outside the gate now, for the "?" sheet and the text of the reading.</summary>
+    public IReadOnlyList<string> GateOutsiders => GateOutside && GateOwner is { } first ? [first, .. GateAlso] : GateAlso;
     public double RamPercent => RamTotalGb <= 0 ? 0 : Math.Clamp(RamUsedGb / RamTotalGb * 100, 0, 100);
     public double? VramPercent => VramUsedMb is { } u && VramTotalMb is { } t && t > 0 ? Math.Clamp(u / t * 100, 0, 100) : null;
 

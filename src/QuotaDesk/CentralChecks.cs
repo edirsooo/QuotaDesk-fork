@@ -34,7 +34,7 @@ internal static class CentralChecks
             {
                 CentralSettings.OrcaInstalled = () => false;
                 CentralSettings.HabblaudInstalled = () => true;
-                settings.PreviewLibrary = true;
+                settings.OfflinePreview = true;
                 settings.ShowScene = false;
                 settings.StartupWebTabs = [CentralForm.OpenBotId];
                 settings.LastTab = CentralForm.OpenBotId;
@@ -53,7 +53,7 @@ internal static class CentralChecks
             }
             // Chromium stops painting a window nothing can see; the picture needs it painted.
             // The footer needs a panel to draw the rooms: one that is never shown, with whatever it has at start.
-            using var panel = live || settings.PreviewLibrary ? null : new MonitorForm();
+            using var panel = live || settings.OfflinePreview ? null : new MonitorForm();
             if (panel is not null)
             {
                 var now = DateTimeOffset.Now;
@@ -80,7 +80,7 @@ internal static class CentralChecks
                 log.AppendLine((panel.FooterHot(new PointF(size.Width * 0.1f, size.Height * 0.8f)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o primeiro cartão é clicável");
                 if (!panel.Modern) log.AppendLine((!panel.FooterHot(new PointF(size.Width * 0.1f, 40)) ? "ok   " : "FAIL ") + "rodapé: ponto sobre o escritório não é");
             }
-            using var form = new CentralForm(settings, Path.Combine(folder, settings.PreviewLibrary ? Guid.NewGuid().ToString("N") : "", "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
+            using var form = new CentralForm(settings, Path.Combine(folder, settings.OfflinePreview ? Guid.NewGuid().ToString("N") : "", "perfil"), "--disable-features=CalculateNativeWinOcclusion", scene);
             // As the app wires it (MonitorContext): only the cards with that setting or in the modern panel.
             if (panel is not null) form.CardsOnlyGet = () => panel.CardsOnly || panel.Modern;
             form.T3ProfileRoot = Path.Combine(folder, "perfil-t3");   // never the user's paired profile
@@ -96,8 +96,8 @@ internal static class CentralChecks
                 try
                 {
                     if (live) await LiveAsync(form, folder, log, only);
-                    else if (settings.PreviewLibrary) await SampleLibraryAsync(form, folder, log);
-                    else if (only == "arsenal") await CheckArsenalVideoAsync(form, folder, log);
+                    else if (settings.OfflinePreview) await SampleCentralAsync(form, folder, log);
+                    else if (only == "criativos") await CheckCreativeTabsAsync(form, log);
                     else if (only == "composer") await CheckComposerAsync(form, folder, log);
                     else if (only == "menus") await CheckSidebarMenusAsync(form, folder, log);
                     else if (only == "projetos") await CheckSidebarProjectsAsync(form, folder, log);
@@ -191,12 +191,8 @@ internal static class CentralChecks
         form.OpenHabblaud();
         await Task.Delay(1200);
         Check("Habblaud: 1080 px, aba inteira", form.HabblaudPlaced && form.HabblaudInRow);
-        form.OpenArsenal();
-        await Task.Delay(800);
-        form.OpenHabblaud();
-        await Task.Delay(500);
         form.ToggleHabblaud();
-        Check("Habblaud: depois do Arsenal, o segundo clique volta ao T3", form.Current.IsT3);
+        Check("Habblaud: o segundo clique volta ao T3", form.Current.IsT3);
         form.ToggleHabblaud();
         await Task.Delay(500);
         form.Bounds = new Rectangle(big.X, big.Y, 1080, 1880);
@@ -453,7 +449,7 @@ internal static class CentralChecks
         Save("t3-de-volta");
 
         // going from T3 to a site and back, on every monitor (each with its own scale), the top of the
-        // window stays where it is and "Navegador"/"Arsenal" keep the letter size of that screen.
+        // window stays where it is.
         var bar = (Control)typeof(DarkForm).GetProperty("Bar", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
         var site = form.AddTab("about:blank", select: false);
         string Top()
@@ -475,9 +471,7 @@ internal static class CentralChecks
             var scale = form.DeviceDpi / 96f;
             var tag = $"{(area.Width < area.Height ? "vertical" : "horizontal")}-{form.DeviceDpi * 100 / 96}";
             var hasBrowserBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Navegador");
-            var letters = bar.Controls.OfType<Button>().Where(b => b.Text == "Biblioteca").Select(b => b.Font.Size).ToList();
-            Check($"topo {tag}: sem botão Navegador e Biblioteca na escala da tela ({string.Join("/", letters)})",
-                !hasBrowserBtn && letters.Count == 1 && letters.All(s => Math.Abs(s - Theme.Font("mono", 14f * scale, FontStyle.Bold).Size) < 0.6f));
+            Check($"topo {tag}: sem botão Navegador", !hasBrowserBtn);
             form.Select(CentralForm.T3Id);
             await Task.Delay(900);
             var onT3 = Top();
@@ -899,7 +893,29 @@ internal static class CentralChecks
                 texts.Contains("Atalhos do teclado…") && texts.Contains("Todas as configurações…"));
             Check("menu: música num submenu", texts.Any(t => t.StartsWith("Música", StringComparison.Ordinal)));
             var places = Find(menu, "Posição dos cartões")!.DropDownItems.OfType<ToolStripMenuItem>().ToList();
-            Check("menu: posição dos cartões, embaixo marcada", places.Select(i => i.Text).SequenceEqual(["Automático (pela tela)", "Embaixo", "À direita"]) && !places[0].Checked && places[1].Checked && !places[2].Checked);
+            Check("menu: posição dos cartões, embaixo marcada", places.Take(3).Select(i => i.Text).SequenceEqual(["Automático (pela tela)", "Embaixo", "À direita"]) && !places[0].Checked && places[1].Checked && !places[2].Checked);
+            // Under the three positions, the way back from a size chosen with the divider beside the cards; off while
+            // the size is the automatic one.
+            Check("menu: «Tamanho dos cartões: automático» fica desligado enquanto nenhum tamanho foi escolhido",
+                places.Count == 4 && places[3] is { Text: "Tamanho dos cartões: automático", Enabled: false, ToolTipText.Length: > 0 } && !form.CardsSizeManual);
+            var sized = form.SaveCardsSize("bottom", 0.3);
+            using (var withSize = form.Strip.BuildQuickSettings())
+            {
+                var reset = Find(withSize, "Posição dos cartões")!.DropDownItems.OfType<ToolStripMenuItem>().Last();
+                var offered = sized && reset.Enabled && form.CardsSizeManual && form.SettingsForTests.CardsSizeBottom == 0.3 && form.SettingsForTests.CardsSizeRight == 0;
+                reset.PerformClick();
+                Check("menu: com um tamanho escolhido na barra de divisão, o item liga e devolve o automático", offered && !form.CardsSizeManual && form.SettingsForTests.CardsSizeBottom == 0);
+            }
+            var hook = CentralSettings.SaveOverrideForTests;
+            var warned = CardCatalog.Warn;
+            string? warning = null;
+            try
+            {
+                CentralSettings.SaveOverrideForTests = _ => false;
+                CardCatalog.Warn = text => warning = text;
+                Check("divisor: se o tamanho não pôde ser gravado, nada muda e a Central avisa", !form.SaveCardsSize("bottom", 0.4) && form.SettingsForTests.CardsSizeBottom == 0 && warning == CardCatalog.SizeSaveFailedText);
+            }
+            finally { (CentralSettings.SaveOverrideForTests, CardCatalog.Warn) = (hook, warned); }
             var visible = Find(menu, "Cartões visíveis")!;
             var checks = visible.DropDownItems.OfType<ToolStripMenuItem>().ToList();
             Check($"menu: os seis cartões e restaurar padrão ({string.Join(", ", checks.Select(i => i.Text))})", checks.Count == 7 && checks.Take(6).All(i => i.Checked) && checks[6].Text == "Restaurar padrão");
@@ -1341,91 +1357,41 @@ internal static class CentralChecks
         using (var shot = form.Capture()) shot.Save(Path.Combine(folder, "central-barra-compactada.png"), ImageFormat.Png);
     }
 
-    // Only this offline preview uses these examples. No files are synced from the user's Library.
-    internal static IReadOnlyList<ArsenalItem> SampleLibrary =>
-    [
-        new("revisar-interface", "prompt", "Projeto", "Revisar uma interface", "Teste o caminho de quem usa o app pela primeira vez.",
-            "Abra o painel em uma tela pequena.\n\nConfira se os cartões ficam legíveis e se todos os botões têm uma ação clara. Use apenas dados de exemplo.\n\nRegistre o que aconteceu, o resultado esperado e uma sugestão para cada problema.", ["interface", "testes"], Origem: "meu"),
-        new("planejar-semana", "skill", "Projeto", "Planejar a semana", "Organize as entregas e reserve tempo para revisão.",
-            "Separe as tarefas por projeto. Dê prioridade às entregas com data marcada e reserve um bloco de foco para cada uma.", ["rotina", "tarefas"], Origem: "meu"),
-        new("guia-de-texto", "instrucao", "Projeto", "Guia de escrita", "Use palavras simples em botões e mensagens.",
-            "Comece cada botão com um verbo. Quando houver um erro, explique o que aconteceu e como seguir.", ["texto"], Origem: "meu")
-    ];
-
-    private static async Task SampleLibraryAsync(CentralForm form, string folder, StringBuilder log)
+    private static async Task SampleCentralAsync(CentralForm form, string folder, StringBuilder log)
     {
-        // The real browser uses a temporary, unpaired profile. Only the local library page is loaded.
+        // The real browser uses a temporary, unpaired profile and no page is loaded.
         // OpenBot and T3 are visible in the strip and are never selected or warmed.
         form.Size = new Size(1440, 900);
-        for (int i = 0; i < 140; i++)
-        {
-            if (form.Current.PageReady && await form.EvalAsync("arsenal", "document.getElementById('cntAll')?.textContent == '3'") == "true") break;
-            await Task.Delay(125);
-        }
-        if (form.Current.View?.CoreWebView2 is not { } core || !form.Current.IsArsenal
-            || form.FindPage(CentralForm.OpenBotId) is not { View: null } || form.Tabs.Any(t => t.View != null))
-            throw new InvalidOperationException($"Prévia inválida. Biblioteca {form.Current.IsArsenal}, WebView {form.Current.View?.CoreWebView2 != null}, OpenBot {form.FindPage(CentralForm.OpenBotId) != null}, outras páginas {form.Tabs.Count(t => t.View != null)}.");
-        await form.EvalAsync("arsenal", "document.getElementById('viewFlat').click()");
-        async Task Save(string file, string selector)
-        {
-            if (await form.EvalAsync("arsenal", $"(() => {{const cards = [...document.querySelectorAll('#list .card')]; if (cards.length !== 3) return false; const card = cards.find(c => c.dataset.slug === '{selector}'); if (!card) return false; card.click(); return true; }})()") != "true")
-                throw new InvalidOperationException("Os três exemplos da Biblioteca não estão disponíveis.");
-            await Task.Delay(400);
-            using var page = new MemoryStream();
-            await core.CapturePreviewAsync(Microsoft.Web.WebView2.Core.CoreWebView2CapturePreviewImageFormat.Png, page);
-            page.Position = 0;
-            using var rendered = Image.FromStream(page);
-            using var shot = form.Capture();
-            var bounds = form.RectangleToClient(form.Current.View!.RectangleToScreen(form.Current.View.ClientRectangle));
-            using (var g = Graphics.FromImage(shot)) g.DrawImage(rendered, bounds);
-            shot.Save(Path.Combine(folder, file + ".png"), ImageFormat.Png);
-        }
-        await Save("demonstracao-biblioteca", "revisar-interface");
-        await Save("demonstracao-skill", "planejar-semana");
-        var strip = form.Strip;
-        var headerHeight = strip.Bottom + form.Padding.Top;
+        await Task.Delay(1500);
+        if (form.FindPage(CentralForm.OpenBotId) is not { View: null } || form.Tabs.Any(t => t.View != null))
+            throw new InvalidOperationException($"Prévia inválida. OpenBot {form.FindPage(CentralForm.OpenBotId) != null}, páginas abertas {form.Tabs.Count(t => t.View != null)}.");
+        form.Invalidate(true);
+        form.Update();
         using var chrome = form.Capture();
+        chrome.Save(Path.Combine(folder, "demonstracao-central.png"), ImageFormat.Png);
+        var headerHeight = form.Strip.Bottom + form.Padding.Top;
         using var top = chrome.Clone(new Rectangle(0, 0, chrome.Width, headerHeight), chrome.PixelFormat);
         top.Save(Path.Combine(folder, "demonstracao-openbot.png"), ImageFormat.Png);
-        log.AppendLine("ok   Biblioteca com 3 exemplos e abas de T3 e OpenBot sem acesso a contas.");
+        log.AppendLine("ok   Central com as abas de T3 e OpenBot sem acesso a contas.");
     }
 
-    private static async Task CheckArsenalVideoAsync(CentralForm form, string folder, StringBuilder log)
+    /// <summary>--central-shot &lt;pasta&gt; criativos: the creative switches and logos open one tab each and close it cleanly.</summary>
+    private static async Task CheckCreativeTabsAsync(CentralForm form, StringBuilder log)
     {
         void Check(string name, bool ok) => log.AppendLine((ok ? "ok   " : "FAIL ") + name);
-        async Task<bool> WaitFor(string script)
-        {
-            for (var attempt = 0; attempt < 50; attempt++)
-            {
-                if (await form.EvalAsync("arsenal", script) == "true") return true;
-                await Task.Delay(200);
-            }
-            return false;
-        }
-
-        var initial = form.Current;
-        var count = form.Tabs.Count;
-        form.ToggleArsenal();
-        Check("O Arsenal abre sem criar aba", form.Current.IsArsenal && form.Tabs.Count == count);
-        form.ToggleArsenal();
-        Check("O botão retorna à página anterior", ReferenceEquals(initial, form.Current));
-        form.ToggleArsenal();
         for (var attempt = 0; attempt < 100 && !form.Current.PageReady; attempt++) await Task.Delay(100);
-        var ready = await WaitFor("document.querySelectorAll('#list .card').length > 0");
-        Check("Arsenal carregado", ready);
-        if (!ready) return;
-
-        var arsenalPage = form.Current;
+        var start = form.Current;
+        var count = form.Tabs.Count;
         form.SetCreativeStartup("suno", true);
         var pinned = form.FindPage("suno");
         form.SetCreativeStartup("suno", true);
         Check("Chave ligada adiciona uma só aba e mantém a página atual",
-            pinned is not null && ReferenceEquals(arsenalPage, form.Current) && form.Tabs.Count == count + 1);
+            pinned is not null && ReferenceEquals(start, form.Current) && form.Tabs.Count == count + 1);
         form.Select(pinned!);
         form.SetCreativeStartup("suno", false);
         Check("Chave desligada fecha a aba ativa e mantém a Central utilizável",
             form.FindPage("suno") is null && form.Tabs.Count == count && form.Tabs.Contains(form.Current));
-        form.OpenArsenal();
+        form.Select(start);
         form.OpenCreativeSite("suno");
         var firstSuno = form.Current;
         form.OpenCreativeSite("suno");
@@ -1433,31 +1399,9 @@ internal static class CentralChecks
             firstSuno.Id == "suno" && ReferenceEquals(firstSuno, form.Current) && form.CanClose(firstSuno) &&
             form.Tabs.Count == count + 1 && CentralForm.Sites.Count(site => form.FindPage(site.Id) is not null) == 1);
         form.CloseTab(firstSuno);
-        form.OpenArsenal();
-        Check("Fechar a ferramenta remove sua aba e preserva o Arsenal",
-            form.Tabs.Count == count && ReferenceEquals(arsenalPage, form.Current));
-
-        var concDir = Directory.CreateDirectory(Path.Combine(folder, "arsenal-conc-" + Guid.NewGuid().ToString("N")[..6])).FullName;
-        CentralArsenal.LocalPathOverrideForTests = Path.Combine(concDir, "arsenal-local.json");
-        try
-        {
-            await form.EvalAsync("arsenal", """
-                window.__concPromise = Promise.all([
-                  call({ t: 'add', titulo: 'Item Concorrente 1', tipo: 'prompt', categoria: 'Teste', resumo: 'R1', conteudo: 'C1' }),
-                  call({ t: 'add', titulo: 'Item Concorrente 2', tipo: 'prompt', categoria: 'Teste', resumo: 'R2', conteudo: 'C2' }),
-                  call({ t: 'sync' })
-                ]).then(res => { window.__concRes = res; });
-                """);
-            var concDone = await WaitFor("Array.isArray(window.__concRes)");
-            var concOk = concDone && await form.EvalAsync("arsenal", """
-                window.__concRes.length === 3 &&
-                window.__concRes.every(r => r && r.ok === true) &&
-                items.some(i => i.titulo === 'Item Concorrente 1') &&
-                items.some(i => i.titulo === 'Item Concorrente 2')
-                """) == "true";
-            Check("Arsenal: duas adições concorrentes com sync preservam ACK e catálogo", concOk);
-        }
-        finally { CentralArsenal.LocalPathOverrideForTests = null; }
+        form.Select(start);
+        Check("Fechar a ferramenta remove sua aba e preserva a página anterior",
+            form.Tabs.Count == count && ReferenceEquals(start, form.Current));
     }
 
     private static async Task RunAsync(CentralForm form, string folder, StringBuilder log)
@@ -1472,7 +1416,7 @@ internal static class CentralChecks
         async Task<bool> Ready(string id)
         {
             var tab = form.FindPage(id)!;
-            var localPage = tab.IsChat || tab.IsArsenal;
+            var localPage = tab.IsChat;
             for (var i = 0; i < 400 && !(localPage ? tab.PageReady : tab.View?.CoreWebView2 is not null && !tab.Loading && tab.Address.Length > 0); i++) await Task.Delay(100);
             await Task.Delay(localPage ? 1200 : 5000);
             return localPage ? tab.PageReady : tab.View?.CoreWebView2 is not null;
@@ -1723,19 +1667,6 @@ internal static class CentralChecks
             })()
             """) == "true";
         Check("mesa: troca de conversa invalida callback e comparação indisponível marca nota", item14JsOk);
-
-        // Arsenal tab: renders cards, filters by type, and injects a chosen prompt straight into Claude's input box.
-        form.Select("arsenal");
-        if (!await Ready("arsenal")) { log.AppendLine("FAIL a página do Arsenal não carregou"); return; }
-        Whole("arsenal");
-        var arsenalCards = await form.EvalAsync("arsenal", "document.querySelectorAll('#list .card').length >= 6 && !!document.getElementById('aClaude')");
-        Check("arsenal: cartões renderizados com prévia e botões de ação", arsenalCards == "true");
-        await form.EvalAsync("claude", "document.getElementById('input').value = '';");
-        await form.EvalAsync("arsenal", "document.getElementById('aClaude').click()");
-        await Task.Delay(500);
-        var injected = await form.EvalAsync("claude", "document.getElementById('input').value.length > 20");
-        Check("arsenal: 'Usar no Claude' seleciona a aba e injeta o prompt na caixa", form.Current.Id == "claude" && injected == "true");
-        await form.EvalAsync("claude", "document.getElementById('input').value = ''; grow(); refreshSend();");
 
         foreach (var (id, _, _, _) in CentralForm.Sites)
         {
@@ -3029,7 +2960,7 @@ internal static class CentralChecks
             WindowsLaunch.IsLegacyLogin("\"app.exe\"", "app.exe") && !WindowsLaunch.IsLegacyLogin(null, "app.exe")
             && !WindowsLaunch.IsLegacyLogin(WindowsLaunch.LoginCommand("app.exe"), "app.exe")
             && !WindowsLaunch.IsLegacyLogin("\"app.exe\" --central", "app.exe"));
-        foreach (var page in new[] { "chat.html", "arsenal.html" })
+        foreach (var page in new[] { "chat.html" })
         {
             var html = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "central", page)).ReplaceLineEndings("\n");
             var scripts = System.Text.RegularExpressions.Regex.Matches(html, @"<script>(.*?)</script>",
@@ -3044,6 +2975,8 @@ internal static class CentralChecks
         foreach (var (name, ok) in CentralT3Checks.Run()) Check(name, ok);   // T3 Code discovery, phase 0
         foreach (var (name, ok) in T3Update.Checks()) Check(name, ok);   // update notice of the T3
         foreach (var (name, ok) in CentralForm.BarToolChecks()) Check(name, ok);   // editable top bar
+        foreach (var (name, ok) in CentralFooterFitLogicChecks.Run()) Check(name, ok);   // the footer's sums
+        foreach (var (name, ok) in CentralCardsSizeLogicChecks.Run()) Check(name, ok);   // the cards' size and the divider's share
         foreach (var (name, ok) in CentralOrcaChecks.Run()) Check(name, ok);   // Orca's tab
         var cards = new StringBuilder();
         CardsChecks.Run(cards);   // card order, hiding, dragging, position and the corner button
@@ -3127,7 +3060,7 @@ internal static class CentralChecks
             ChatSessions.ForkFrom("claude", oldId, original, DiskCleanup.ReadId(original), [forkDir]) is { } forkedOk &&
             File.Exists(forkedOk.File));
         var olderCreative = CentralSettings.FromJson("""
-            {"LastTab":"flow","TabOrder":["flow","arsenal","mesa"],"ExtraTabs":["https://suno.com/create","https://example.com/"]}
+            {"LastTab":"flow","TabOrder":["flow","antiga","mesa"],"ExtraTabs":["https://suno.com/create","https://example.com/"]}
             """);
         Check("Abas: atalhos criativos legados não iniciam com a Central e sites salvos seguem disponíveis",
             olderCreative.SavedTabs().Length == 2 && olderCreative.StartupTabs().Last().Url == "https://example.com/" &&
@@ -3146,25 +3079,6 @@ internal static class CentralChecks
         var startup = restored.StartupTabs();
         Check("Abas: ordem e ocultas sobrevivem à gravação",
             startup.Select(tab => tab.Id).SequenceEqual([extras[1].Id, "codex"]));
-        {
-            var home = Path.Combine(folder, "arsenal-casa-" + Guid.NewGuid().ToString("N")[..6]);
-            var project = Path.Combine(home, "projeto");
-            foreach (var (file, text) in new[] { (@".claude\skills\minha-skill\SKILL.md", "---\nname: minha-skill\ndescription: exemplo\n---\n# Minha skill"), (@".claude\CLAUDE.md", "# Minhas regras globais de exemplo"),
-                (@".claude\agents\meu-agente.md", "# Meu agente de exemplo para o teste"), (@"projeto\AGENTS.md", "# Regras do meu projeto de exemplo"), (@"projeto\.claude\commands\meu-comando.md", "# Meu comando de exemplo para o teste") })
-            { var full = Path.Combine(home, file); Directory.CreateDirectory(Path.GetDirectoryName(full)!); File.WriteAllText(full, text); }
-            File.WriteAllText(Path.Combine(home, ".claude.json"), new System.Text.Json.Nodes.JsonObject { ["projects"] = new System.Text.Json.Nodes.JsonObject { [project.Replace('\\', '/')] = new System.Text.Json.Nodes.JsonObject() } }.ToJsonString());
-            (CentralArsenal.HomeForTests, CentralArsenal.SyncedForTests, CentralArsenal.LocalPathOverrideForTests) = (home, false, Path.Combine(home, "nada.json"));
-            try
-            {
-                Check("Arsenal: nada vem com o app e nada é lido antes de sincronizar", CentralArsenal.BuiltIn.Length == 0 && CentralArsenal.LoadAll().Count == 0);
-                var (items, _, ok) = CentralArsenal.SyncAsync().GetAwaiter().GetResult();
-                string[] wanted = ["minha-skill", "instrucao-global-claude-md", "agents-meu-agente", "doc-projeto-agents", "projeto-commands-meu-comando"];
-                Check("Arsenal: sincronizar acha skills, regras, agentes, comandos e AGENTS.md dos projetos", ok && wanted.All(s => items.Any(i => i.Slug == s)));
-                var exported = CentralArsenal.SaveToFolder(items.First(i => i.Slug == "minha-skill"), home);
-                Check("Arsenal: exportar item grava arquivo .md com conteúdo", File.ReadAllText(exported).Contains("Minha skill", StringComparison.Ordinal));
-            }
-            finally { (CentralArsenal.HomeForTests, CentralArsenal.SyncedForTests, CentralArsenal.LocalPathOverrideForTests) = (null, null, null); }
-        }
         Check("Abas: LastTab oculta cai na primeira visível", restored.StartupTabId(startup) == extras[1].Id);
         restored.LastTab = "codex";
         Check("Abas: LastTab visível continua selecionada", restored.StartupTabId(startup) == "codex");
@@ -3802,62 +3716,6 @@ internal static class CentralChecks
                 ClaudeChat.ParseClaudeResultOutcome("""{"type":"result","is_error":false}""") == true &&
                 ClaudeChat.ParseClaudeResultOutcome("""{"type":"result","is_error":true}""") == false &&
                 ClaudeChat.ParseClaudeResultOutcome("{quebrado") is null);
-
-            // CentralArsenal.SaveLocalItem missing, empty file preservation, truncated JSON, locked file, and 2 additions preserving legacy array + unknown keys.
-            var arsenalDir = Directory.CreateDirectory(Path.Combine(folder, "arsenal-item23-" + Guid.NewGuid().ToString("N")[..6])).FullName;
-            var arsenalFile = Path.Combine(arsenalDir, "arsenal-local.json");
-            CentralArsenal.LocalPathOverrideForTests = arsenalFile;
-            try
-            {
-                var itemA = new ArsenalItem("meu-teste-a", "prompt", "Pessoal", "Teste A", "Res A", "Corpo A", ["meu"]);
-                var itemB = new ArsenalItem("meu-teste-a", "prompt", "Pessoal", "Teste A", "Res B", "Corpo B", ["meu"]);
-                var s1 = CentralArsenal.SaveLocalItem(itemA);
-                Check("Arsenal: arquivo ausente cria catálogo e grava item", s1 == "meu-teste-a" && File.Exists(arsenalFile));
-
-                // Empty existing file must refuse & stay untouched.
-                var emptyPath = Path.Combine(arsenalDir, "vazio.json");
-                File.WriteAllText(emptyPath, "   ");
-                CentralArsenal.LocalPathOverrideForTests = emptyPath;
-                bool refusedEmpty = false;
-                try { CentralArsenal.SaveLocalItem(itemA); } catch (IOException) { refusedEmpty = true; }
-                Check("Arsenal: arquivo existente vazio recusa gravação mantendo original", refusedEmpty && File.ReadAllText(emptyPath) == "   ");
-
-                // Truncated JSON must refuse & leave backup + original.
-                var truncPath = Path.Combine(arsenalDir, "truncado.json");
-                File.WriteAllText(truncPath, "{\"itens\":[{\"slug\":\"x\"");
-                CentralArsenal.LocalPathOverrideForTests = truncPath;
-                bool refusedTrunc = false;
-                try { CentralArsenal.SaveLocalItem(itemA); } catch (IOException) { refusedTrunc = true; }
-                Check("Arsenal: JSON truncado preserva original e cria backup",
-                    refusedTrunc && File.ReadAllText(truncPath).StartsWith("{\"itens\"") &&
-                    Directory.GetFiles(arsenalDir, "arsenal-local.ilegivel-*.json").Length == 1);
-
-                // Locked file must throw without altering contents.
-                var lockPath = Path.Combine(arsenalDir, "travado.json");
-                File.WriteAllText(lockPath, "{\"itens\":[]}");
-                CentralArsenal.LocalPathOverrideForTests = lockPath;
-                bool refusedLock = false;
-                using (new FileStream(lockPath, FileMode.Open, FileAccess.Read, FileShare.None))
-                {
-                    try { CentralArsenal.SaveLocalItem(itemA); } catch (IOException) { refusedLock = true; }
-                }
-                Check("Arsenal: arquivo bloqueado recusa sem destruir conteúdo", refusedLock && File.ReadAllText(lockPath) == "{\"itens\":[]}");
-
-                // Legacy array & unknown properties preservation + 2 additions.
-                var legacyPath = Path.Combine(arsenalDir, "legado.json");
-                File.WriteAllText(legacyPath, """[{"Slug":"antigo","Titulo":"Antigo","Conteudo":"Texto","CampoExtra":42}]""");
-                CentralArsenal.LocalPathOverrideForTests = legacyPath;
-                var l1 = CentralArsenal.SaveLocalItem(itemA);
-                var l2 = CentralArsenal.SaveLocalItem(itemB);
-                var savedRaw = File.ReadAllText(legacyPath);
-                using var savedDoc = JsonDocument.Parse(savedRaw);
-                Check("Arsenal: duas adições preservam array legado, grafia e campos desconhecidos",
-                    l1 == "meu-teste-a" && l2 == "meu-teste-a-2" && savedDoc.RootElement.ValueKind == JsonValueKind.Array &&
-                    savedDoc.RootElement.GetArrayLength() == 3 &&
-                    savedDoc.RootElement[0].GetProperty("CampoExtra").GetInt32() == 42 &&
-                    savedDoc.RootElement[0].TryGetProperty("Slug", out _));
-            }
-            finally { CentralArsenal.LocalPathOverrideForTests = null; }
         }
         catch (IOException ex) { Check("Mesa: teste do registro travado rodou (" + ex.Message + ")", false); }
         finally { try { Directory.Delete(logs, true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
@@ -4015,6 +3873,196 @@ internal static class CentralChecks
                 && CentralScene.SameGrid(6 * MonitorForm.FooterGridCode + 250, 6 * MonitorForm.FooterGridCode + 310) && !CentralScene.SameGrid(6 * MonitorForm.FooterGridCode + 250, 3 * MonitorForm.FooterGridCode + 250) && !CentralScene.SameGrid(0, 0));
         }
 
+        // The divider beside the cards. Six cards alone in a 1600 × 880 window, on the right and then
+        // along the bottom: the strip on their inner edge is the divider (and only it), dragging it gives the cards the size
+        // under the pointer and saves it as a share of the window when let go, two clicks on it go back to the automatic
+        // size, Esc gives the drag up, a size that cannot be saved is undone, and a press on a card is still the card's.
+        {
+            var (stacked, clicks, position, refuse) = (0f, 0, "right", false);
+            // As on the real panel, another arrangement in use is another picture (MonitorForm.FooterCard),
+            // and a size asked for is not: with a revision that never moved, "sem redesenhar a cada passo" passed whatever happened.
+            long rev = 1;
+            var shares = new Dictionary<string, double> { ["right"] = 0, ["bottom"] = 0 };
+            var saves = new List<(string Side, double Share)>();
+            SizeF Picture(float card) => card >= MonitorForm.FooterGridCode
+                ? CentralFooterFit.GridPicture(6, (int)(card / MonitorForm.FooterGridCode), card % MonitorForm.FooterGridCode, MonitorForm.FooterGridCardHeight, MonitorForm.CardsGap)
+                : new SizeF(1738, 298);
+            var ps = new PanelScene(
+                Picture,
+                card => { if (stacked != card) { stacked = card; rev++; } },
+                (zoom, _) => { var p = Picture(stacked); return new Bitmap(Math.Max(1, (int)(p.Width * zoom)), Math.Max(1, (int)(p.Height * zoom))); },
+                () => 200,
+                (_, _) => clicks++,
+                (_, _) => { },
+                _ => false)
+            {
+                Revision = () => rev,
+                IsAnimated = () => false,
+                Items = () => 6,
+                Rooms = () => false,
+            };
+            using var window = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(-9000, -9000), ShowInTaskbar = false, ClientSize = new Size(1600, 880) };
+            // (A top-level window is clamped by the display: the sizes are those of a child surface, as in CardsChecks.)
+            var host = new Panel { ClientSize = new Size(1600, 880) };
+            window.Controls.Add(host);
+            var scene = new CentralScene(ps) { Position = () => position, UserShare = side => shares[side] };
+            var page = new Panel { Dock = DockStyle.Fill };
+            host.Controls.Add(scene);
+            host.Controls.Add(page);
+            page.BringToFront();
+            window.Show();
+            void Settle()
+            {
+                for (var i = 0; i < 4; i++) { scene.Relayout(); Application.DoEvents(); host.PerformLayout(); Application.DoEvents(); }
+            }
+            // The pointer in points of the screen: the cards' own edge moves under it as they are sized.
+            void Mouse(string method, Point screen, MouseButtons button = MouseButtons.Left, int count = 1, bool pump = true)
+            {
+                var p = scene.PointToClient(screen);
+                typeof(CentralScene).GetMethod(method, Hidden)!.Invoke(scene, [new MouseEventArgs(button, count, p.X, p.Y, 0)]);
+                if (pump) Application.DoEvents();
+            }
+            Point Grip() { var r = scene.GripRectForTests; return scene.PointToScreen(new Point(r.X + r.Width / 2, r.Y + r.Height / 2)); }
+            Point Middle() => scene.PointToScreen(new Point(scene.Width / 2, scene.Height / 2));
+
+            Settle();
+            var auto = scene.Width;
+            Check($"divisor: sem ter onde gravar não há divisor; a coluna automática vai de cima a baixo ({scene.Dock} {auto}x{scene.Height})",
+                scene.GripRectForTests.IsEmpty && scene.Dock == DockStyle.Right && scene.Height == 880 && auto > 300 && auto <= 1600 * 0.37f + 1 && scene.RoomForTests == 0);
+            scene.SaveShare = (side, share) => { if (refuse) return false; saves.Add((side, share)); shares[side] = share; return true; };
+            var grip = scene.GripRectForTests;
+            Check($"divisor à direita: a faixa na borda interna dos cartões, da altura da coluna ({grip})", grip == new Rectangle(0, 0, 6, scene.Height));
+            Mouse("OnMouseMove", Grip(), MouseButtons.None);
+            var hover = scene.Cursor == Cursors.SizeWE;
+            Mouse("OnMouseMove", Middle(), MouseButtons.None);
+            Check("divisor à direita: o cursor de redimensionar só sobre a faixa", hover && scene.Cursor == Cursors.Default);
+
+            var from = Grip();
+            Mouse("OnMouseDown", from);
+            Mouse("OnMouseMove", new Point(from.X + 2, from.Y));
+            var still = !scene.GripDraggingForTests && scene.Width == auto;
+            Mouse("OnMouseUp", new Point(from.X + 2, from.Y));
+            Check("divisor: um clique na faixa não muda o tamanho, não grava e não clica em cartão", still && scene.Width == auto && saves.Count == 0 && clicks == 0);
+
+            Mouse("OnMouseDown", from);
+            var drawn = scene.RenderCountForTests;
+            for (var i = 1; i <= 8; i++) Mouse("OnMouseMove", new Point(from.X + i * 15, from.Y), pump: false);
+            var (during, live, held) = (scene.RenderCountForTests - drawn, scene.Width, scene.GripDraggingForTests);
+            Mouse("OnMouseUp", new Point(from.X + 120, from.Y));
+            Settle();
+            Check($"divisor à direita: arrastar 120 px para dentro estreita a coluna ao vivo ({auto} → {live} px), sem redesenhar a cada passo ({during} de 8)",
+                held && Math.Abs(live - (auto - 120)) <= 1 && during < 8 && !scene.GripDraggingForTests && !scene.StaleForTests);
+            Check($"divisor à direita: soltar grava a parte da janela que se vê ({(saves.Count > 0 ? saves[^1].Share : 0):0.####}) e a coluna fica nela ({scene.Width} px)",
+                saves.Count == 1 && saves[0] == ("right", CentralCardsSize.ShareOf(live, 1600)) && Math.Abs(scene.Width - live) <= 1 && scene.RoomForTests > 0 && shares["bottom"] == 0);
+
+            Mouse("OnMouseDown", Middle());
+            Mouse("OnMouseUp", Middle());
+            Check("divisor: com um tamanho escolhido, o clique num cartão continua sendo do cartão", clicks == 1 && saves.Count == 1);
+
+            Mouse("OnMouseDown", Grip(), count: 2);
+            Mouse("OnMouseUp", Grip());
+            Settle();
+            Check($"divisor à direita: dois cliques na faixa voltam ao tamanho automático e gravam isso ({scene.Width} px)",
+                saves.Count == 2 && saves[1] == ("right", 0d) && scene.Width == auto && scene.RoomForTests == 0 && clicks == 1);
+            Mouse("OnMouseDown", Grip(), count: 2);
+            Mouse("OnMouseUp", Grip());
+            Check("divisor: dois cliques com o tamanho já automático não gravam nada", saves.Count == 2 && scene.Width == auto && clicks == 1);
+
+            from = Grip();
+            Mouse("OnMouseDown", from);
+            Mouse("OnMouseMove", new Point(from.X - 700, from.Y));
+            var widest = scene.Width;
+            Mouse("OnMouseUp", new Point(from.X - 700, from.Y));
+            Settle();
+            Check($"divisor à direita: puxado além do que a altura deixa, a coluna para na largura do desenho ({widest} px; a automática tem {auto})",
+                widest == auto && scene.Width == auto && saves.Count == 3 && saves[2] == ("right", CentralCardsSize.ShareOf(auto, 1600)));
+
+            var least = (int)MathF.Ceiling(CentralCardsSize.MinWidth(new[] { 1, 2 }.Select(c => Picture(c * MonitorForm.FooterGridCode + MonitorForm.GridCellMin)), 880 - 12, 1, 6));
+            // Esc as it really arrives. A key goes to the control that has the keyboard and climbs from
+            // it (PreProcessMessage → ProcessCmdKey), and the keyboard is usually in the page: the scene's own handler, called
+            // directly here, gave the drag up although in the app no key ever reached it. The scene now takes the keyboard when
+            // the divider starts to move, as it does when a card is dragged, and the key is sent to whoever has the keyboard.
+            static Control? Holder(Control root) => root.Focused ? root : root.Controls.Cast<Control>().Select(Holder).FirstOrDefault(c => c is not null);
+            var typing = new TextBox { Location = new Point(24, 24), Width = 160 };   // the page with the keyboard in it
+            page.Controls.Add(typing);
+            typing.Focus();
+            Application.DoEvents();
+            // (A session that gives the keyboard to no window at all: only then the handler is called directly, and the name says so.)
+            var keyboard = typing.Focused;
+            from = Grip();
+            Mouse("OnMouseDown", from);
+            var pressed = typing.Focused;
+            Mouse("OnMouseMove", new Point(from.X + scene.Width - 30, from.Y));
+            var (narrow, carried, taken) = (scene.Width, scene.GripDraggingForTests, scene.Focused);
+            bool EscOnKeyboard()
+            {
+                if (!keyboard) return scene.PressEscapeForTests();
+                if (Holder(window) is not { } holder) return false;
+                var escape = Message.Create(holder.Handle, 0x100, (IntPtr)(int)Keys.Escape, IntPtr.Zero);
+                return holder.PreProcessMessage(ref escape);
+            }
+            var gaveUp = EscOnKeyboard();
+            var back = scene.Width;
+            Mouse("OnMouseUp", new Point(from.X + 200, from.Y));
+            Settle();
+            Check($"divisor à direita: o mínimo é o cartão ainda legível ({narrow} px); Esc desiste do arraste e nada é gravado",
+                carried && gaveUp && Math.Abs(narrow - least) <= 1 && back == auto && scene.Width == auto && saves.Count == 3 && !scene.GripDraggingForTests);
+            Check(keyboard ? "divisor: o clique na faixa deixa o teclado na página; ao arrastar ele vem para os cartões e o Esc chega por quem tem o teclado"
+                : "divisor: Esc desiste do arraste (sessão sem teclado para dar: direto no controle)", gaveUp && (!keyboard || pressed && taken));
+
+            refuse = true;
+            from = Grip();
+            Mouse("OnMouseDown", from);
+            Mouse("OnMouseMove", new Point(from.X + 100, from.Y));
+            var tried = scene.Width;
+            Mouse("OnMouseUp", new Point(from.X + 100, from.Y));
+            Settle();
+            refuse = false;
+            Check($"divisor: se não deu para gravar, os cartões voltam ao tamanho gravado ({tried} → {scene.Width} px)", tried < auto - 90 && scene.Width == auto && saves.Count == 3);
+
+            position = "bottom";
+            Settle();
+            var (tall, strip) = (scene.Height, scene.GripRectForTests);
+            Mouse("OnMouseMove", Grip(), MouseButtons.None);
+            Check($"divisor embaixo: a faixa na borda de cima, da largura do rodapé, com o cursor dela; o tamanho da direita não vale aqui ({scene.Dock} {scene.Width}x{tall})",
+                scene.Dock == DockStyle.Bottom && scene.Width == 1600 && strip == new Rectangle(0, 0, 1600, 6) && scene.Cursor == Cursors.SizeNS && scene.RoomForTests == 0 && shares["right"] > 0);
+            from = Grip();
+            Mouse("OnMouseDown", from);
+            Mouse("OnMouseMove", new Point(from.X, from.Y + 60));
+            var shorter = scene.Height;
+            Mouse("OnMouseUp", new Point(from.X, from.Y + 60));
+            Settle();
+            Check($"divisor embaixo: arrastar 60 px para baixo encurta o rodapé ({tall} → {shorter} px) e grava a parte da altura da janela",
+                Math.Abs(shorter - (tall - 60)) <= 1 && saves.Count == 4 && saves[3] == ("bottom", CentralCardsSize.ShareOf(shorter, 880)) && Math.Abs(scene.Height - shorter) <= 1 && scene.RoomForTests > 0);
+            Mouse("OnMouseDown", Grip(), count: 2);
+            Mouse("OnMouseUp", Grip());
+            Settle();
+            Check($"divisor embaixo: dois cliques voltam à altura automática ({scene.Height} px), sem mexer no tamanho da direita",
+                saves.Count == 5 && saves[4] == ("bottom", 0d) && scene.Height == tall && scene.RoomForTests == 0 && shares["right"] > 0);
+
+            // A narrow window, where one row of six cards is not read. The divider's least was one row's
+            // and the cards never go under the size they are read at, so they took two rows in a footer of one: cut off at the
+            // top and at the bottom, and saved like that. The least is now the height those two rows need.
+            host.ClientSize = new Size(860, 900);
+            Settle();
+            var gridOf = (int columns, float cell) => CentralFooterFit.GridPicture(6, columns, MathF.Floor(cell), MonitorForm.FooterGridCardHeight, MonitorForm.CardsGap);
+            var need = (int)MathF.Ceiling(CentralFooterFit.LeastBottom(6, 860 - 12, 1, 6, MonitorForm.GridCellMin, MonitorForm.GridCellMax, gridOf));
+            var oneRow = MathF.Round(CentralCardsSize.MinHeight([gridOf(6, MonitorForm.GridCellMin)], 1, 6));
+            var autoNarrow = scene.Height;
+            from = Grip();
+            Mouse("OnMouseDown", from);
+            Mouse("OnMouseMove", new Point(from.X, from.Y + 2000));
+            var (low, rows, room) = (scene.Height, Picture(stacked).Height, scene.RoomForTests);
+            Mouse("OnMouseUp", new Point(from.X, from.Y + 2000));
+            Settle();
+            Check($"divisor embaixo, janela estreita (860x900): puxado até o fim, o rodapé para na altura das duas fileiras ({autoNarrow} → {low} px; uma fileira seriam {oneRow:0}) e nada é cortado",
+                (int)(stacked / MonitorForm.FooterGridCode) == 3 && need > oneRow + 100 && Math.Abs(low - need) <= 1 && room == need && low < autoNarrow
+                && rows * CentralFooterFit.MinUsefulZoom + 12 <= low + 0.5f && scene.Height == low);
+            Check($"divisor embaixo, janela estreita: o que se grava é a altura que se vê ({(saves.Count > 5 ? saves[^1].Share : 0):0.####})",
+                saves.Count == 6 && saves[5] == ("bottom", CentralCardsSize.ShareOf(low, 900)) && Math.Abs(scene.RoomForTests - low) <= 1);
+            window.Close();
+        }
+
         // the page's shot is reduced and turned into JPEG away from the window's thread, by the same steps.
         {
             static byte[] Png(int width, int height)
@@ -4126,13 +4174,11 @@ internal static class CentralChecks
             await form.ReadHabblaudAsync(force: true);
             await Task.Delay(400);
 
-            // 1. Grouped top-left icons (T3 → Orca → Habblaud), divider before creative shelf, no "Navegador" button, Arsenal kept.
+            // 1. Grouped top-left icons (T3 → Orca → Habblaud), divider before creative shelf, no "Navegador" button.
             var bar = (Control)typeof(DarkForm).GetProperty("Bar", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.GetValue(form)!;
             var hasBrowserBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Navegador");
-            var hasArsenalBtn = bar.Controls.OfType<Button>().Any(b => b.Text == "Arsenal");
             var shelf = bar.Controls.OfType<CreativeShelf>().FirstOrDefault();
-            Check("topo: Biblioteca pessoal sem atalhos do curso", !hasBrowserBtn && !hasArsenalBtn
-                && bar.Controls.OfType<Button>().Any(b => b.Text == "Biblioteca"));
+            Check("topo: sem botão Navegador", !hasBrowserBtn);
             Check("topo: T3, Orca, Habblaud, divisor e criativos em ordem sem sobreposição",
                 form.T3Tile is { Visible: true } t3Btn &&
                 form.OrcaTile is { Visible: true } orcaBtn &&
@@ -4144,23 +4190,6 @@ internal static class CentralChecks
                 (shelf is not { Visible: true } || div.Right <= shelf.Left) &&
                 form.AgentsGroupInRow);
             Save("nav-01-topo-agrupado");
-            var previous = form.Current;
-            form.OpenArsenal();
-            Check("Biblioteca abre o catálogo pessoal", form.Current.IsArsenal && form.Current.Title == "Biblioteca");
-            var savedCourse = Environment.GetEnvironmentVariable("QUOTADESK_LINK_URL");
-            try {
-            Environment.SetEnvironmentVariable("QUOTADESK_LINK_URL", null);
-            form.OpenCourse();
-            Check("Link sem URL mantém a biblioteca aberta", form.Current.IsArsenal);
-            Environment.SetEnvironmentVariable("QUOTADESK_LINK_URL", "https://course.example.invalid/");
-            form.OpenCourse();
-            var course = form.Current;
-            form.OpenCourse();
-            Check("Link abre uma aba web e a reutiliza", course.Url == CentralForm.CourseUrl
-                && !course.IsArsenal && ReferenceEquals(form.Current, course));
-            form.CloseTab(course);
-            } finally { Environment.SetEnvironmentVariable("QUOTADESK_LINK_URL", savedCourse); }
-            form.Select(previous.Id);
 
             // 2. Show/hide T3, Orca & Habblaud preserving sessions & keeping T3 -> Orca -> Habblaud slot order.
             form.ToggleHabblaud();   // shows Habblaud

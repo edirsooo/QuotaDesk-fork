@@ -141,11 +141,6 @@ internal static class CentralVoiceChecks
             Check("recolher volta à pílula", await Until(async () => form.TalkCompact, 5));
             await Eval("talkStop()");
             Check("encerrar devolve o chat ao tamanho normal", await Until(async () => !form.TalkCompact && (form.FloatedChat?.View?.Bounds.Height ?? 0) > 300, 5));
-
-            // A picture of the Arsenal at the same size, for the visual review.
-            form.Select("arsenal");
-            await Task.Delay(6000);
-            using (var picture = form.Capture()) picture.Save(Path.Combine(folder, "arsenal.png"), ImageFormat.Png);
         }
     }
 }

@@ -4,9 +4,9 @@ using System.Drawing.Text;
 namespace AIUsageMonitor;
 
 /// <summary>
-/// The Central's title-bar buttons (Navegador, Arsenal). In the Moderno look they are
+/// The Central's pill buttons (T3, Orca and Habblaud pages). In the Moderno look they are
 /// fully rounded glass pills with a thin light border; the office look keeps the flat buttons it always had.
-/// Colours come from the usual Button properties set by <c>ArrangeTitleButtons</c>.
+/// Colours come from the usual Button properties.
 /// </summary>
 internal sealed class PillButton : Button
 {
