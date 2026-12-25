@@ -604,9 +604,13 @@ internal sealed class CreditsDialog : DarkForm
         }
 
         var bx = x;
-        foreach (var b in new[] { _primary, _second, _third })
+        var buttons = new[] { _primary, _second, _third };
+        for (var i = 0; i < buttons.Length; i++)
         {
-            if (!b.Visible) continue;
+            // By what was asked for and not by Visible: before the window is on screen every child answers
+            // "not visible", and the three buttons stayed piled at the corner of the panel until the next reading.
+            if (i >= _acts.Length || _acts[i] is null) continue;
+            var b = buttons[i];
             var bw = Math.Max(b.Look == ButtonLook.Primary ? Px(150) : Px(96), b.PreferredWidth(F));
             Place(b, bx, y, bw, Px(38));
             bx += bw + Px(10);
@@ -633,8 +637,10 @@ internal sealed class CreditsDialog : DarkForm
         _rule2.Visible = _cycleHint.Visible = open;
         _allowLabel.Visible = _allow.Visible = open;
         _startLabel.Visible = _start.Visible = _endLabel.Visible = _end.Visible = dates;
-        _repeat.Visible = _repeatLabel.Visible = open && uses.HasFlag(CycleUse.Repeat);
-        _cycleOnly.Visible = _cycleOnlyLabel.Visible = open && uses.HasFlag(CycleUse.CycleOnly);
+        var repeats = open && uses.HasFlag(CycleUse.Repeat);
+        var cycleOnly = open && uses.HasFlag(CycleUse.CycleOnly);
+        _repeat.Visible = _repeatLabel.Visible = repeats;
+        _cycleOnly.Visible = _cycleOnlyLabel.Visible = cycleOnly;
         _saveCycle.Visible = open;
         if (open)
         {
@@ -657,9 +663,9 @@ internal sealed class CreditsDialog : DarkForm
             y += Px(22) + Px(38) + Px(16);
             // The switches, then the save button at the right end of the same row.
             var tx = x;
-            foreach (var (toggle, label) in new[] { (_repeat, _repeatLabel), (_cycleOnly, _cycleOnlyLabel) })
+            foreach (var (toggle, label, shown) in new[] { (_repeat, _repeatLabel, repeats), (_cycleOnly, _cycleOnlyLabel, cycleOnly) })
             {
-                if (!toggle.Visible) continue;
+                if (!shown) continue;   // the same: what was asked for, not what the screen already shows
                 Place(toggle, tx, y + Px(8), Px(40), Px(22));
                 var lw = TextWidth(label) - Px(4);
                 Place(label, tx + Px(50), y, lw, Px(38));

@@ -120,7 +120,7 @@ internal sealed record ResetCredits(int Available, IReadOnlyList<DateTimeOffset>
     /// <summary>Soonest expiry still in the future, if the tool listed one.</summary>
     public DateTimeOffset? NextExpiry(DateTimeOffset now) => Expirations.Where(x => x > now).Cast<DateTimeOffset?>().FirstOrDefault();
 
-    /// <summary>When the count was read, if not with the usage it is shown beside (Claude, 24/12/2026).</summary>
+    /// <summary>When the count was read, if not with the usage it is shown beside (Claude).</summary>
     public DateTimeOffset? ReadAt { get; init; }
 
     /// <summary>One was used and nobody read the count since: when the week was first seen empty. The count is then an estimate.</summary>
