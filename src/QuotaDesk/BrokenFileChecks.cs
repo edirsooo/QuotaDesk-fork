@@ -108,12 +108,21 @@ internal static class BrokenFileChecks
         File.WriteAllText(settings + ".bak", """{"PhonePort":8791}""");
         var back = AppSettings.Load(settings);
         check("defeito · aviso: com cópia boa, voltam os da gravação anterior", back.PhonePort == 8791 && back.LoadProblem?.Contains("gravação anterior") == true, back.LoadProblem ?? "");
+        // Good, but held while it was read: the notice says it is untouched, and it is; free again, it comes back whole.
+        File.WriteAllText(settings, """{"PhonePort":8792}""");
+        AppSettings during;
+        using (new FileStream(settings, FileMode.Open, FileAccess.Read, FileShare.None)) during = AppSettings.Load(settings);
+        during.PhonePort = 8793;
+        check("defeito · aviso: ajustes bons, presos na leitura, não são trocados pelos antigos", during.LoadProblem?.Contains("não foi mexido") == true && !during.Save() && AppSettings.Load(settings) is { PhonePort: 8792, LoadProblem: null }, File.ReadAllText(settings));
 #if WITH_CENTRAL
         CentralSettings.FolderForTests = other;
         try
         {
             File.WriteAllText(Path.Combine(other, "central.json"), "{quebrado");
-            check("defeito · aviso: a Central diz que abriu com os de fábrica", CentralSettings.Load().LoadProblem?.Contains("Central") == true, "");
+            var central = CentralSettings.Load();
+            check("defeito · aviso: a Central diz que abriu com os de fábrica", central.LoadProblem?.Contains("Central") == true, "");
+            central.LastTab = "teste-depois";
+            check("defeito · aviso: com a cópia guardada, a Central volta a gravar", central.Save() && CentralSettings.Load() is { LoadProblem: null, LastTab: "teste-depois" }, "");
         }
         finally { CentralSettings.FolderForTests = null; }
 #endif

@@ -157,7 +157,7 @@ internal sealed record ResetCredits(int Available, IReadOnlyList<DateTimeOffset>
         var parts = new List<string>();
         if (Left(now) > 0)
             parts.Add(NextExpiry(now) is null ? "validade não informada" : "validade: " + string.Join(", ", Expirations.Where(x => x > now).Select(x => x.LocalDateTime.ToString("dd/MM HH:mm", Plain)).Distinct()));
-        if (UsedAt is { } used) parts.Add($"estimado: a semana zerou às {used.LocalDateTime.ToString("HH:mm", Plain)} sem ser hora de renovar, sinal de reset usado");
+        if (UsedAt is { } used) parts.Add($"estimado: a semana zerou {used.LocalDateTime.ToString(used.LocalDateTime.Date == now.LocalDateTime.Date ? "'às' HH:mm" : "'em' dd/MM 'às' HH:mm", Plain)} sem ser hora de renovar, sinal de reset usado");
         else if (OldReading(now, usageAt) is { } at) parts.Add($"lido em {at.LocalDateTime.ToString("dd/MM HH:mm", Plain)}");
         return string.Join(" · ", parts);
     }

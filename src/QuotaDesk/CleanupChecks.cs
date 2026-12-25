@@ -46,13 +46,19 @@ internal static class CleanupChecks
         foreach (var i in Enumerable.Range(1, 30)) Make($@"Projeto\quadros\Projeto novo_{i:0000}.png", old);
         Make(@"Projeto\Proxies\a.mov", old);
         var cache = Make(@"Projeto\Media Cache Files\a.cfa", old);
-        var scan = new CleanupScan();
-        scan.Run([new CleanupScan.Root(root, "porta", "vol", "porta")], CancellationToken.None);
-        var items = scan.Found.ToList();
+        CleanupScan Search()
+        {
+            var search = new CleanupScan();
+            search.Run([new CleanupScan.Root(root, "porta", "vol", "porta")], CancellationToken.None);
+            return search;
+        }
+        var items = Search().Found.ToList();
         var work = items.Where(i => CleanupGate.IsShown(i.Kind)).ToList();
         check("porta: render, quadros e proxies aparecem sem caixa", work.Select(i => i.Kind.Key).Distinct().Order(StringComparer.Ordinal).SequenceEqual(["info-frames", "info-proxy", "info-render"])
             && work.All(i => !i.Selectable && !i.Checked && i.Bytes > 0 && i.Why.StartsWith(CleanupGate.OnlyShown, StringComparison.Ordinal)), string.Join(", ", items.Select(i => i.Kind.Key)));
         check("porta: só o cache tem caixa, e vem desmarcado", items.Where(i => i.Selectable).ToList() is [{ Checked: false } only] && only.Files.Any(f => f.Path == cache), "");
+        using (new FileStream(Path.Combine(root, @"Projeto\quadros\Projeto novo_0001.png"), FileMode.Open, FileAccess.Read, FileShare.None))
+            check("porta: com o primeiro quadro aberto em outro programa, os outros continuam aparecendo", Search().Found.Any(i => i.Kind.Key == "info-frames" && i.Bytes >= 29 * 500), "");
         var forged = new CleanupItem { Kind = CleanupKinds.Render, Path = Path.GetDirectoryName(seg)!, IsFolder = true, PlaceKey = "porta", Volume = "vol", Checked = true, Files = [new CleanFile(seg, 500, old)] };
         var report = CleanupSender.Send([forged], [], [], null, CancellationToken.None, IntPtr.Zero);
         check("porta: pedido forjado com render não move nada", File.Exists(seg) && report.Recycled == 0 && report.Moved == 0 && report.Lines.Count == 0, "");

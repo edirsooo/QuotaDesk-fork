@@ -222,9 +222,10 @@ internal sealed class QuotaFlyout : Form
     /// <summary>What the current pace leads to: lasts until the reset (and how much is left) or runs out before it.</summary>
     private static (string? Line, Color Color) Outlook(LimitWindow w, DateTimeOffset now, bool stale)
     {
-        if (stale) return ("Leitura antiga: ritmo não calculado", Theme.Amber);
-        if (w.UsedUp)
+        // Used up stays used up until it renews, however old the reading; after the renewal time only a new one can tell.
+        if (w.UsedUp && !w.Waiting && !(w.ResetsAt <= now))
             return ($"Esgotado · {(w.Countdown(now) is { } c ? "volta em " + (w.ResetEstimated ? "~" : "") + c : "sem horário de renovação")}", Theme.Red);
+        if (stale) return ("Leitura antiga: ritmo não calculado", Theme.Amber);
         if (w.PacePercent(now) is not { } pace || w.ResetsAt is not { } reset || w.Duration is not { } duration || pace < 2 || w.UsedPercent < 1)
             return (null, Theme.TextFaint);
         var start = reset - duration;

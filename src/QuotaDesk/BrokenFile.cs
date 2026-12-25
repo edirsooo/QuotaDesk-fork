@@ -73,7 +73,7 @@ internal static class BrokenFile
 
     /// <summary>What the person reads when settings came back other than they were left.</summary>
     internal static string Said(string whose, string path, string instead, bool held) => held
-        ? $"Outro programa estava com o arquivo de {whose} aberto, então {instead}. O arquivo não foi mexido: feche o QuotaDesk e abra de novo para ler de novo."
+        ? $"Outro programa estava com o arquivo de {whose} aberto, então {instead}. O arquivo não foi mexido e as mudanças feitas agora não ficam gravadas: feche o QuotaDesk e abra de novo."
         : $"O arquivo de {whose} estava com defeito, então {instead}. Uma cópia dele fica guardada na mesma pasta, com \"ilegivel\" no nome ({Path.GetFileName(path)}).";
 
     private static bool Same(string file, byte[] bytes)

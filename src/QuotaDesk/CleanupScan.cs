@@ -411,13 +411,15 @@ internal sealed class CleanupScan
 
     private void Emit(CleanupItem item)
     {
+        var work = item.Selectable;
         CleanupGate.Close(item);
-        if (!item.Selectable)
+        if (item.Selectable) Interlocked.Increment(ref Items);
+        // Work the door closed is always shown with its size: it is not a note, so a note about its first file does not hide it.
+        else if (!work)
         {
             if (Notes >= MaxNotes || !_noted.Add(item.Path)) return;
             Notes++;
         }
-        else Interlocked.Increment(ref Items);
         if (FirstItemMs < 0) FirstItemMs = Clock.ElapsedMilliseconds;
         Found.Enqueue(item);
     }

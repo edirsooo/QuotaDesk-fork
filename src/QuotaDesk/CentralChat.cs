@@ -133,18 +133,18 @@ internal sealed partial class CentralSettings
     public static CentralSettings Load()
     {
         CentralSettings settings;
-        var readable = true;
+        var (readable, held) = (true, false);
         try { settings = BrokenFile.Read(FilePath) is { } text ? FromJson(text) : new(); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            var held = ex is not JsonException;
+            held = ex is not JsonException;
             settings = new() { _keepFirst = held || !BrokenFile.TryKeep(FilePath), LoadProblem = BrokenFile.Said("ajustes da Central", FilePath, "ela abriu com os de fábrica", held) };
             readable = false;
         }
         settings.AiEverywhereAdopted = true;
-        // Only after a good read (or on a computer with no file yet): an unreadable file is never overwritten by the
-        // switch.
-        settings._readable = readable;
+        // A file held by another program may be good: nothing of this session goes over it. A broken one has its copy (or the first
+        // save makes it), so what the person changes is saved. The first-time switches below need a good read, or no file yet.
+        settings._readable = !held;
         if (readable && File.Exists(CentralT3Discovery.DesktopExe)) settings.AdoptT3();
         if (readable && settings.ApplyBarDefaults()) settings.Save();
         return settings;
