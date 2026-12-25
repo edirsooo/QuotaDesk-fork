@@ -363,7 +363,7 @@ internal static class ClaudeQuota
         }
         if (used <= 0)
         {
-            windows.Add(new LimitWindow(label, 0, null, kind, true, "janela inicia no próximo uso") { SampledAt = latest.At });
+            windows.Add(new LimitWindow(label, 0, null, kind, true, LimitWindow.StartsOnUseHint) { SampledAt = latest.At });
             return;
         }
 

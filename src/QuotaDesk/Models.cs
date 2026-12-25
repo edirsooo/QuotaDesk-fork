@@ -22,6 +22,15 @@ internal sealed record LimitWindow(string Label, double UsedPercent, DateTimeOff
     public bool Waiting { get; init; }
     /// <summary>Switched off by the service (Antigravity): there is no usage to show, count or announce.</summary>
     public bool Unavailable { get; init; }
+    /// <summary>"25% usado", and "25% usado · a confirmar" while the usage waits for a reading but the renewal ahead is known.</summary>
+    public string UsageText => $"{UsedRounded}% usado" + (Waiting && ResetsAt is not null ? " · a confirmar" : "");
+    /// <summary>What <see cref="ResetHint"/> says for a window that has no time because it was not used yet.</summary>
+    internal const string StartsOnUseHint = "janela inicia no próximo uso";
+    /// <summary>
+    /// Untouched quota whose window only starts counting at the first use (Antigravity, the Claude's 5 hours). This is
+    /// not the monthly allowance without a cycle, nor a window that gives another reason for having no time.
+    /// </summary>
+    public bool StartsOnUse => ResetsAt is null && UsedRounded == 0 && !Waiting && Kind != WindowKind.Monthly && ResetHint is null or StartsOnUseHint;
     /// <summary>Explicit billing-cycle start. Calendar months must not be treated as 30-day windows.</summary>
     public DateTimeOffset? StartsAt { get; init; }
     /// <summary>

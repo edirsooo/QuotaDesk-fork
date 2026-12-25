@@ -3000,7 +3000,7 @@ internal sealed partial class MonitorForm : Form
                 : pt.TextInfo.ToTitleCase(local.ToString("ddd, dd/MM", pt).Replace(".", "")));
             line2 = local.ToString("HH:mm");
         }
-        else if (w.ResetsAt is null && w.UsedRounded == 0)
+        else if (w.StartsOnUse)
         {
             // Untouched quota (Antigravity): the window only starts counting at the first use.
             big = "cheia";

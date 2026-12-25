@@ -131,6 +131,16 @@ internal static class CreditProjectionChecks
         Check("renewal: an ended cycle with no new refill moves on a month, not 'Sem início e renovação'",
             rolled.RenewsAt == DateTimeOffset.Parse("2027-01-18T12:00:00Z") && rolled.Windows is [{ Waiting: true }] && rolled.Credits is { UsedUnconfirmed: true } &&
             rolled.Note!.Contains("aguardando a nova recarga") && !rolled.Note.Contains("Sem início e renovação") && !rolled.Note.Contains("Ciclo encerrado"));
+        // The usage is to be confirmed; the renewal ahead is not hidden, in the details and for the reader.
+        var rolledTiming = QuotaTiming.Of(rolled.Windows[0], late, rolled.Stale);
+        Check("renewal: usage to confirm keeps the forecast in the details",
+            rolledTiming is { Clock: not null, Muted: true } && rolledTiming.Status == "renova em ~" + rolled.Windows[0].Countdown(late) &&
+            rolled.Windows[0].UsageText.EndsWith("% usado · a confirmar", StringComparison.Ordinal));
+        // An untouched month without a cycle has no renewal to show, and it does not start by using it.
+        var untouched = Snap(new CreditBalanceFacts(1000, 1000, 0));
+        var untouchedPage = PageCredits.Snapshot("suno", new PageCredits.Reading(500, 500, null, now), new CreditCycleSettings(), now);
+        Check("renewal: 0% used without a cycle is not 'cheia, começa ao usar'",
+            new[] { untouched, untouchedPage }.All(x => x.Windows is [{ UsedRounded: 0, ResetsAt: null, StartsOnUse: false }]));
         var serviceStart = new CreditBalanceFacts(700, 1000, 300) { StartsAt = refill };
         var typed = DateTimeOffset.Parse("2026-12-30T03:00:00Z");
         var onlyRenewal = Snap(serviceStart, new CreditCycleSettings { ResetsAt = typed });

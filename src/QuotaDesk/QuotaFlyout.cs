@@ -204,7 +204,7 @@ internal sealed class QuotaFlyout : Form
             using (var notch = new SolidBrush(Color.FromArgb(230, 236, 250)))
                 g.FillRectangle(notch, bar.X + bar.Width * (float)pace / 100f - 1, bar.Y - 3, 2.5f, bar.Height + 6);
 
-        Text(g, $"{w.UsedRounded}% usado", Theme.Font("mono", 12.5f), Theme.Label, Pad, y + 44);
+        Text(g, w.UsageText, Theme.Font("mono", 12.5f), Theme.Label, Pad, y + 44);
         if (!stale && w.PaceDelta(now) is { } delta && !(w.UsedUp && delta <= 3))
         {
             var paceText = delta > 3 ? $"{delta:0} pts acima do ritmo" : delta < -3 ? $"{-delta:0} pts de folga" : "no ritmo";

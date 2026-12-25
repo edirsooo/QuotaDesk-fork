@@ -72,7 +72,7 @@ internal static class InfoSheets
             // The Claude plan may have no 5-hour limit at all: no row instead of "não informado".
             if (quota.Find(kind) is null && kind == WindowKind.FiveHour && agent.Id == "claude") continue;
             if (quota.Find(kind) is not { } w) { rows.Add(new InfoRow(label, "não informado", null, Theme.TextDim)); continue; }   // TextDim: >= 4.5:1
-            rows.Add(new InfoRow(label, $"{w.UsedRounded}% usado", QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
+            rows.Add(new InfoRow(label, w.UsageText, QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
             if (Pace(w, now, old || w.Waiting || w.Unavailable) is { } pace) rows.Add(pace);
             if (kind == WindowKind.Weekly && quota.Resets is { Available: > 0 } resets)
                 rows.Add(new InfoRow("Resets", $"{resets.Available} disponível(is)",
@@ -80,8 +80,8 @@ internal static class InfoSheets
         }
         foreach (var w in quota.Windows.Where(w => w.Kind == WindowKind.Other))
             rows.Add(w.Model is { } model
-                ? new InfoRow(model.Length > 14 ? model[..14] : model, $"{w.UsedRounded}% usado", "só este modelo · " + QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent))
-                : new InfoRow(w.Label.Length > 14 ? w.Label[..14] : w.Label, $"{w.UsedRounded}% usado", QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
+                ? new InfoRow(model.Length > 14 ? model[..14] : model, w.UsageText, "só este modelo · " + QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent))
+                : new InfoRow(w.Label.Length > 14 ? w.Label[..14] : w.Label, w.UsageText, QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
 
         if (quota.UpdatedAt is { } at)
             notes.Add(ReadingLine.Full(at, now) + (creative && ReadingLine.FromPage(quota) ? $" · só muda quando você abre {CreditChoice.Label} na Central" : "") + (quota.Source is { } source ? " · " + source : ""));
@@ -181,7 +181,7 @@ internal sealed class InfoPopup : Form
         {
             var cp = base.CreateParams;
             // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT (the pointer passes through) | WS_EX_TOPMOST: by the style,
-            // because the TopMost property activates the window, and the panel lost the keyboard focus at the first card (21/12/2026).
+            // because the TopMost property activates the window, and the panel lost the keyboard focus at the first card.
             cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020 | 0x00000008;
             cp.ClassStyle |= 0x20000;                           // CS_DROPSHADOW
             return cp;
@@ -232,7 +232,7 @@ internal sealed class InfoPopup : Form
         }
         Bounds = new Rectangle(x, y, size.Width, size.Height);
         if (!Visible) Show();
-        // Shown without activation, a window keeps its old place in the stack: back above a pinned panel (21/12/2026).
+        // Shown without activation, a window keeps its old place in the stack: back above a pinned panel.
         SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         Invalidate();
     }

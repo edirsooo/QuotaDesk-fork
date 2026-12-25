@@ -17,14 +17,15 @@ internal readonly record struct QuotaTiming(string Label, string Status, string?
             _ => w.Label
         };
         if (w.Unavailable) return new(label, "indisponível", null, true);
-        if (w.Waiting || w.ResetsAt <= now) return new(label, "aguardando nova leitura", null, true);
-        if (w.ResetsAt is not { } reset) return new(label, w.ResetHint ?? "horário indisponível", null, old);
+        if (w.ResetsAt <= now) return new(label, "aguardando nova leitura", null, true);
+        if (w.ResetsAt is not { } reset) return new(label, w.ResetHint ?? "horário indisponível", null, old || w.Waiting);
 
         // Use the zone at the instant of renewal (the current UTC offset can change before then).
         var local = reset.ToLocalTime().ToString("ddd dd/MM/yyyy, HH:mm", CultureInfo.GetCultureInfo("pt-BR")).Replace(".", "");
         var clock = (w.ResetEstimated ? "~" : "") + local + " (local)";
+        // Waiting with the renewal still ahead (credit cards): the forecast stays; what is to be confirmed is the usage (UsageText).
         var status = old ? "última previsão" : w.ResetText(now);
-        return new(label, status, clock, old);
+        return new(label, status, clock, old || w.Waiting);
     }
 
     public static string AccessibleName(AgentStatus agent, DateTimeOffset now)
@@ -39,7 +40,7 @@ internal readonly record struct QuotaTiming(string Label, string Status, string?
         foreach (var w in q.Windows)
         {
             var timing = Of(w, now, old);
-            var usage = w.Unavailable ? "" : $"{w.UsedRounded}% usado, ";
+            var usage = w.Unavailable ? "" : w.UsageText.Replace(" · ", ", ") + ", ";
             var detail = timing.Detail.Replace("\n", ", ").Replace("~", "aproximadamente ");
             parts.Add($"{timing.Label}, {usage}{detail}");
         }
