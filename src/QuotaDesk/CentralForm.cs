@@ -3678,6 +3678,12 @@ internal sealed class CentralScene : Control
         var zoom = Zoom();
         if (zoom <= 0) return;
         var rev = _panel.Revision?.Invoke() ?? -1;
+        // A stationary pointer must not pin yesterday's sheet when the reading changes.
+        if (_info is { Visible: true } && rev != _renderedRev)
+        {
+            _info.Forget();
+            ShowInfo(ToPanel(PointToClient(Cursor.Position)));
+        }
         var sameView = _frame is not null && rev >= 0 && rev == _renderedRev && Math.Abs(zoom - _renderedZoom) < 0.001f && _card == _renderedCard;
         if (sameView && (!tick || (!animated && (DateTime.UtcNow - _renderedTickUtc).TotalMilliseconds < 1800)))
         {
@@ -4087,7 +4093,11 @@ internal sealed class CentralScene : Control
         if (grip) { Cursor = Dock == DockStyle.Right ? Cursors.SizeWE : Cursors.SizeNS; HideInfo(); return; }
         var point = ToPanel(e.Location);
         Cursor = point is { } p && _panel.Hot(p) ? Cursors.Hand : Cursors.Default;
-        // The cards' "?" work here too (the same sheet as on the panel).
+        ShowInfo(point);
+    }
+
+    private void ShowInfo(PointF? point)
+    {
         if (point is { } q && _panel.Info?.Invoke(q) is { } info && _frame is { } frame)
         {
             var zoom = Zoom();

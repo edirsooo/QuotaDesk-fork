@@ -241,6 +241,8 @@ internal static class CardsChecks
         check("só Claude, Codex e PC, nesta ordem", panel.ShownCards.SequenceEqual(chosen) && rects[0].Right < rects[1].Left && rects[1].Right < rects[2].Left && Fits(panel));
         check("os escondidos não têm lugar", new[] { "antigravity", "creative", "todo" }.All(id => panel.RectOfCard(id).IsEmpty));
         check("leitor de tela segue a ordem da tela", panel.KeyPartsForTests().Where(p => p.Id.StartsWith("card", StringComparison.Ordinal) || p.Id is "pc" or "org").Select(p => p.Id).SequenceEqual(["card1", "card0", "pc"]));
+        var spoken = panel.KeyPartsForTests().Single(p => p.Id == "card0").Name;
+        check("Codex: leitor de tela anuncia a janela semanal, o uso e o horário local", spoken.Contains("Semanal") && spoken.Contains("34%") && spoken.Contains("(local)"));
         using (var shot = panel.Snapshot(3, 1f)) check("desenha as salas só dos cartões na tela", shot.Width > 200 && shot.Height > 200);
         foreach (var (w, h) in new[] { (600, 1100), (1700, 800), (1000, 1000) })
             using (var shot = panel.Snapshot(3, new Size(w, h))) check($"janela {w}x{h} com 3 cartões desenha", shot.Width == w);
@@ -249,6 +251,10 @@ internal static class CardsChecks
             panel.FooterCard = code;
             var strip = panel.SceneStripSize;
             var inStrip = chosen.Select(panel.FooterCardBounds).ToList();
+            var foot = Theme.FooterBox(Theme.Lifted(inStrip[1]));
+            var detail = panel.FooterInfo(new PointF(foot.X + foot.Width / 2, foot.Y + foot.Height / 2));
+            check($"Central (arranjo {code}): RENOVA abre os detalhes semanais do Codex",
+                detail?.Sheet.Rows.Any(row => row.Label == "Semanal" && row.Sub?.Contains("(local)") == true) == true);
             var inside = inStrip.All(r => !r.IsEmpty && r.X >= -0.5f && r.Y >= -0.5f && r.Right <= strip.Width + 0.5f && r.Bottom <= strip.Height + 0.5f);
             var found = chosen.Select((id, i) => panel.FooterCardAt(new PointF(inStrip[i].X + inStrip[i].Width / 2, inStrip[i].Y + inStrip[i].Height / 2), false) == id).All(x => x);
             using var picture = panel.SceneStrip(0.5f, false);

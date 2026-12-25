@@ -481,6 +481,7 @@ internal sealed partial class MonitorForm : Form
         _sceneRevision++;
         _plan = null;
         _hover = null;
+        _info?.Hide();
         _keyNavId = null;
         _voxel.ReleaseBuffers();
         ApplySize();
@@ -548,6 +549,7 @@ internal sealed partial class MonitorForm : Form
         // Within that moment it takes the focus back instead, so a later click outside still closes it.
         Deactivate += (_, _) =>
         {
+            if (KeyboardInfo is not null) { ClearKeyNav(); _info?.Hide(); }
             if (TopMost || _fullscreen || _freeSize || !CloseOnClickOutside) return;
             if (DateTime.Now - _shownAt > TimeSpan.FromMilliseconds(700))
             {
@@ -621,7 +623,7 @@ internal sealed partial class MonitorForm : Form
         _sceneRevision++;
         ApplySize();
         UpdateAnimation();
-        if (_hover is { } hover && (hover.StartsWith("card", StringComparison.Ordinal) || hover == "scene" || hover.Contains("info", StringComparison.Ordinal)))
+        if ((KeyboardInfo ?? _hover) is { } hover && (hover.StartsWith("card", StringComparison.Ordinal) || hover == "scene" || hover.Contains("info", StringComparison.Ordinal)))
         { _lastTip = null; _info?.Forget(); UpdateTip(hover); }
         Invalidate();
     }
@@ -1243,6 +1245,8 @@ internal sealed partial class MonitorForm : Form
     // Configurações, the cards...), with a cyan ring like the other windows' focus rings; Enter or Space does what a
     // Focus is kept by stable logical part ID so resizing or refreshing cards never shifts the active item.
     private string? _keyNavId;
+    private string? KeyboardInfo => _keyNavId is { } id && id.StartsWith("card", StringComparison.Ordinal)
+        ? "info" + id[4..] : null;
 
     private List<(string Id, string Name, RectangleF Rect)> KeyParts() =>
         AccessibleParts().Where(p => p.Rect.Width > 0 && p.Rect.Height > 0).ToList();
@@ -1259,6 +1263,7 @@ internal sealed partial class MonitorForm : Form
         var next = cur < 0 ? (step > 0 ? 0 : parts.Count - 1) : (cur + step + parts.Count) % parts.Count;
         _keyNavId = parts[next].Id;
         RevealPart(parts[next].Rect);
+        if (Visible && ContainsFocus) UpdateTip(KeyboardInfo);
         InvalidateKeyNav(parts);
         // The Narrator hears the part's name (its child number among every part, empty ones included).
         var id = parts[next].Id;
@@ -3208,7 +3213,8 @@ internal sealed partial class MonitorForm : Form
         if (FullRect.Contains(p)) return "full";
         // The "?" after each card title (a little larger than drawn, so it is easy to land on).
         foreach (var i in VisibleAgents())
-            if (i != CompactIndex && RectangleF.Inflate(Theme.CardInfoRect(CardCatalog.Title(_agents[i].Id, _agents[i].Name), CardRect(i)), 4, 4).Contains(p)) return $"info{i}";
+            if (i != CompactIndex && (RectangleF.Inflate(Theme.CardInfoRect(CardCatalog.Title(_agents[i].Id, _agents[i].Name), CardRect(i)), 4, 4).Contains(p)
+                || Theme.FooterBox(Theme.Lifted(CardRect(i))).Contains(p))) return $"info{i}";
         if (ShowsTodo && RectangleF.Inflate(Theme.CardInfoRect(CardCatalog.Name("todo"), OrgCardRect), 4, 4).Contains(p)) return "orginfo";
         if (ShowsPc && RectangleF.Inflate(Theme.CardInfoRect(PcName, PcCardRect), 4, 4).Contains(p)) return "pcinfo";
         foreach (var i in VisibleAgents())
@@ -3242,6 +3248,7 @@ internal sealed partial class MonitorForm : Form
     {
         base.OnMouseMove(e);
         if (DragTo(e)) return;
+        if (KeyboardInfo is not null) ClearKeyNav();
         var hit = HitTest(e.Location);
         if (hit != _hover)
         {
@@ -3331,7 +3338,7 @@ internal sealed partial class MonitorForm : Form
     {
         base.OnMouseLeave(e);
         if (_hover is { } left) { _hover = null; InvalidateHover(left, null); }
-        UpdateTip(null);
+        UpdateTip(KeyboardInfo);
     }
 
     /// <summary>Moves through the Antigravity quota groups, or models on versions without groups (wraps around).</summary>
@@ -3477,7 +3484,7 @@ internal sealed partial class MonitorForm : Form
         // In the order they show on screen.
         foreach (var item in Slots)
         {
-            if (item >= 0) yield return ("card" + item, $"{CardCatalog.Title(_agents[item].Id, _agents[item].Name)}: {Details(_agents[item]).Split('\n')[0]}", CardRect(item));
+            if (item >= 0) yield return ("card" + item, QuotaTiming.AccessibleName(_agents[item], DateTimeOffset.Now), CardRect(item));
             else if (item == PcItem)
             {
                 yield return ("pc", "Computador", PcCardRect);

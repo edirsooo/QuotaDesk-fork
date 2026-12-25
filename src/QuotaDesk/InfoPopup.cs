@@ -38,18 +38,13 @@ internal static class InfoSheets
         return new InfoRow("Ritmo", head, forecast, tone);
     }
 
-    private static string Reset(LimitWindow w, DateTimeOffset now)
+    public static InfoSheet Agent(AgentStatus agent, TimeSpan claudeSampleAge, DateTimeOffset? asOf = null)
     {
-        var clock = w.ResetClock(now);
-        return w.ResetText(now) + (clock is null ? "" : " · " + clock);
-    }
-
-    public static InfoSheet Agent(AgentStatus agent, TimeSpan claudeSampleAge)
-    {
-        var now = DateTimeOffset.Now;
+        var now = asOf ?? DateTimeOffset.Now;
         var rows = new List<InfoRow>();
         var notes = new List<string>();
         var quota = agent.Quota;
+        var old = ReadingLine.Of(agent.Id, quota, now).Old;
         var creative = agent.Id == "creative";
 
         if (agent.Id == "antigravity" && (quota.Windows.FirstOrDefault()?.Group ?? (ModelChoice.Off(agent) ? ModelChoice.Current() : null)) is { } group)
@@ -77,23 +72,23 @@ internal static class InfoSheets
             // The Claude plan may have no 5-hour limit at all: no row instead of "não informado".
             if (quota.Find(kind) is null && kind == WindowKind.FiveHour && agent.Id == "claude") continue;
             if (quota.Find(kind) is not { } w) { rows.Add(new InfoRow(label, "não informado", null, Theme.TextDim)); continue; }   // TextDim: >= 4.5:1
-            rows.Add(new InfoRow(label, $"{w.UsedRounded}% usado", Reset(w, now), UsageTone(w.UsedPercent)));
-            if (Pace(w, now, quota.Stale) is { } pace) rows.Add(pace);
+            rows.Add(new InfoRow(label, $"{w.UsedRounded}% usado", QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
+            if (Pace(w, now, old || w.Waiting || w.Unavailable) is { } pace) rows.Add(pace);
             if (kind == WindowKind.Weekly && quota.Resets is { Available: > 0 } resets)
                 rows.Add(new InfoRow("Resets", $"{resets.Available} disponível(is)",
                     resets.Expirations.Count > 0 ? "validade: " + string.Join(", ", resets.Expirations.Where(x => x > now).Select(x => x.LocalDateTime.ToString("dd/MM HH:mm"))) : null));
         }
         foreach (var w in quota.Windows.Where(w => w.Kind == WindowKind.Other))
             rows.Add(w.Model is { } model
-                ? new InfoRow(model.Length > 14 ? model[..14] : model, $"{w.UsedRounded}% usado", "só este modelo · " + w.ResetText(now), UsageTone(w.UsedPercent))
-                : new InfoRow(w.Label.Length > 14 ? w.Label[..14] : w.Label, $"{w.UsedRounded}% usado", w.ResetText(now), UsageTone(w.UsedPercent)));
+                ? new InfoRow(model.Length > 14 ? model[..14] : model, $"{w.UsedRounded}% usado", "só este modelo · " + QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent))
+                : new InfoRow(w.Label.Length > 14 ? w.Label[..14] : w.Label, $"{w.UsedRounded}% usado", QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
 
         if (quota.UpdatedAt is { } at)
             notes.Add(ReadingLine.Full(at, now) + (creative && ReadingLine.FromPage(quota) ? $" · só muda quando você abre {CreditChoice.Label} na Central" : "") + (quota.Source is { } source ? " · " + source : ""));
         if (creative && quota.Alert is { Length: > 1 } alert) notes.Add(alert[..1] + alert[1..].ToLower());
         if (agent.Id == "claude" && quota.UpdatedAt is { } sampled && now - sampled > claudeSampleAge)
             notes.Add("O app do Claude grava o uso a cada ~15 min; botão direito no ícone dele na bandeja atualiza na hora.");
-        if (creative && quota.Stale && quota.UpdatedAt is { } read) notes.Add($"Leitura de {read.LocalDateTime:dd/MM HH:mm}: desatualizada.");
+        if (old && quota.Windows.Count > 0) notes.Add(quota.UpdatedAt is null ? "Sem data de leitura." : "Leitura desatualizada.");
         // The provider's own note, unless the rows already say it.
         if (quota.Note is { Length: > 0 } note && !note.Contains("não informa janela de 5 horas", StringComparison.OrdinalIgnoreCase) &&
             !note.StartsWith("Cota por grupo de modelos", StringComparison.Ordinal) && !note.StartsWith("Cota por modelo", StringComparison.Ordinal))

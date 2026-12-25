@@ -13,7 +13,7 @@ namespace AIUsageMonitor;
 /// </summary>
 internal sealed class QuotaFlyout : Form
 {
-    private const int W = 330, Pad = 18, Header = 58, Block = 96, CreditBlock = 46, Foot = 10;
+    private const int W = 330, Pad = 18, Header = 58, Block = 116, CreditBlock = 46, Foot = 10;
     private float _scale = 1;
     private AgentStatus? _agent;
     private DockFlyoutAnchor _anchor;
@@ -70,6 +70,7 @@ internal sealed class QuotaFlyout : Form
     public void ShowFor(AgentStatus agent, DockFlyoutAnchor anchor)
     {
         _agent = agent;
+        AccessibleName = QuotaTiming.AccessibleName(agent, DateTimeOffset.Now);
         _anchor = anchor;
         Place();
         if (!Visible) Show();
@@ -82,6 +83,7 @@ internal sealed class QuotaFlyout : Form
         if (!Visible || _agent is null) return;
         if (agents.FirstOrDefault(a => a.Id == _agent.Id) is not { } fresh) { HideNow(); return; }
         _agent = fresh;
+        AccessibleName = QuotaTiming.AccessibleName(fresh, DateTimeOffset.Now);
         Place();
         Invalidate();
     }
@@ -151,6 +153,7 @@ internal sealed class QuotaFlyout : Form
 
         var y = (float)Header;
         var windows = Windows(agent);
+        var old = ReadingLine.Of(agent.Id, agent.Quota, now).Old;
         if (windows.Count == 0)
         {
             Text(g, ModelChoice.Off(agent) ? "indisponível: desativado pelo serviço" : agent.Quota.Error ?? "sem dados de cota", Theme.Font("mono", 12f), Theme.Amber, Pad, y + 8, W - 2 * Pad);
@@ -158,7 +161,7 @@ internal sealed class QuotaFlyout : Form
         }
         foreach (var w in windows)
         {
-            PaintWindow(g, w, look, y, now, agent.Quota.Stale || w.Waiting);
+            PaintWindow(g, w, look, y, now, old);
             y += Block;
         }
         if (agent.Quota.Credits is { } credits)
@@ -167,16 +170,26 @@ internal sealed class QuotaFlyout : Form
             if (credits.UsedLine is { } usedLine) Text(g, usedLine, Theme.Font("mono", 12f, FontStyle.Bold), Theme.Text, Pad, y + 18);
             y += CreditBlock;
         }
-        var reading = agent.Quota.UpdatedAt is { } at ? $"leitura de {at.LocalDateTime:HH:mm}" + (agent.Quota.Stale ? " (antiga)" : "") : "sem leitura";
-        Text(g, reading + " · clique abre o painel", Theme.Font("mono", 10.5f), agent.Quota.Stale ? Theme.Amber : Theme.TextFaint, Pad, y + 2, W - 2 * Pad);
+        var reading = agent.Quota.UpdatedAt is { } at ? $"leitura {at.LocalDateTime:dd/MM HH:mm}" + (old ? " (antiga)" : "") : "sem leitura";
+        Text(g, reading + " · abrir painel", Theme.Font("mono", 10.5f), old ? Theme.Amber : Theme.TextFaint, Pad, y + 2, W - 2 * Pad);
     }
 
-    private void PaintWindow(Graphics g, LimitWindow w, Theme.AgentLook look, float y, DateTimeOffset now, bool stale)
+    private void PaintWindow(Graphics g, LimitWindow w, Theme.AgentLook look, float y, DateTimeOffset now, bool old)
     {
-        var label = w.Kind switch { WindowKind.FiveHour => "5 horas", WindowKind.Weekly => "Semanal", WindowKind.Monthly => w.Label == "Ciclo" ? "Ciclo" : "Mensal", _ => w.Label };
-        Text(g, label, Theme.Font("mono", 15f), Theme.Text, Pad, y);
-        var reset = w.Countdown(now) is { } c ? $"Renova em {(w.ResetEstimated ? "~" : "")}{c}" : w.ResetHint ?? "renovação indisponível";
-        RightText(g, reset, Theme.Font("mono", 12.5f), Theme.Label, W - Pad, y + 2);
+        var timing = QuotaTiming.Of(w, now, old);
+        var stale = timing.Muted;
+        var ink = stale ? Theme.Amber : Theme.Label;
+        var font = Theme.Font("mono", 12.5f);
+        float room = W - 2 * Pad;
+        if (timing.Clock is not null)
+        {
+            room -= g.MeasureString(timing.Status, font).Width + 6;
+            RightText(g, timing.Status, font, ink, W - Pad, y + 2);
+        }
+        Text(g, timing.Label, Theme.Font("mono", 15f), Theme.Text, Pad, y, Math.Max(1, room));
+        Text(g, timing.Clock ?? timing.Status, font, ink, Pad, y + 21, W - 2 * Pad);
+        if (w.Unavailable) return;
+        y += 20;
 
         var bar = new RectangleF(Pad, y + 28, W - 2 * Pad, 9);
         using (var track = Theme.Rounded(bar, 4.5f))
@@ -209,9 +222,9 @@ internal sealed class QuotaFlyout : Form
     /// <summary>What the current pace leads to: lasts until the reset (and how much is left) or runs out before it.</summary>
     private static (string? Line, Color Color) Outlook(LimitWindow w, DateTimeOffset now, bool stale)
     {
-        if (w.UsedUp && !w.Waiting)
-            return ($"Esgotado · {(w.Countdown(now) is { } c ? "volta em " + (w.ResetEstimated ? "~" : "") + c : "sem horário de renovação")}", Theme.Red);
         if (stale) return ("Leitura antiga: ritmo não calculado", Theme.Amber);
+        if (w.UsedUp)
+            return ($"Esgotado · {(w.Countdown(now) is { } c ? "volta em " + (w.ResetEstimated ? "~" : "") + c : "sem horário de renovação")}", Theme.Red);
         if (w.PacePercent(now) is not { } pace || w.ResetsAt is not { } reset || w.Duration is not { } duration || pace < 2 || w.UsedPercent < 1)
             return (null, Theme.TextFaint);
         var start = reset - duration;
