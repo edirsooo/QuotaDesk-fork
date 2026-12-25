@@ -173,7 +173,6 @@ internal sealed class InfoPopup : Form
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.Manual;
-        TopMost = true;
         BackColor = Theme.Skin(Color.FromArgb(10, 13, 22));
         AutoScaleMode = AutoScaleMode.None;
         SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
@@ -186,7 +185,9 @@ internal sealed class InfoPopup : Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT (the pointer passes through)
+            // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT (the pointer passes through) | WS_EX_TOPMOST: by the style,
+            // because the TopMost property activates the window, and the panel lost the keyboard focus at the first card (21/12/2026).
+            cp.ExStyle |= 0x08000000 | 0x00000080 | 0x00000020 | 0x00000008;
             cp.ClassStyle |= 0x20000;                           // CS_DROPSHADOW
             return cp;
         }
@@ -199,6 +200,7 @@ internal sealed class InfoPopup : Form
         _ = DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
     }
 
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
     private static Font TitleFont => Theme.Font("mono", 16f, FontStyle.Bold);
@@ -235,6 +237,8 @@ internal sealed class InfoPopup : Form
         }
         Bounds = new Rectangle(x, y, size.Width, size.Height);
         if (!Visible) Show();
+        // Shown without activation, a window keeps its old place in the stack: back above a pinned panel (21/12/2026).
+        SetWindowPos(Handle, -1, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010); // HWND_TOPMOST; SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE
         Invalidate();
     }
 

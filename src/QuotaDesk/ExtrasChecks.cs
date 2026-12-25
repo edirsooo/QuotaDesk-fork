@@ -7,6 +7,9 @@ namespace AIUsageMonitor;
 /// <summary>--selftest-extras: credit alerts, read health, history, costs, phone server, update feed, table routing.</summary>
 internal static class ExtrasChecks
 {
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
+
     public static string Run(string folder)
     {
         var log = new List<string>();
@@ -398,6 +401,15 @@ internal static class ExtrasChecks
             Check($"Teclado e acessibilidade no Rotina chamam TodoOpenRequested, tarefa alterna só por sua ação e foco sobrevive" +
                 (item30Ok ? "" : $" [atOrg={atOrg},orgSafe={orgSafe},atTask1={atTask1},taskToggled={taskToggled},shift={shiftTabBack},resize={keptAfterResize},dlg={keptAfterDialog},key={panel.KeyNavIdForTests},opened={openedTodo},toggled={string.Join(',', toggledTasks)}]"),
                 item30Ok);
+
+            // 21/12/2026: what the Narrator gets when the Tab moves: the part under the ring, by name, and no UI Automation provider
+            // of the Form's own (it knows nothing of the drawn parts). And the "?" sheet opens without taking the keyboard.
+            var heard = acc.GetFocused();
+            Check("painel: o Narrador encontra pelo nome a parte em foco", heard?.Name == "Marcar tarefa: Revisar roteiro" &&
+                heard.State.HasFlag(System.Windows.Forms.AccessibleStates.Focused) && SendMessage(panel.Handle, 0x3D, IntPtr.Zero, new IntPtr(-25)) == IntPtr.Zero);
+            using var sheet = new InfoPopup();
+            Check("ficha do \"?\": por cima pelo estilo da janela, não pela propriedade TopMost, que tira o teclado do painel",
+                !sheet.TopMost && (GetWindowLong(sheet.Handle, -20) & 0x08000008) == 0x08000008);
         }
 
         // HistoryForm keeps bounds on DpiChanged and unhooks SystemEvents on Dispose without FormClosed.

@@ -110,9 +110,24 @@ internal static class CentralT3Look
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return default; }
     }
 
+    /// <summary>
+    /// 21/12/2026: the blinking dot and the update button change in three steps each way. With the smooth curve of the
+    /// sheet the page drew a new frame at every refresh of the screen (145 a second on this PC) for as long as one
+    /// conversation was at work. Measured alone, of one core: the dot 32%, with the button 72%; in steps, 6% and 11%.
+    /// It comes after the sheet, so it also holds for the person's own file, which stays as it is.
+    /// </summary>
+    internal const string Economy = """
+
+        [data-sidebar-row] span.inline-flex.font-medium.text-info-foreground::before,
+        [class*="sidebar-update"] button,
+        button[aria-label^="Update"],
+        button[aria-label^="Restart to update"],
+        button[aria-label^="Install update"] { animation-timing-function: steps(3, end) !important; }
+        """;
+
     /// <summary>Puts the sheet in the page's main document, or replaces the one already there.</summary>
     internal static string Script(Uri origin, string css) =>
         "(()=>{try{if(window.top!==window||location.origin!==" + JsonSerializer.Serialize(origin.GetLeftPart(UriPartial.Authority)) + ")return;" +
         "const k=Symbol.for('quotadesk.barra');let s=document[k];if(!s){s=new CSSStyleSheet();Object.defineProperty(document,k,{value:s});}" +
-        "s.replaceSync(" + JsonSerializer.Serialize(css) + ");if(!document.adoptedStyleSheets.includes(s))document.adoptedStyleSheets=[...document.adoptedStyleSheets,s];}catch{}})()";
+        "s.replaceSync(" + JsonSerializer.Serialize(css + Economy) + ");if(!document.adoptedStyleSheets.includes(s))document.adoptedStyleSheets=[...document.adoptedStyleSheets,s];}catch{}})()";
 }

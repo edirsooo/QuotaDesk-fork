@@ -700,6 +700,7 @@ internal sealed partial class MonitorForm : Form
     }
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern void NotifyWinEvent(uint eventId, IntPtr hwnd, int objectId, int childId);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, IntPtr processId);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint attach, uint attachTo, bool on);
@@ -1262,7 +1263,9 @@ internal sealed partial class MonitorForm : Form
         // The Narrator hears the part's name (its child number among every part, empty ones included).
         var id = parts[next].Id;
         var child = AccessibleParts().Select(p => p.Id).ToList().IndexOf(id);
-        if (child >= 0) AccessibilityNotifyClients(AccessibleEvents.Focus, child);
+        // Told to Windows directly: WinForms 10.0.12 tests its own "no notifications" switch the wrong way round and
+        // stays silent, so the Narrator never heard the Tab (21/12/2026).
+        if (child >= 0 && IsHandleCreated) NotifyWinEvent(0x8005, Handle, -4, child + 1); // EVENT_OBJECT_FOCUS, OBJID_CLIENT
     }
 
     private void InvalidateKeyNav(List<(string Id, string Name, RectangleF Rect)> parts)
@@ -3505,12 +3508,16 @@ internal sealed partial class MonitorForm : Form
         public override int GetChildCount() => form.AccessibleParts().Count();
         public override AccessibleObject? GetChild(int index) =>
             form.AccessibleParts().Skip(index).Select(p => new PartAccessible(form, this, p.Id, p.Name, p.Rect)).FirstOrDefault();
+        // The part under the keyboard ring: what the Narrator asks for when it hears the focus move.
+        public override AccessibleObject? GetFocused() =>
+            form._keyNavId is { } id && form.AccessibleParts().ToList().FindIndex(p => p.Id == id) is >= 0 and var i ? GetChild(i) : base.GetFocused();
     }
 
     private sealed class PartAccessible(MonitorForm form, AccessibleObject parent, string id, string name, RectangleF rect) : AccessibleObject
     {
         public override string Name => name;
         public override AccessibleRole Role => AccessibleRole.PushButton;
+        public override AccessibleStates State => AccessibleStates.Focusable | (form._keyNavId == id ? AccessibleStates.Focused : AccessibleStates.None);
         public override AccessibleObject Parent => parent;
         public override string DefaultAction => "Pressionar";
         public override Rectangle Bounds => form.RectangleToScreen(form.Scale(rect));
@@ -3631,6 +3638,9 @@ internal sealed partial class MonitorForm : Form
     {
         const int WM_NCHITTEST = 0x84, HTCAPTION = 2, WM_ENTERSIZEMOVE = 0x231, WM_NCCALCSIZE = 0x83, WM_DPICHANGED = 0x2E0;
         const int WM_NCPAINT = 0x85, WM_NCACTIVATE = 0x86, WM_NCUAHDRAWCAPTION = 0xAE, WM_NCUAHDRAWFRAME = 0xAF, WM_DISPLAYCHANGE = 0x7E;
+        // The Narrator asks for a UI Automation provider first (WM_GETOBJECT, UiaRootObjectId). The one WinForms gives a Form
+        // knows nothing of the drawn parts and showed an empty window; with none, Windows reads our own list (21/12/2026).
+        if (m.Msg == 0x3D && unchecked((int)(long)m.LParam) == -25) { DefWndProc(ref m); return; }
         if (m.Msg == WM_ENTERSIZEMOVE) _userMoved = true;
         // The window has a sizing frame (edges resize, Windows snaps it) but draws all of itself. Left to Windows,
         // these messages paint the classic white frame and a "QuotaDesk" caption over the panel each time it loses the

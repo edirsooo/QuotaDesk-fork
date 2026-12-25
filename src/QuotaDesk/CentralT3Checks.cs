@@ -63,6 +63,13 @@ internal static class CentralT3Checks
             !CentralT3Look.Accepts("@import 'x'") && !CentralT3Look.Accepts("a{background:url(https://x)}") && !CentralT3Look.Accepts("a{background:UrL /**/ (x)}") &&
             !CentralT3Look.Accepts("a{background:u\\72l(x)}") && !CentralT3Look.Accepts("a{background:image-set('x' 1x)}") && !CentralT3Look.Accepts("@font-face{src:local(x)}") && !CentralT3Look.Accepts(new string(' ', CentralT3Look.MaxLength + 1)));
         yield return ("T3: folha ausente = a de fábrica", CentralT3Look.Load(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "x.css")) == CentralT3Look.BuiltIn);
+        // 21/12/2026: an endless animation with a smooth curve draws at every refresh of the screen, all day.
+        var endless = System.Text.RegularExpressions.Regex.Matches(System.Text.RegularExpressions.Regex.Replace(CentralT3Look.BuiltIn, @"/\*[\s\S]*?\*/", ""), @"([^{}]+)\{[^{}]*\binfinite\b[^{}]*\}")
+            .SelectMany(m => m.Groups[1].Value.Split(',')).Select(x => x.Trim()).ToList();
+        yield return ("T3: toda animação sem fim da barra anda em degraus", endless.Count >= 2 && endless.All(CentralT3Look.Economy.Contains) && CentralT3Look.Economy.Contains("steps(3, end) !important"));
+        var dressed = CentralT3Look.Script(origin, "a{color:red}");
+        yield return ("T3: os degraus vêm depois da folha da pessoa", CentralT3Look.Accepts(CentralT3Look.Economy)
+            && dressed.IndexOf("a{color:red}", StringComparison.Ordinal) is > 0 and var own && dressed.IndexOf("steps(3, end)", StringComparison.Ordinal) > own);
         const string stateOk = """{"version":4,"appAsar":{"size":100,"mtimeMs":5000},"serverAsar":{"size":200,"mtimeMs":9000}}""";
         yield return ("T3: estado instalado confere versão 4 e arquivos iguais",
             CentralT3Look.MatchesState(stateOk, 100, 5500, 200, 8500) &&
