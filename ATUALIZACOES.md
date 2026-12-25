@@ -74,3 +74,13 @@ Compatibilidade com versões futuras do T3 Code e do Habblaud: cada uma precisa 
 - No cartão estreito do Mac, o rodapé de um render fora da fila usa uma forma curta ("Fora · Fila: <nome>") e mantém o nome de quem espera.
 - Na beta para macOS e Linux, a lista de links da Central passou a se chamar **Links salvos**, para não ser confundida com a Biblioteca removida.
 - A imagem da Central na página e no README passou a mostrar a aba do T3. A apresentação em vídeo foi reeditada: a cena “Tudo na Central” mostra a aba do T3 e o trecho que mostrava a Biblioteca saiu. O filme agora tem 4min3s, e as legendas e os capítulos acompanham os novos tempos.
+
+## R15 · Limpar mais restrito, hora da renovação e resets do Claude
+
+- **Limpar** e **Otimizar** só enviam caches que os programas refazem: Premiere, After Effects, DaVinci e temporários de projetos web no Windows, e caches no Mac remoto. Renders, sequências de quadros, proxies, prévias e cópias automáticas aparecem com o tamanho, sem caixa para marcar. Quem usava o Limpar para esses arquivos agora os apaga por fora.
+- Cada janela da cota mostra quanto falta, o dia, a data e a hora local da renovação. Horário estimado leva "~" e leitura antiga aparece como "última previsão". A ficha abre pelo "?", pela caixa RENOVA e pelo teclado.
+- O número de resets do Claude usa a contagem mais nova entre a página do Claude na Central e o T3 Code. Sem leitura nova, um reset usado é percebido pela semana que zera e o cartão diz ESTIMADO. Reset vencido não conta.
+- Um arquivo de ajustes, da Rotina, de favoritos ou de histórico que não puder ser lido ganha uma cópia ao lado antes de qualquer gravação, e o app avisa quando os ajustes voltaram de outro jeito.
+- Um instalador ou outro programa que peça para fechar o QuotaDesk espera a Rotina ser gravada.
+- Com o Tab, o leitor de tela ouve o nome de cada cartão e a ficha da cota abre sem perder o foco.
+- Em **Créditos**, os botões abrem no lugar certo já na primeira vez. A bolinha do T3 pisca gastando menos processamento.

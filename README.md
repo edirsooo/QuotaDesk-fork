@@ -34,7 +34,7 @@ Consulte [os recursos e os requisitos da beta](desktop/README.md). Use **Abrir C
 - **Usa só uma IA?** Nas boas-vindas, escolha Codex, Claude ou Antigravity junto de Rotina e PC. Em **Configurações → Aparência**, escolha os cartões, edite os nomes e mude a ordem. Também dá para arrastar no painel. Ocultar mantém os dados e as contas.
 - **Cartões por linha** tem modo automático, uma, duas ou três colunas e a fileira anterior. O automático usa até três colunas e organiza quatro cartões em dois pares. Ao atualizar, a disposição anterior é mantida.
 - **Configurações → PC** permite nomear a máquina, ordenar os volumes locais e escolher os atalhos. A detecção automática lista volumes fixos montados com letra no Windows. Duas partições do mesmo disco podem aparecer separadas. Um perfil que já escolheu letras conserva a lista.
-- **Desktop** mostra ou restaura a área de trabalho. **Telas** abre as configurações de vídeo do Windows. **Limpar** abre a revisão de arquivos. Escolha o que fazer antes de confirmar.
+- **Desktop** mostra ou restaura a área de trabalho. **Telas** abre as configurações de vídeo do Windows. **Limpar** abre a revisão de arquivos: só caches que os programas refazem podem ser enviados à Lixeira. Renders, quadros, proxies e cópias aparecem com o tamanho, sem caixa para marcar. Escolha antes de confirmar.
 - **Central** permite incluir, editar, reordenar e remover sites, escolher quais guias abrem junto e acessar o OpenBot. Clique com o botão direito em uma ferramenta da barra para mudar sua posição ou ocultá-la.
 - **Rotina** continua disponível com ou sem Mac. O cartão de Mac depende do perfil SSH opcional. Para acessar outras telas pelo RustDesk, configure os destinos em **Remoto**.
 
@@ -104,6 +104,10 @@ Abrir o aplicativo manualmente traz a janela para a frente. O início automátic
 ## R14 no Windows
 
 A Biblioteca e o botão Link saíram da Central, e QUOTADESK_LINK_URL deixou de ter efeito. Os arquivos antigos da Biblioteca ficam onde estavam e podem ser apagados à mão. A aba do T3 do Mac passou a exigir um endereço `https://<nome>.ts.net[:porta]`. Veja [ATUALIZACOES.md](ATUALIZACOES.md).
+
+## R15 no Windows
+
+**Limpar** ficou mais restrito: só saem caches que os programas refazem. O resto aparece com o tamanho, para você decidir por fora. Cada janela da cota mostra o dia e a hora da renovação, e o número de resets do Claude se acerta sem abrir a aba. Veja [ATUALIZACOES.md](ATUALIZACOES.md).
 
 ## Mac remoto opcional
 Crie uma entrada `Host mac` em `~/.ssh/config`, com HostName e User do seu Mac e autenticação por chave. Teste com `ssh mac`. Para abrir arquivos compartilhados, defina QUOTADESK_MAC_EXCHANGE com o caminho local da pasta. A busca de temporários de projetos no Mac usa ~/Projects.
