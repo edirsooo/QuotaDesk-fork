@@ -327,6 +327,10 @@ internal sealed class MacCleanupForm : DarkForm
     private static readonly CleanupKind KindRender = new("mac-render", 2, "Sobras de render em ~/Projects", "render", false, "");
     private static readonly CleanupKind KindCopies = new("mac-copies", 3, "Cópias e restos em ~/Projects", "cópia", false, "");
 
+    /// <summary>On the Mac only caches that come back by themselves may leave; render folders, copies and temporaries are shown with their size.</summary>
+    internal static bool Leaves(CleanupKind kind) => CleanupGate.OpenForTests || kind == KindCache;
+    internal static bool Leaves(Item item) => Leaves(Describe(item).Kind);
+
     /// <summary>
     /// The path as it reads best: "~" for the user's folder, and inside ~/Projects the project (the folder before
     /// "Renders", or the parent) and the thing itself: "~/Projects/…/Projeto A/_render_v5". Only for display:
@@ -384,24 +388,25 @@ internal sealed class MacCleanupForm : DarkForm
         {
             var group = new CleanupList.Group
             {
-                Key = kind.Key.Key, Title = kind.Key.Group, Selectable = true, Accent = kind.First().D.Accent,
+                Key = kind.Key.Key, Title = kind.Key.Group, Selectable = Leaves(kind.Key), Accent = kind.First().D.Accent,
                 // True ticked or not.
-                Hint = kind.Key == KindRender || kind.Key == KindCopies ? "confira antes de limpar" : null,
+                Hint = !Leaves(kind.Key) ? CleanupGate.Hint : kind.Key == KindRender || kind.Key == KindCopies ? "confira antes de limpar" : null,
             };
             // Caches and system temporaries come back by themselves: ticked here, pip and Blender included.
             // Only ~/Projects starts unticked. Parse() keeps its own choice, which the Optimize window uses.
+            var leaves = Leaves(kind.Key);
             var ticked = kind.Key == KindCache || kind.Key == KindTemp;
             foreach (var (f, d) in kind.OrderByDescending(k => k.Found.Kb))
             {
                 var item = new CleanupItem
                 {
                     Kind = kind.Key, Path = f.Path, Shown = ShortPath(f.Path, home, temp), Bytes = (long)(f.Kb * 1024), Why = d.Why,
-                    Checked = ticked || f.Checked, Volume = "mac", IsFolder = true,
+                    Checked = leaves && (ticked || f.Checked), Selectable = leaves, Volume = "mac", IsFolder = true,
                 };
                 items.Add(item);
                 group.Rows.Add(new CleanupList.Row
                 {
-                    Item = item, Text = item.Shown, Chip = d.Chip, Why = d.Why, Bytes = item.Bytes, Selectable = true,
+                    Item = item, Text = item.Shown, Chip = d.Chip, Why = d.Why, Bytes = item.Bytes, Selectable = leaves,
                     FullPath = f.Path.Normalize(NormalizationForm.FormC),
                 });
             }
@@ -553,7 +558,7 @@ internal sealed class MacCleanupForm : DarkForm
         _list.Invalidate();
     }
 
-    private IEnumerable<CleanupItem> Chosen => _items.Where(i => i.Checked);
+    private IEnumerable<CleanupItem> Chosen => _items.Where(i => i.Checked && i.Selectable && Leaves(i.Kind));
 
     /// <summary>The main button's words: the total when something is ticked.</summary>
     internal static string MoveLabel(long bytes) => bytes > 0 ? $"Mover {DiskCleanup.Size(bytes)} para a Lixeira…" : "Mover para a Lixeira…";

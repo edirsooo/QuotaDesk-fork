@@ -345,7 +345,7 @@ internal sealed record CleanFile(string Path, long Bytes, DateTime WriteUtc, Dis
 /// <summary>One line of the review: a folder of a kind, a set of loose files of a kind in one folder, or one file.</summary>
 internal sealed class CleanupItem
 {
-    public required CleanupKind Kind { get; init; }
+    public required CleanupKind Kind { get; set; }
     public required string Path { get; init; }        // the folder (groups, loose sets) or the file
     public bool IsFolder { get; init; }               // the whole folder belongs to the kind (may go too when it ends up empty)
     public string Shown { get; set; } = "";           // path shown, from the authorized folder's name down
@@ -356,7 +356,7 @@ internal sealed class CleanupItem
     public DateTime? LastAccessUtc { get; set; }
     public string Why { get; set; } = "";
     public bool Checked { get; set; }
-    public bool Selectable { get; init; } = true;
+    public bool Selectable { get; set; } = true;
     public string PlaceKey { get; init; } = "";
     public string Volume { get; init; } = "";
 
@@ -415,6 +415,7 @@ internal sealed class CleanupScan
 
     private void Emit(CleanupItem item)
     {
+        CleanupGate.Close(item);
         if (!item.Selectable)
         {
             if (Notes >= MaxNotes || !_noted.Add(item.Path)) return;
@@ -1010,7 +1011,8 @@ internal static class CleanupSender
         var journal = KeepJournalOpen();   // one opening for the whole send, closed with it whatever happens
         try
         {
-            var chosen = items.Where(i => i.Selectable && i.Checked).ToList();
+            // Asked again here, whatever the window sent.
+            var chosen = items.Where(i => i.Selectable && i.Checked && CleanupGate.Leaves(i.Kind)).ToList();
             var total = chosen.Sum(i => i.Files.Count);
             var done = 0;
             var placeOf = places.Where(p => p.Ready).ToDictionary(p => p.Place.Key, p => p.Path!, StringComparer.OrdinalIgnoreCase);

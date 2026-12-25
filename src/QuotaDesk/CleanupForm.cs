@@ -502,19 +502,21 @@ internal sealed class CleanupForm : DarkForm
                 foreach (var it in bucket) if (!existing.Contains(it)) { same = false; break; }
                 if (same) { groups.Add(cached); continue; }
             }
-            var selectable = kind.Key != CleanupKinds.Protected && kind.Key != CleanupKinds.Skipped;
+            var shown = CleanupGate.IsShown(kind.Key);   // found and measured, without a box
+            var note = kind.Key == CleanupKinds.Protected || kind.Key == CleanupKinds.Skipped;
+            var selectable = !shown && !note;
             var group = new CleanupList.Group
             {
                 Key = kind.Key.Key, Title = kind.Key.Group, Selectable = selectable, Accent = Accent.GetValueOrDefault(kind.Key.Key, Theme.Cyan),
-                Collapsed = !selectable,
-                Hint = kind.Key == CleanupKinds.Protected ? "achados e deixados de fora de propósito" : kind.Key == CleanupKinds.Skipped ? "em uso, sem permissão ou atalhos" : null,
+                Collapsed = note,
+                Hint = shown ? CleanupGate.Hint : kind.Key == CleanupKinds.Protected ? "achados e deixados de fora de propósito" : kind.Key == CleanupKinds.Skipped ? "em uso, sem permissão ou atalhos" : null,
             };
-            var ordered = selectable ? bucket.OrderByDescending(i => i.Bytes) : bucket.OrderBy(i => i.Shown, StringComparer.OrdinalIgnoreCase);
+            var ordered = !note ? bucket.OrderByDescending(i => i.Bytes) : bucket.OrderBy(i => i.Shown, StringComparer.OrdinalIgnoreCase);
             foreach (var item in ordered)
                 group.Rows.Add(new CleanupList.Row
                 {
-                    Item = item, Text = item.Shown, Count = item.Count, Chip = selectable ? item.Kind.Chip : item.Why.Contains("·") ? item.Why[(item.Why.LastIndexOf('·') + 1)..].Trim() : kind.Key.Chip,
-                    Why = selectable ? item.Why : item.Why.Contains("·") ? item.Why[..item.Why.LastIndexOf('·')].Trim() : item.Why,
+                    Item = item, Text = item.Shown, Count = item.Count, Chip = !note ? item.Kind.Chip : item.Why.Contains("·") ? item.Why[(item.Why.LastIndexOf('·') + 1)..].Trim() : kind.Key.Chip,
+                    Why = !note ? item.Why : item.Why.Contains("·") ? item.Why[..item.Why.LastIndexOf('·')].Trim() : item.Why,
                     Bytes = item.Bytes, Date = item.NewestUtc == default ? null : item.NewestUtc.ToLocalTime(), Selectable = selectable, FullPath = item.Path,
                     Access = item.LastAccessUtc?.ToLocalTime(),
                 });
@@ -1311,6 +1313,7 @@ internal sealed class CleanupForm : DarkForm
             CleanupItem.Note(CleanupKinds.Protected, @"D:\Exemplo\Renders\Exemplo A\Exemplo A final.mp4", "entrega final · protegido", e.Key, @"Renders\Exemplo A\Exemplo A final.mp4", 1_181_116_006, now.AddDays(-11)),
             CleanupItem.Note(CleanupKinds.Skipped, @"F:\Renders\Vídeo v4\_render_\parte_0062.mp4", "em uso por outro programa", f.Key, @"Renders\Vídeo v4\_render_\parte_0062.mp4", 38_000_000, now),
         };
+        foreach (var item in items) { CleanupGate.Close(item); item.Checked = item.Selectable; }   // the sample ticks what a person may tick
         var plan = new List<VolumePlan>
         {
             new("vol-d", @"D:\", "Dados", true, null, null, 0, 0, 0, @"C:\QuotaDesk-Revisao\" + DateTime.Now.ToString("yyyy-MM-dd")),

@@ -689,7 +689,7 @@ internal sealed class MacOptimizeForm : Form
             if (IsDisposed) return;
             if (!ok) { _status.Text = "Não foi possível ler: " + (error.Length > 0 ? error : "resposta incompleta"); return; }
             var items = new List<MacOptItem>();
-            foreach (var c in MacCleanupForm.Parse(output).Where(c => c.Checked && !c.Path.Contains("/Projects/", StringComparison.Ordinal)))
+            foreach (var c in MacCleanupForm.Parse(output).Where(c => c.Checked && MacCleanupForm.Leaves(c)))
                 items.Add(new MacOptItem("trash", c.What, MacCleanupForm.Size(c.Kb), c.Path, true, Path: c.Path));
 
             var s = MacMonitor.Sections(output);

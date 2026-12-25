@@ -22,8 +22,40 @@ internal static class CleanupChecks
         log.Add($"pasta de teste: {T}");
         // Every send of these checks has a journal of its own: the user's is not written.
         CleanupSender.JournalPathForTests = Path.Combine(T, "registro.jsonl");
+        ClosedDoor(T, (name, ok, detail) => Check(name, ok, detail));
+        CleanupGate.OpenForTests = true;
         try { return RunIn(big, log, T, A, fora, Check); }
-        finally { CleanupSender.JournalPathForTests = null; }
+        finally { CleanupSender.JournalPathForTests = null; CleanupGate.OpenForTests = false; }
+    }
+
+    /// <summary>As the app runs: work is only shown, a cache comes unticked, and a forged request with work in it moves nothing.</summary>
+    private static void ClosedDoor(string T, Action<string, bool, string> check)
+    {
+        var root = Path.Combine(T, "porta");
+        var old = DateTime.UtcNow.AddDays(-10);
+        string Make(string rel, DateTime when)
+        {
+            var path = Path.Combine(root, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(path, new byte[500]);
+            File.SetLastWriteTimeUtc(path, when);
+            return path;
+        }
+        var seg = Make(@"Projeto\_render_a\seg_0001.mp4", old);
+        Make(@"Projeto\Projeto novo.mp4", old.AddDays(1));   // the newer neighbour that used to tick the render by itself
+        foreach (var i in Enumerable.Range(1, 30)) Make($@"Projeto\quadros\Projeto novo_{i:0000}.png", old);
+        Make(@"Projeto\Proxies\a.mov", old);
+        var cache = Make(@"Projeto\Media Cache Files\a.cfa", old);
+        var scan = new CleanupScan();
+        scan.Run([new CleanupScan.Root(root, "porta", "vol", "porta")], CancellationToken.None);
+        var items = scan.Found.ToList();
+        var work = items.Where(i => CleanupGate.IsShown(i.Kind)).ToList();
+        check("porta: render, quadros e proxies aparecem sem caixa", work.Select(i => i.Kind.Key).Distinct().Order(StringComparer.Ordinal).SequenceEqual(["info-frames", "info-proxy", "info-render"])
+            && work.All(i => !i.Selectable && !i.Checked && i.Bytes > 0 && i.Why.StartsWith(CleanupGate.OnlyShown, StringComparison.Ordinal)), string.Join(", ", items.Select(i => i.Kind.Key)));
+        check("porta: só o cache tem caixa, e vem desmarcado", items.Where(i => i.Selectable).ToList() is [{ Checked: false } only] && only.Files.Any(f => f.Path == cache), "");
+        var forged = new CleanupItem { Kind = CleanupKinds.Render, Path = Path.GetDirectoryName(seg)!, IsFolder = true, PlaceKey = "porta", Volume = "vol", Checked = true, Files = [new CleanFile(seg, 500, old)] };
+        var report = CleanupSender.Send([forged], [], [], null, CancellationToken.None, IntPtr.Zero);
+        check("porta: pedido forjado com render não move nada", File.Exists(seg) && report.Recycled == 0 && report.Moved == 0 && report.Lines.Count == 0, "");
     }
 
     private static string RunIn(bool big, List<string> log, string T, string A, string fora, Action<string, bool, string> check)

@@ -305,7 +305,7 @@ internal static class MacChecks
         finally { Environment.SetEnvironmentVariable("QUOTADESK_MAC_EXCHANGE", exchangeBefore); }
 
         Check(MacCleanupForm.Parse(listing.Replace("@@HOME\n/Users/demo/\n", "")).Count == 0, "Limpar: sem a pasta do usuário lida no Mac, nada entra na lista");
-        CleanupWindowChecks(Check);
+        try { CleanupWindowChecks(Check); } finally { CleanupGate.OpenForTests = false; }
 
         // 5b. Nothing personal in the code: address, user and T3 page come from the configuration.
         const string config = "Host pc\n  HostName 10.0.0.1\nHost mac macmini\n  HostName 100.64.0.9\n  User fulano\n  IdentityFile ~/.ssh/id_ed25519\nHost *\n  User outro\n";
@@ -351,6 +351,10 @@ internal static class MacChecks
         var output = listing + "70000\t" + deep + "\n7000\t" + nfd + "\n@@END\n";
         var found = MacCleanupForm.Parse(output);
         var items = new List<CleanupItem>();
+        foreach (var g in MacCleanupForm.Groups(found, home, temp, items))
+            Check(g.Selectable == (g.Key == "mac-cache") && g.Rows.All(r => r.Selectable == g.Selectable && r.Item!.Selectable == g.Selectable && (g.Selectable || !r.Item.Checked)),
+                "Limpar do Mac: só caches têm caixa (" + g.Key + ")");
+        CleanupGate.OpenForTests = true;   // from here on, the checks of what is behind the door
         var groups = MacCleanupForm.Groups(found, home, temp, items);
         Check(items.Count == 7 && groups.Select(g => g.Key).SequenceEqual(["mac-cache", "mac-temp", "mac-render", "mac-copies"]),
             $"Limpar (nova): 4 grupos na ordem caches, temporários, render, cópias ({string.Join(", ", groups.Select(g => g.Key))}; {items.Count} itens)");
