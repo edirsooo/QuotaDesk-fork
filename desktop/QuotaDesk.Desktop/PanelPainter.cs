@@ -326,10 +326,11 @@ internal static class PanelPainter
         {
             if (agent.Quota.Resets is { } resets)
             {
-                var expiry = resets.NextExpiry(now);
-                var text = resets.Available == 0 ? "RESETS 0"
-                    : $"RESETS {resets.Available}" + (expiry is { } e ? $" · VENCE {e.LocalDateTime:dd/MM}" : "");
-                Look.OnBaseline(g, text, 13, true, resets.Available > 0 ? Look.Green : LabelInk, x, r.Y + InfoBaseline + InfoStep, right - x);
+                // The same words as the Windows card; one that ended does not count, and an old or estimated count says so.
+                var words = resets.CardWords(now, agent.Quota.UpdatedAt);
+                var text = words.FirstOrDefault(w => Look.Width(w, 13, true) <= right - x) ?? words[^1];
+                var sure = resets.UsedAt is null && resets.OldReading(now, agent.Quota.UpdatedAt) is null;
+                Look.OnBaseline(g, text, 13, true, resets.Left(now) == 0 ? LabelInk : sure ? Look.Green : Look.Amber, x, r.Y + InfoBaseline + InfoStep, right - x);
             }
             else if (noData && agent.Id == "claude" && model.OfferClaudeConnect)
                 Look.OnBaseline(g, "CLIQUE PARA CONECTAR", 13, true, Look.Amber, x, r.Y + InfoBaseline + InfoStep, right - x);

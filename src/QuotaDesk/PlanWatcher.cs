@@ -192,7 +192,10 @@ internal sealed class PlanWatcher
         var sameGroup = week?.Group == e.WeeklyGroup;
         var resets = snapshot.Resets?.Available;
         var spentResetCredit = resets is { } r && e.ResetCredits is { } before && r < before; // Codex "reset" credit used
-        if (week is not null && sameGroup && e.WeeklyUsed is { } wasUsed && e.WeeklyResetsAt is { } wasReset && !spentResetCredit &&
+        // a used reset empties the week and keeps its renewal time; a new cycle has another one. A time the user typed (it comes with a
+        // hint) is the same before and after, so it says nothing. Only for the services that have resets to use.
+        var sameRenewal = key is "claude" or "codex" && week is { ResetsAt: { } renews, ResetEstimated: false, ResetHint: null } && e.WeeklyResetsAt is { } known && (renews - known).Duration() <= TimeSpan.FromMinutes(10);
+        if (week is not null && sameGroup && e.WeeklyUsed is { } wasUsed && e.WeeklyResetsAt is { } wasReset && !spentResetCredit && !sameRenewal &&
             wasUsed >= 20 && week.UsedPercent <= 5 && wasUsed - week.UsedPercent >= 15 && wasReset - reading > TimeSpan.FromHours(12))
         {
             e.CycleRestartAt = reading;

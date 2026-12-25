@@ -68,7 +68,7 @@ internal static class PlanWatcherChecks
 
             var cycle = Watch(Temp());
             Feed(cycle, t0, Agent("claude", t0, Week(100)));
-            var restart = Feed(cycle, t0.AddMinutes(15), Agent("claude", t0.AddMinutes(15), Week(1)));
+            var restart = Feed(cycle, t0.AddMinutes(15), Agent("claude", t0.AddMinutes(15), Week(1, t0.AddMinutes(15).AddDays(7))));   // a new cycle has a renewal of its own
             Check(restart.Count == 1 && restart[0].Kind == "ciclo", "semanal cai de 100% para 1% três dias antes da renovação: ciclo reiniciado");
             var renew = Watch(Temp());
             var resetAt = t0.AddMinutes(10);
@@ -79,6 +79,17 @@ internal static class PlanWatcherChecks
             Feed(resetCredit, t0, CodexAgent(new ProviderSnapshot("Codex", [Week(70)], t0) { Resets = new ResetCredits(2, []) }));
             Check(Feed(resetCredit, t0.AddMinutes(1), CodexAgent(new ProviderSnapshot("Codex", [Week(0)], t0.AddMinutes(1)) { Resets = new ResetCredits(1, []) })).Count == 0,
                 "reset do Codex gasto pelo usuário não conta como troca de plano");
+
+            // the Claude's count comes from elsewhere and later; what tells a used reset from another plan is the renewal time.
+            foreach (var (to, notices, what) in new[] { (t0.AddDays(3), 0, "com a mesma renovação é reset usado, não troca de plano"), (t0.AddDays(7), 1, "com outra renovação continua sendo troca de plano") })
+            {
+                var used = Watch(Temp());
+                Feed(used, t0, Agent("claude", t0, Week(96)));
+                Check(Feed(used, t0.AddMinutes(8), Agent("claude", t0.AddMinutes(8), Week(0, to))).Count(c => c.Kind == "ciclo") == notices, "Claude: a semana que zera " + what);
+            }
+            var byUser = Watch(Temp());
+            Feed(byUser, t0, Agent("claude", t0, Week(96) with { ResetHint = "horário informado pelo usuário" }));
+            Check(Feed(byUser, t0.AddMinutes(8), Agent("claude", t0.AddMinutes(8), Week(0) with { ResetHint = "horário informado pelo usuário" })).Count == 1, "Claude: renovação digitada é a mesma antes e depois, então não prova que foi reset");
 
             var silent = Watch(Temp());
             Feed(silent, t0, Agent("claude", t0, Week(10)));
@@ -145,9 +156,9 @@ internal static class PlanWatcherChecks
                 "Antigravity: janela suspensa que some e volta não é troca de plano");
 
             // the 5-hour window waits for a reading and the valid weekly one goes on being watched.
-            AgentStatus Waits(DateTimeOffset at, double week)
+            AgentStatus Waits(DateTimeOffset at, double week, DateTimeOffset? renews = null)
             {
-                var agent = Agent("claude", at, Five(60), Week(week));
+                var agent = Agent("claude", at, Five(60), Week(week, renews));
                 return agent with { Quota = agent.Quota.WithRenewals(t0.AddHours(4)) };
             }
             var waitingPath = Temp();
@@ -159,7 +170,7 @@ internal static class PlanWatcherChecks
             Check(quiet &&
                 System.Text.Json.JsonSerializer.Deserialize<PlanWatcher.Store>(File.ReadAllText(waitingPath))!.Entries["claude"] is { WeeklyUsed: 81 } seen && seen.LastFresh == after.AddMinutes(4) && seen.Shape == "5h|semanal",
                 "5 h vencida não esconde a semanal nem parece troca de plano");
-            Check(Feed(waiting, after.AddMinutes(10), Waits(after.AddMinutes(10), 1)) is [{ Kind: "ciclo" }], "ciclo semanal que recomeçou antes da hora é visto mesmo com a 5 h esperando");
+            Check(Feed(waiting, after.AddMinutes(10), Waits(after.AddMinutes(10), 1, after.AddDays(7))) is [{ Kind: "ciclo" }], "ciclo semanal que recomeçou antes da hora é visto mesmo com a 5 h esperando");
             var parked = Watch(Temp());
             Feed(parked, t0, Agent("claude", t0, Five(60), Week(80)));
             Check(Feed(parked, t0.AddHours(37), Waits(t0, 80)) is [{ Kind: "sem-leitura" }], "leitura parada com a 5 h vencida continua avisando a falta de leitura");

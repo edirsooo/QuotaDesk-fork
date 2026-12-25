@@ -206,7 +206,7 @@ object Source(AgentStatus status, object? candidates)
         stale = quota.Stale,
         error = quota.Error,
         note = string.IsNullOrWhiteSpace(quota.Note) ? null : quota.Note.Trim(),
-        limitResets = quota.Resets is { } resets ? new { available = resets.Available, nextExpiry = resets.NextExpiry(now) } : null,
+        limitResets = quota.Resets is { } resets ? new { available = resets.Left(now), nextExpiry = resets.NextExpiry(now) } : null,
         usedUp = Exhaustion.Of(agent, now)?.Label,
         tightest = ModelChoice.Current(agent)?.Label,
         windows = quota.Windows.Select(Window).ToList(),

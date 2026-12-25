@@ -2501,12 +2501,13 @@ internal sealed partial class MonitorForm : Form
             }
             if (agent.Quota.Resets is { } resets)
             {
-                var expiry = resets.NextExpiry(now);
-                var text = resets.Available == 0 ? "RESETS 0"
-                    : $"RESETS {resets.Available}" + (expiry is { } e ? $" · VENCE {e.LocalDateTime:dd/MM}" : "");
-                var ink = resets.Available > 0 ? Theme.Green : labelColor;
+                // One that ended does not count; an old or estimated count says so, in amber.
+                var room = right - x - modelRoom;
+                var words = resets.CardWords(now, agent.Quota.UpdatedAt);
+                var text = words.FirstOrDefault(t => Theme.TextWidth(g, t, font) <= room) ?? words[^1];
+                var ink = resets.Left(now) == 0 ? labelColor : resets.UsedAt is null && resets.OldReading(now, agent.Quota.UpdatedAt) is null ? Theme.Green : Theme.Amber;
                 // When both quota rows use the available height, account reset counts are still in the card tooltip.
-                if (!hasBoth) Theme.OnBaseline(g, text, font, ink, x, r.Y + InfoBaseline + InfoStep, right - x - modelRoom);
+                if (!hasBoth) Theme.OnBaseline(g, text, font, ink, x, r.Y + InfoBaseline + InfoStep, room + 2);   // +2: rounding must not trim it
             }
         }
 
@@ -3156,9 +3157,8 @@ internal sealed partial class MonitorForm : Form
             lines.Add($"{label}: {w.UsedRounded}% usado ({w.RemainingPercent}% restante) · {w.ResetText(now)}" +
                       (clock is null ? "" : $" · {clock}") + (w.ResetsAt is not null && w.ResetHint is { } h ? (w.ResetEstimated ? $" (estimado {h})" : $" ({h})") : ""));
             if (kind == WindowKind.Weekly && agent.Quota.Resets is { } resets)
-                lines.Add(resets.Available == 0 ? "Resets de limite disponíveis: nenhum"
-                    : $"Resets de limite disponíveis: {resets.Available}" +
-                      (resets.Expirations.Count > 0 ? " · validade: " + string.Join(", ", resets.Expirations.Where(x => x > now).Select(x => x.LocalDateTime.ToString("dd/MM HH:mm"))) : " · validade não informada"));
+                lines.Add($"Resets de limite disponíveis: {(resets.Left(now) is var left and > 0 ? left : "nenhum")}" +
+                          (resets.Details(now, agent.Quota.UpdatedAt) is { Length: > 0 } more ? " · " + more : ""));
             if (!agent.Quota.Stale && w.PacePercent(now) is { } pace && w.PaceDelta(now) is { } delta)
                 lines.Add($"   ritmo: uso uniforme estaria em {pace:0}% · {(delta > 3 ? $"{delta:0} pontos acima" : delta < -3 ? $"{-delta:0} pontos de folga" : "no ritmo")}" +
                           (w.PaceForecast(now) is { } forecast ? $" · {forecast}" : ""));

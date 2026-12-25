@@ -38,6 +38,7 @@ internal static class ClaudeQuotaChecks
             Check(fresh is { Available: 2 } && cached is { Available: 2 } && aged is null, "resets do Claude: leitura vale 3 dias (e cache mantém valor)");
             Check(ClaudeResets.Parse(JsonDocument.Parse("{\"none\":true}").RootElement, now) is null, "resets do Claude: resposta sem lista não vira zero");
         }
+        ClaudeResetsChecks.Run(Check);
         var confirmed = DateTimeOffset.Parse("2025-10-15T09:00:00-03:00");
         var inaccurate = DateTimeOffset.Parse("2025-10-15T18:29:00-03:00");
         ProviderSnapshot Snapshot(double used, DateTimeOffset? reset, DateTimeOffset captured, bool estimated) =>

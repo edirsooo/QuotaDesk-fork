@@ -21,6 +21,8 @@ internal static class HostSystem
 
     /// <summary>Nothing is saved: the Probe only looks.</summary>
     internal static bool ReadOnly { get; set; }
+    /// <summary>A self-test or a preview is running: the readings kept for the real panel are not written.</summary>
+    internal static bool SelfTest { get; set; }
 
     /// <summary>No other program is started or asked: only files are read (the Probe on sample data).</summary>
     internal static bool FilesOnly { get; set; }

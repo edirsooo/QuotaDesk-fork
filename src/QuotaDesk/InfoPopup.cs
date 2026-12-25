@@ -74,9 +74,12 @@ internal static class InfoSheets
             if (quota.Find(kind) is not { } w) { rows.Add(new InfoRow(label, "não informado", null, Theme.TextDim)); continue; }   // TextDim: >= 4.5:1
             rows.Add(new InfoRow(label, w.UsageText, QuotaTiming.Of(w, now, old).Detail, UsageTone(w.UsedPercent)));
             if (Pace(w, now, old || w.Waiting || w.Unavailable) is { } pace) rows.Add(pace);
-            if (kind == WindowKind.Weekly && quota.Resets is { Available: > 0 } resets)
-                rows.Add(new InfoRow("Resets", $"{resets.Available} disponível(is)",
-                    resets.Expirations.Count > 0 ? "validade: " + string.Join(", ", resets.Expirations.Where(x => x > now).Select(x => x.LocalDateTime.ToString("dd/MM HH:mm"))) : null));
+            if (kind == WindowKind.Weekly && quota.Resets is { } resets && (resets.Left(now) > 0 || resets.UsedAt is not null))
+            {
+                rows.Add(new InfoRow("Resets", resets.Left(now) switch { 0 => "nenhum", 1 => "1 disponível", var n => $"{n} disponíveis" }, resets.Details(now, quota.UpdatedAt)));
+                if (resets.UsedAt is not null || resets.OldReading(now, quota.UpdatedAt) is not null)
+                    notes.Add("O número de resets vem do T3 Code ou da aba do Claude na Central. Com um dos dois aberto, ele se acerta sozinho.");
+            }
         }
         foreach (var w in quota.Windows.Where(w => w.Kind == WindowKind.Other))
             rows.Add(w.Model is { } model

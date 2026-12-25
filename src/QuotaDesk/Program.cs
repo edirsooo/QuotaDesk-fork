@@ -27,6 +27,7 @@ internal static class Program
         //   --render-status <id> <0..1 | 42% | done | failed> [title] [etaSeconds]
         if (args.Length >= 3 && args[0] == "--render-status") return RenderStatus.Write(args);
         // Self-tests see the same tabs on every computer: Orca's tab only where a check asks for it.
+        if (args.Length > 0 && (args[0].StartsWith("--selftest", StringComparison.Ordinal) || args[0].StartsWith("--preview", StringComparison.Ordinal))) HostSystem.SelfTest = true;
         if (args.Length > 0 && args[0].StartsWith("--selftest", StringComparison.Ordinal)) { CentralSettings.OrcaInstalled = () => false; CentralSettings.HabblaudInstalled = () => false; }
         if (args.Length == 2 && args[0] is "--preview-personalizacao" or "--selftest-personalizacao")
         {

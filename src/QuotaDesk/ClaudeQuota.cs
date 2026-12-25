@@ -53,7 +53,7 @@ internal static class ClaudeQuota
     {
         lock (ReadGate)
         {
-        // the account's limit resets, read by the Central's Claude.ai tab (ClaudeResets).
+        // the account's limit resets, read by the Central's Claude.ai tab or by T3 Code (ClaudeResets).
         var result = ReadCurrent(now) with { Resets = ClaudeResets.Current(now) };
         if (result.Windows.Count > 0) { _lastGood = result; return result; }
         LastUsageRise = null;
@@ -69,6 +69,7 @@ internal static class ClaudeQuota
         var pc = T3Usage.ReadClaude(now);
         var mac = File.Exists(MacQuota.ClaudeMirror) ? T3Usage.ReadClaude(now, MacQuota.ClaudeMirror) : null;
         var statusLine = WithoutDroppedFiveHour(T3Usage.Newest(T3Usage.Newest(line, pc, now), mac, now), [line, pc, mac]);
+        ClaudeResets.Follow(statusLine, now);
         var desktop = ReadDesktopHistory(now);
 
         var confirmation = ReadConfirmedWeeklyReset();
@@ -87,7 +88,7 @@ internal static class ClaudeQuota
                 return merged with
                 {
                     Windows = merged.Windows.Select(w => w.Kind == WindowKind.Weekly && w.ResetsAt is null ? w with { ResetHint = hint } : w).ToArray(),
-                    Note = ($"O ciclo semanal recomeçou em {r.LocalDateTime:dd/MM HH:mm}, antes da renovação informada: provável troca de plano. " +
+                    Note = ($"O ciclo semanal recomeçou em {r.LocalDateTime:dd/MM HH:mm}, antes da renovação informada: provável troca de plano, ou um reset usado. " +
                             "O horário antigo foi ignorado; informe o novo para voltar a ver a contagem. " + merged.Note).Trim()
                 };
             }

@@ -186,7 +186,7 @@ internal static class CodexClient
     /// "rateLimitResetCredits": how many limit resets the account holds and, when listed, when each one expires.
     /// The expiry field name is not documented, so any date-like property whose name mentions expiry/validity is used.
     /// </summary>
-    internal static ResetCredits? ParseResets(JsonElement result)
+    internal static ResetCredits? ParseResets(JsonElement result, DateTimeOffset? at = null)
     {
         if (!result.TryGetProperty("rateLimitResetCredits", out var resets) || resets.ValueKind != JsonValueKind.Object) return null;
         var expirations = new List<DateTimeOffset>();
@@ -204,7 +204,9 @@ internal static class CodexClient
                 }
             }
         var available = resets.TryGetProperty("availableCount", out var count) && count.TryGetInt32(out var n) ? n : listed;
-        return new ResetCredits(Math.Max(0, available), expirations.OrderBy(x => x).ToList());
+        // only the dates of the ones that can still be used, so that one that ends later is discounted (ResetCredits.Left) and one already used is not.
+        available = Math.Max(0, available);
+        return new ResetCredits(available, expirations.Where(x => x > (at ?? DateTimeOffset.Now)).OrderBy(x => x).TakeLast(available).ToList());
     }
 
     /// <summary>

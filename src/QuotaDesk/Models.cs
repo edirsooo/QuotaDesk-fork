@@ -119,6 +119,48 @@ internal sealed record ResetCredits(int Available, IReadOnlyList<DateTimeOffset>
 {
     /// <summary>Soonest expiry still in the future, if the tool listed one.</summary>
     public DateTimeOffset? NextExpiry(DateTimeOffset now) => Expirations.Where(x => x > now).Cast<DateTimeOffset?>().FirstOrDefault();
+
+    /// <summary>When the count was read, if not with the usage it is shown beside (Claude, 24/12/2026).</summary>
+    public DateTimeOffset? ReadAt { get; init; }
+
+    /// <summary>One was used and nobody read the count since: when the week was first seen empty. The count is then an estimate.</summary>
+    public DateTimeOffset? UsedAt { get; init; }
+
+    /// <summary>How many can still be used: one whose date passed does not count, even in a reading from before that.</summary>
+    public int Left(DateTimeOffset now) => Math.Max(0, Available - Expirations.Count(e => e <= now));
+
+    /// <summary>The count comes from well before the usage above it: it has to say when, or it looks as new as that one.</summary>
+    public DateTimeOffset? OldReading(DateTimeOffset now, DateTimeOffset? usageAt) => ReadAt is { } at && (usageAt ?? now) - at > TimeSpan.FromHours(1) ? at : null;
+
+    private static readonly CultureInfo Plain = CultureInfo.InvariantCulture;
+
+    /// <summary>
+    /// The card's line, longest first (the first that fits is used): "RESETS 2 · VENCE 18/12", "RESETS 2 · ATÉ 18/12", "RESETS 2 · 18/12". An
+    /// estimate says so, and an old count says when it was read.
+    /// </summary>
+    public IReadOnlyList<string> CardWords(DateTimeOffset now, DateTimeOffset? usageAt)
+    {
+        var line = $"RESETS {Left(now)}";
+        if (UsedAt is not null) return [line + " · ESTIMADO"];
+        var ends = Left(now) > 0 && NextExpiry(now) is { } e ? e.LocalDateTime.ToString("dd/MM", Plain) : null;
+        if (OldReading(now, usageAt) is { } at)
+        {
+            var read = " · LIDO " + at.LocalDateTime.ToString(at.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "dd/MM", Plain);
+            return ends is null ? [line + read] : [$"{line} · VENCE {ends}{read}", line + read];
+        }
+        return ends is null ? [line] : [$"{line} · VENCE {ends}", $"{line} · ATÉ {ends}", $"{line} · {ends}"];
+    }
+
+    /// <summary>For the details, after the count: the dates, and why the number may not be the one of now.</summary>
+    public string Details(DateTimeOffset now, DateTimeOffset? usageAt)
+    {
+        var parts = new List<string>();
+        if (Left(now) > 0)
+            parts.Add(NextExpiry(now) is null ? "validade não informada" : "validade: " + string.Join(", ", Expirations.Where(x => x > now).Select(x => x.LocalDateTime.ToString("dd/MM HH:mm", Plain)).Distinct()));
+        if (UsedAt is { } used) parts.Add($"estimado: a semana zerou às {used.LocalDateTime.ToString("HH:mm", Plain)} sem ser hora de renovar, sinal de reset usado");
+        else if (OldReading(now, usageAt) is { } at) parts.Add($"lido em {at.LocalDateTime.ToString("dd/MM HH:mm", Plain)}");
+        return string.Join(" · ", parts);
+    }
 }
 
 /// <summary>Quota data from one tool. Stale data is kept but flagged, never presented as current.</summary>

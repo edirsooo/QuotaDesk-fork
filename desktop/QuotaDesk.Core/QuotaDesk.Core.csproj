@@ -20,6 +20,7 @@
     <Compile Include="..\..\src\QuotaDesk\HostSystem.cs" Link="App\HostSystem.cs" />
     <!-- Modelos e contas do cartão: janela, percentuais, ritmo, contagem, textos de leitura. -->
     <Compile Include="..\..\src\QuotaDesk\Models.cs" Link="App\Models.cs" />
+    <Compile Include="..\..\src\QuotaDesk\BrokenFile.cs" Link="App\BrokenFile.cs" />
     <!-- Fontes de cota. -->
     <Compile Include="..\..\src\QuotaDesk\ClaudeIntegration.cs" Link="App\ClaudeIntegration.cs" />
     <Compile Include="..\..\src\QuotaDesk\ClaudeQuota.cs" Link="App\ClaudeQuota.cs" />
