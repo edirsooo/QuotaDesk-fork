@@ -365,7 +365,7 @@ internal sealed class CleanupForm : DarkForm
         var roots = _status.Where(s => s.Ready).Select(s => new CleanupScan.Root(s.Path!, s.Place.Key, s.Place.Volume, s.Place.Name)).ToList();
         if (roots.Count == 0) { Idle(); _canvas.Invalidate(); return; }
         _items.Clear();
-        _found = 0;
+        _found = _onlyShown = 0;
         _report = null;
         _reviewOpen.Visible = false;
         _list.ReadOnly = false;
@@ -384,7 +384,9 @@ internal sealed class CleanupForm : DarkForm
 
     private bool _listDirty;
     private readonly System.Diagnostics.Stopwatch _rebuildClock = System.Diagnostics.Stopwatch.StartNew();
-    private int _found;
+    private int _found, _onlyShown;
+    /// <summary>"3 itens", and how many more are only shown, so a list with rows never says zero alone.</summary>
+    private string FoundText => $"{_found:N0} {(_found == 1 ? "item" : "itens")}" + (_onlyShown > 0 ? $" e {_onlyShown:N0} só informação" : "");
     /// <summary>Which list is current: a grouping done in the background is only shown if nothing replaced it meanwhile.</summary>
     private int _listGeneration;
     private bool _grouping;
@@ -395,16 +397,16 @@ internal sealed class CleanupForm : DarkForm
         var run = _run;
         if (run is null) return;
         var added = 0;
-        while (added < 20000 && run.Found.TryDequeue(out var item)) { _items.Add(item); added++; if (item.Selectable) _found++; }
+        while (added < 20000 && run.Found.TryDequeue(out var item)) { _items.Add(item); added++; if (item.Selectable) _found++; else if (CleanupGate.IsShown(item.Kind)) _onlyShown++; }
         // While the search runs the list is regrouped at most once a second,
         // and the grouping and sorting run off the window's thread: only the finished groups are handed to the list.
         if (added > 0) _listDirty = true;
         if (_listDirty && (run.Done || _rebuildClock.ElapsedMilliseconds >= 1000)) RebuildInBackground();
-        var found = _found;
+        var found = FoundText;
         if (!run.Done)
         {
             _statusColor = Theme.TextDim;
-            _statusText = $"Procurando… {run.Files:N0} arquivos olhados · {found:N0} itens achados · {Shorten(run.Current, 60)}";
+            _statusText = $"Procurando… {run.Files:N0} arquivos olhados · {found} · {Shorten(run.Current, 60)}";
         }
         else if (run.Found.IsEmpty)
         {
@@ -415,9 +417,9 @@ internal sealed class CleanupForm : DarkForm
             _scan.Text = "Procurar de novo";
             var secs = run.Clock.Elapsed.TotalSeconds;
             _statusColor = run.Error is not null || run.Cancelled ? Theme.Amber : Theme.TextDim;
-            _statusText = run.Cancelled ? $"Parado: {run.Files:N0} arquivos olhados, {found:N0} itens até aqui (lista parcial)."
+            _statusText = run.Cancelled ? $"Parado: {run.Files:N0} arquivos olhados, {found} até aqui (lista parcial)."
                 : run.Error is not null ? $"Parou com erro: {run.Error}"
-                : $"Pronto · {run.Files:N0} arquivos olhados em {run.Folders:N0} pastas · {found:N0} itens · {secs.ToString(secs < 10 ? "0.0" : "0", Pt)} s";
+                : $"Pronto · {run.Files:N0} arquivos olhados em {run.Folders:N0} pastas · {found} · {secs.ToString(secs < 10 ? "0.0" : "0", Pt)} s";
             if (_items.Count == 0) _list.EmptyText = ["Nada para limpar nessas pastas.", "Nenhum cache, render, quadro ou cópia automática foi achado."];
             _list.Invalidate();
             UpdatePlan();   // the end of the search lights "Enviar" even when no new item arrived in the last tick

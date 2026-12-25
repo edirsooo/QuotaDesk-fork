@@ -143,10 +143,14 @@ internal sealed partial class CentralSettings
         }
         settings.AiEverywhereAdopted = true;
         // A file held by another program may be good: nothing of this session goes over it. A broken one has its copy (or the first
-        // save makes it), so what the person changes is saved. The first-time switches below need a good read, or no file yet.
+        // save makes it), so what the person changes is saved. The first-time
+        // switches below are only saved after a good read (or with no file yet); otherwise they are made for this session, as on a
+        // new computer, and go with the first save instead of coming at the next start over what was chosen meanwhile.
         settings._readable = !held;
-        if (readable && File.Exists(CentralT3Discovery.DesktopExe)) settings.AdoptT3();
-        if (readable && settings.ApplyBarDefaults()) settings.Save();
+        settings.Volatile = !readable;
+        if (File.Exists(CentralT3Discovery.DesktopExe)) settings.AdoptT3();
+        if (settings.ApplyBarDefaults()) settings.Save();
+        settings.Volatile = false;
         return settings;
     }
 
