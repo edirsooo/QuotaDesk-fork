@@ -181,7 +181,10 @@ internal static class TodoChecks
             try { File.Delete(legacyPath); } catch (IOException) { }
             // Conference of a broken file never stops the app, and two processes never lose each other's tasks.
             Conference(folder, Check);
-            Turns(folder, Check);
+            // One that breaks says so in the report, and the next ones still run.
+            foreach (var part in new Action[] { () => Turns(folder, Check), () => BrokenFileChecks.Run(folder, Check) })
+                try { part(); }
+                catch (Exception ex) { Check("a conferência parou no meio: " + ex.GetType().Name, false, ex.Message + " " + ex.StackTrace?.Split('\n').FirstOrDefault(l => l.Contains("Checks", StringComparison.Ordinal))?.Trim()); }
             Clicks(folder, Check);
             Masks(folder, Check);
             TodoDay.TurnHour = 0;
@@ -273,6 +276,10 @@ internal static class TodoChecks
         }
         finally { InputMask.TestFocus = false; Clear(); }
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendMessage(IntPtr window, int message, nint wParam, nint lParam);
+    private static long AskClose(IntPtr window, int message, long wParam, long lParam) => SendMessage(window, message, (nint)wParam, (nint)lParam);
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     private static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
@@ -623,6 +630,53 @@ internal static class TodoChecks
                     app.Add("Sair com arquivo preso", day);
                     Check("sair com o arquivo preso por outro programa também pergunta", !app.MayLeaveAsync(() => { asked++; return false; }, 400).GetAwaiter().GetResult() && asked == 4);
                 }
+                // an updater asks to close by window message, and nobody is there to answer a question.
+                // A form leaves its message context on this thread, and the waits below would then wait for a message loop that is not here.
+                var context = System.Threading.SynchronizationContext.Current;
+                using (var panel = new MonitorForm())
+                using (var other = new TodoStore(path))
+                {
+                    var cancelled = 0;
+                    panel.MayCloseForUpdate = () => MonitorContext.MayCloseNow(false, other);
+                    panel.CloseCancelled = () => cancelled++;
+                    var hwnd = panel.Handle;
+                    using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        other.Add("Fechar para atualizar", day);
+                        Check("atualizador pede para fechar com a Rotina sem gravar: o app recusa", AskClose(hwnd, 0x11, 0, 1) == 0 && other.Unsaved && !panel.IsDisposed);
+                        AskClose(hwnd, 0x16, 0, 1);
+                        Check("pedido cancelado: o app fica sabendo e continua", cancelled == 1 && !panel.IsDisposed);
+                        Check("desligar ou sair do Windows não é recusado", AskClose(hwnd, 0x11, 0, unchecked((long)0x80000000)) != 0 && AskClose(hwnd, 0x11, 0, 0) != 0 && AskClose(hwnd, 0x11, 0, 0x40000001) != 0);
+                        AskClose(hwnd, 0x16, 0, 0);   // and Windows gives it up, as it does when another program holds the shutdown
+                    }
+                    // The same rule for a plain "close" sent by another program (taskkill, an installer), also after a shutdown that Windows gave up.
+                    var closes = new List<CloseReason>();
+                    void Count(object? sender, FormClosingEventArgs e) { closes.Add(e.CloseReason); e.Cancel = true; }
+                    panel.FormClosing += Count;
+                    using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        other.Add("Fechar por outro programa", day);
+                        AskClose(hwnd, 0x10, 0, 0);
+                        Check("outro programa manda fechar com a Rotina sem gravar: o app recusa", closes.Count == 0 && other.Unsaved && !panel.IsDisposed);
+                        AskClose(hwnd, 0x11, 0, 0); AskClose(hwnd, 0x16, 0, 0);
+                        var before = closes.Count;
+                        AskClose(hwnd, 0x10, 0, 0);
+                        Check("e continua recusando depois de um desligamento que o Windows cancelou", before == 1 && closes.Count == 1 && !panel.IsDisposed);
+                    }
+                    Check("gravada a Rotina, o pedido do outro programa volta a valer", other.Flush(6000) && AskClose(hwnd, 0x10, 0, 0) == 0 && closes.Count == 2 && closes[^1] != CloseReason.UserClosing);
+                    using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    {
+                        other.Add("Fechar no X", day);
+                        AskClose(hwnd, 0x112, 0xF060, 0);
+                        Check("o X do painel segue como antes, mesmo com a Rotina sem gravar", closes.Count == 3 && closes[^1] == CloseReason.UserClosing);
+                    }
+                    other.Flush(6000);
+                    panel.FormClosing -= Count;
+                    other.Add("Fechar para atualizar outra vez", day);
+                    Check("liberado o arquivo, o atualizador pode fechar e a mudança está gravada", AskClose(hwnd, 0x11, 0, 1) != 0 && !other.Unsaved && OnDisk().Contains("Fechar para atualizar"));
+                    Check("com limpeza em andamento, o atualizador espera", !MonitorContext.MayCloseNow(true, other) && MonitorContext.MayCloseNow(false, other) && MonitorContext.MayCloseNow(false, null));
+                }
+                System.Threading.SynchronizationContext.SetSynchronizationContext(context);
                 Check("liberado o arquivo, sai sem perguntar", app.MayLeaveAsync(() => { asked++; return false; }, 6000).GetAwaiter().GetResult() && asked == 4 && OnDisk().Contains("Sair com arquivo preso"));
             }
 

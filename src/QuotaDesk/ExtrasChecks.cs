@@ -402,7 +402,7 @@ internal static class ExtrasChecks
                 (item30Ok ? "" : $" [atOrg={atOrg},orgSafe={orgSafe},atTask1={atTask1},taskToggled={taskToggled},shift={shiftTabBack},resize={keptAfterResize},dlg={keptAfterDialog},key={panel.KeyNavIdForTests},opened={openedTodo},toggled={string.Join(',', toggledTasks)}]"),
                 item30Ok);
 
-            // 21/12/2026: what the Narrator gets when the Tab moves: the part under the ring, by name, and no UI Automation provider
+            // what the Narrator gets when the Tab moves: the part under the ring, by name, and no UI Automation provider
             // of the Form's own (it knows nothing of the drawn parts). And the "?" sheet opens without taking the keyboard.
             var heard = acc.GetFocused();
             Check("painel: o Narrador encontra pelo nome a parte em foco", heard?.Name == "Marcar tarefa: Revisar roteiro" &&

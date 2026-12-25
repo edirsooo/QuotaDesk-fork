@@ -1269,7 +1269,7 @@ internal sealed partial class MonitorForm : Form
         var id = parts[next].Id;
         var child = AccessibleParts().Select(p => p.Id).ToList().IndexOf(id);
         // Told to Windows directly: WinForms 10.0.12 tests its own "no notifications" switch the wrong way round and
-        // stays silent, so the Narrator never heard the Tab (21/12/2026).
+        // stays silent, so the Narrator never heard the Tab.
         if (child >= 0 && IsHandleCreated) NotifyWinEvent(0x8005, Handle, -4, child + 1); // EVENT_OBJECT_FOCUS, OBJID_CLIENT
     }
 
@@ -3641,12 +3641,37 @@ internal sealed partial class MonitorForm : Form
         }
     }
 
+    /// <summary>an updater (Restart Manager) asks the app to close to change its files. False = not now.</summary>
+    internal Func<bool>? MayCloseForUpdate;
+    /// <summary>The request to close was cancelled, here or by another window: the app goes on.</summary>
+    internal Action? CloseCancelled;
+    /// <summary>Windows asked to end the session and this window agreed; false again when it gave up.</summary>
+    private bool _ending;
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        // a plain "close" sent by another program (taskkill, an installer) asks nobody either, so it gets the same
+        // answer. The X and "Sair" come as UserClosing. After a shutdown that was given up the window goes on saying WindowsShutDown.
+        var asked = e.CloseReason == CloseReason.TaskManagerClosing || e.CloseReason == CloseReason.WindowsShutDown && !_ending;
+        if (asked && MayCloseForUpdate?.Invoke() == false) { e.Cancel = true; return; }
+        base.OnFormClosing(e);
+    }
+
     protected override void WndProc(ref Message m)
     {
+        const int WM_QUERYENDSESSION = 0x11, WM_ENDSESSION = 0x16;
+        const long ENDSESSION_CLOSEAPP = 0x1, ENDSESSION_CRITICAL = 0x40000000;
+        // Only the request that can wait: logoff, restart and shutdown go on as before.
+        if (m.Msg == WM_QUERYENDSESSION)
+        {
+            if (((long)m.LParam & (ENDSESSION_CLOSEAPP | ENDSESSION_CRITICAL)) == ENDSESSION_CLOSEAPP && MayCloseForUpdate?.Invoke() == false) { m.Result = IntPtr.Zero; return; }
+            _ending = true;
+        }
+        if (m.Msg == WM_ENDSESSION && m.WParam == IntPtr.Zero) { _ending = false; CloseCancelled?.Invoke(); }
         const int WM_NCHITTEST = 0x84, HTCAPTION = 2, WM_ENTERSIZEMOVE = 0x231, WM_NCCALCSIZE = 0x83, WM_DPICHANGED = 0x2E0;
         const int WM_NCPAINT = 0x85, WM_NCACTIVATE = 0x86, WM_NCUAHDRAWCAPTION = 0xAE, WM_NCUAHDRAWFRAME = 0xAF, WM_DISPLAYCHANGE = 0x7E;
         // The Narrator asks for a UI Automation provider first (WM_GETOBJECT, UiaRootObjectId). The one WinForms gives a Form
-        // knows nothing of the drawn parts and showed an empty window; with none, Windows reads our own list (21/12/2026).
+        // knows nothing of the drawn parts and showed an empty window; with none, Windows reads our own list.
         if (m.Msg == 0x3D && unchecked((int)(long)m.LParam) == -25) { DefWndProc(ref m); return; }
         if (m.Msg == WM_ENTERSIZEMOVE) _userMoved = true;
         // The window has a sizing frame (edges resize, Windows snaps it) but draws all of itself. Left to Windows,

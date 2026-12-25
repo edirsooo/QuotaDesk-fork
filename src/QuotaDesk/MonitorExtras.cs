@@ -54,6 +54,11 @@ internal sealed partial class MonitorContext
             catch (InvalidOperationException) { return false; }
         });
         _updater.Start();
+        // settings that came back other than they were left say why, once.
+        if (_settings.LoadProblem is { } mine) Announce("Ajustes", mine, true);
+#if WITH_CENTRAL
+        if (CentralPreferences.LoadProblem is { } hers) Announce("Ajustes da Central", hers, true);
+#endif
     }
 
     private bool CanRestartForUpdate()

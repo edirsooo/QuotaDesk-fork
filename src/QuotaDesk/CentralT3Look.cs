@@ -111,7 +111,7 @@ internal static class CentralT3Look
     }
 
     /// <summary>
-    /// 21/12/2026: the blinking dot and the update button change in three steps each way. With the smooth curve of the
+    /// the blinking dot and the update button change in three steps each way. With the smooth curve of the
     /// sheet the page drew a new frame at every refresh of the screen (145 a second on this PC) for as long as one
     /// conversation was at work. Measured alone, of one core: the dot 32%, with the button 72%; in steps, 6% and 11%.
     /// It comes after the sheet, so it also holds for the person's own file, which stays as it is.

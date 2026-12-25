@@ -34,14 +34,17 @@ internal static class CentralLibrary
         if (_marks is not null) return _marks;
         try
         {
-            if (File.Exists(FilePath))
-                _marks = JsonSerializer.Deserialize<Dictionary<string, Mark>>(File.ReadAllText(FilePath, Encoding.UTF8));
+            if (BrokenFile.Read(FilePath) is { } text) _marks = JsonSerializer.Deserialize<Dictionary<string, Mark>>(text);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
+        catch (JsonException) { _keepFirst = !BrokenFile.TryKeep(FilePath); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _keepFirst = true; }
         return _marks ??= new(StringComparer.Ordinal);
     }
 
-    internal static void Reset() { lock (Sync) _marks = null; }
+    /// <summary>The names on disk could not be read: the first save keeps a copy of them, and without the copy nothing is written.</summary>
+    private static bool _keepFirst;
+
+    internal static void Reset() { lock (Sync) (_marks, _keepFirst) = (null, false); }
 
     private static void Save()
     {
@@ -49,6 +52,7 @@ internal static class CentralLibrary
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (_keepFirst) { BrokenFile.Keep(path); _keepFirst = false; }
             // Whole file to a side copy first: a crash halfway leaves the old list, never half of one.
             var temp = path + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(_marks, new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);

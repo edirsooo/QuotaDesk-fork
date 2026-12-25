@@ -271,26 +271,33 @@ internal sealed class AppSettings
         var path = customPath ?? PathOnDisk;
         // A settings file broken halfway (power cut while saving, an edit by hand): the copy of the last good save is
         // used, and the broken one is kept aside instead of being overwritten by the defaults.
+        var owed = false;
+        string? problem = null;
         foreach (var candidate in new[] { path, path + ".bak" })
         {
             try
             {
-                if (!File.Exists(candidate)) continue;
-                var loaded = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(candidate)) ?? new AppSettings();
+                if (BrokenFile.Read(candidate) is not { } text) continue;
+                var loaded = JsonSerializer.Deserialize<AppSettings>(text) ?? new AppSettings();
                 if (loaded.PanelColumns is < -1 or > 3) loaded.PanelColumns = 0;
                 loaded.CustomPath = customPath;
+                (loaded._keepFirst, loaded.LoadProblem) = (owed, problem);
                 return loaded;
             }
-            catch (JsonException)
-            {
-                try { if (candidate == path) File.Copy(path, path + ".ilegivel-" + DateTime.Now.ToString("yyyyMMdd-HHmmss"), overwrite: false); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            catch (JsonException) { if (candidate == path) (owed, problem) = (!BrokenFile.TryKeep(path), Problem(false)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { if (candidate == path) (owed, problem) = (true, Problem(true)); }   // held by another program: it may be good
         }
         // No file at all = a new installation; a file that could not be read is not one.
-        return new AppSettings { CustomPath = customPath, PanelColumns = 0, IsNew = !File.Exists(path) && !File.Exists(path + ".bak") };
+        return new AppSettings { CustomPath = customPath, PanelColumns = 0, IsNew = !File.Exists(path) && !File.Exists(path + ".bak"), _keepFirst = owed, LoadProblem = problem };
+
+        string Problem(bool held) => BrokenFile.Said("ajustes do QuotaDesk", path, File.Exists(path + ".bak") ? "vieram os da gravação anterior" : "vieram os de fábrica", held);
     }
+
+    /// <summary>What to tell the person when the settings on disk could not be read; null when all is fine.</summary>
+    internal string? LoadProblem { get; private set; }
+
+    /// <summary>The file on disk could not be read and has no copy yet: the next save makes one first, and without it nothing is saved.</summary>
+    private bool _keepFirst;
 
     private static readonly object SaveSync = new();
     private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true };
@@ -305,6 +312,7 @@ internal sealed class AppSettings
             {
                 var path = FilePath;
                 if (Path.GetDirectoryName(path) is { Length: > 0 } dir) Directory.CreateDirectory(dir);
+                if (_keepFirst) { BrokenFile.Keep(path); _keepFirst = false; }
                 // Side copy first, then a swap that keeps the previous file as .bak: never half a file on disk.
                 var temp = path + "." + Environment.ProcessId + ".tmp";
                 File.WriteAllText(temp, JsonSerializer.Serialize(this, Indented));

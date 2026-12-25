@@ -337,11 +337,7 @@ internal sealed class TodoStore : IDisposable
     private void KeepBroken()
     {
         if (!_broken) return;
-        var aside = _path + ".ilegivel-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var name = aside;
-        for (var n = 2; File.Exists(name); n++) name = aside + "-" + n;
-        try { File.Copy(_path, name, overwrite: false); }
-        catch (FileNotFoundException) when (!File.Exists(_path)) { }   // it was removed meanwhile: nothing to keep
+        BrokenFile.Keep(_path);   // removed meanwhile: nothing to keep
         _broken = false;
     }
 

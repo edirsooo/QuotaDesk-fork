@@ -109,18 +109,14 @@ internal static class CleanupPlaces
         try
         {
             var path = file ?? DefaultFile;
-            if (File.Exists(path)) return JsonSerializer.Deserialize<List<CleanupPlace>>(File.ReadAllText(path)) ?? [];
+            if (BrokenFile.Read(path) is { } text) return JsonSerializer.Deserialize<List<CleanupPlace>>(text) ?? [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { unreadable = true; }
         return [];
     }
 
     /// <summary>Before a new list takes the place of one that could not be read: a copy of it stays beside.</summary>
-    public static void KeepUnreadable(string? file = null)
-    {
-        var path = file ?? DefaultFile;
-        if (File.Exists(path)) File.Copy(path, $"{path}.ilegivel-{DateTime.Now:yyyyMMdd-HHmmss}", overwrite: true);
-    }
+    public static void KeepUnreadable(string? file = null) => BrokenFile.Keep(file ?? DefaultFile);
 
     public static void Save(IReadOnlyList<CleanupPlace> places, string? file = null)
     {

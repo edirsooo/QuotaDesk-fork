@@ -285,19 +285,18 @@ internal sealed class CentralBrowserStore
         note = null;
         try
         {
-            if (!File.Exists(path)) return true;
-            var items = JsonSerializer.Deserialize<List<T>>(File.ReadAllText(path));
+            if (BrokenFile.Read(path) is not { } text) return true;
+            var items = JsonSerializer.Deserialize<List<T>>(text);
             if (items is null) return true;
             foreach (var item in items) if (valid(item)) target.Add(item);
             return true;
         }
         catch (JsonException)
         {
-            var aside = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path) + ".quebrado-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".json");
             try
             {
-                File.Copy(path, aside, overwrite: false);
-                // Revisão the broken file becomes an empty list right away, or every start of the Central
+                var aside = BrokenFile.Keep(path, ".quebrado-", keepExtension: true);
+                // the broken file becomes an empty list right away, or every start of the Central
                 // (with no new bookmark saved in between) kept one more ".quebrado" copy of the same file.
                 try { File.WriteAllText(path, "[]"); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
                 note ="o arquivo estava danificado; uma cópia ficou em " + Path.GetFileName(aside) + ".";

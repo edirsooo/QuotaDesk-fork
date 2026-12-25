@@ -123,15 +123,24 @@ internal sealed partial class CentralSettings
     /// <summary>A test's settings: never written to disk.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public bool Volatile { get; set; }
 
-    private static string FilePath => Path.Combine(ClaudeIntegration.DataDirectory, "central.json");
+    private static string FilePath => Path.Combine(FolderForTests ?? ClaudeIntegration.DataDirectory, "central.json");
+    internal static string? FolderForTests { get; set; }
+    /// <summary>The file on disk could not be read: the first save keeps a copy of it, and without the copy nothing is saved.</summary>
+    private bool _keepFirst;
+    /// <summary>What to tell the person when the Central's settings on disk could not be read; null when all is fine.</summary>
+    internal string? LoadProblem { get; private set; }
 
     public static CentralSettings Load()
     {
         CentralSettings settings;
         var readable = true;
-        try { settings = FromJson(File.ReadAllText(FilePath)); }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { settings = new(); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { settings = new(); readable = false; }
+        try { settings = BrokenFile.Read(FilePath) is { } text ? FromJson(text) : new(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            var held = ex is not JsonException;
+            settings = new() { _keepFirst = held || !BrokenFile.TryKeep(FilePath), LoadProblem = BrokenFile.Said("ajustes da Central", FilePath, "ela abriu com os de fábrica", held) };
+            readable = false;
+        }
         settings.AiEverywhereAdopted = true;
         // Only after a good read (or on a computer with no file yet): an unreadable file is never overwritten by the
         // switch.
@@ -288,7 +297,8 @@ internal sealed partial class CentralSettings
         if (Volatile) return true;
         try
         {
-            Directory.CreateDirectory(ClaudeIntegration.DataDirectory);
+            Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+            if (_keepFirst) { BrokenFile.Keep(FilePath); _keepFirst = false; }
             File.WriteAllText(FilePath + ".tmp", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
             File.Move(FilePath + ".tmp", FilePath, true);
             return true;

@@ -57,6 +57,9 @@ internal sealed partial class MonitorContext : ApplicationContext
             if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; _form.Hide(); }
             else _exiting = true; // let it close; cleanup runs in FormClosed
         };
+        _form.MayCloseForUpdate = () => MayCloseNow(CleanupWorking || _exitWait, _todo);
+        // Accepting the request marks the app as leaving; cancelled, the panel's X must hide it again, not close it.
+        _form.CloseCancelled = () => { if (!_cleanedUp) _exiting = false; };
         _form.FormClosed += (_, _) => Cleanup();
         _form.VisibleChanged += (_, _) => ApplyForeground();
         _form.RefreshRequested += () => _ = RefreshFromPanelAsync();
@@ -1619,6 +1622,9 @@ internal sealed partial class MonitorContext : ApplicationContext
         finally { _exitWait = false; }
         FinishExit();
     }
+
+    /// <summary>An installer asks nobody: with a cleanup under way or a routine change that cannot be saved now, the app stays open.</summary>
+    internal static bool MayCloseNow(bool working, TodoStore? todo) => !working && (todo is not { Unsaved: true } || todo.Flush(1500));
 
     /// <summary>True = try again; false = stay open; null = close anyway.</summary>
     private bool? AskUnsaved()
