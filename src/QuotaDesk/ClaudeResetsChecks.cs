@@ -10,7 +10,12 @@ internal static class ClaudeResetsChecks
 {
     public static void Run(Action<bool, string> check)
     {
-        static DateTimeOffset T(string when) => DateTimeOffset.Parse("2026-10-" + when + ":00-03:00");
+        // The times are of this computer's clock, whatever its zone: the card writes local time, and so do the expected words.
+        static DateTimeOffset Local(DateTime wall) => new(wall, TimeZoneInfo.Local.GetUtcOffset(wall));
+        static DateTimeOffset T(string when) => Local(DateTime.Parse("2026-08-" + when + ":00", System.Globalization.CultureInfo.InvariantCulture));
+        // The services answer in UTC. The samples were written for UTC-3: the same clock time, here.
+        static string Z(string json) => System.Text.RegularExpressions.Regex.Replace(json, @"2026-08-\d\dT[\d:.]+Z", m =>
+            Local(DateTimeOffset.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture).ToOffset(TimeSpan.FromHours(-3)).DateTime).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture));
         var renews = T("25T05:00");
         var folder = Path.Combine(Path.GetTempPath(), "quotadesk-claude-resets-" + Guid.NewGuid().ToString("N")[..8]);
         ClaudeResets.Reading Count(string at, int n, params string[] ends) => new(n, ends.Select(T).ToList(), T(at)) { PerReset = true };
@@ -29,9 +34,9 @@ internal static class ClaudeResetsChecks
             Directory.CreateDirectory(folder);
             var t3 = Path.Combine(folder, "claudeAgent.json");
             var turn = 0;
-            ClaudeResets.Reading? T3(string credits, string at = "2026-10-24T21:28:00.000Z")
+            ClaudeResets.Reading? T3(string credits, string at = "2026-08-24T21:28:00.000Z")
             {
-                File.WriteAllText(t3, "{\"usageLimits\":{\"checkedAt\":\"" + at + "\",\"windows\":[{\"id\":\"seven_day\",\"usedPercent\":5,\"resetsAt\":\"2026-10-25T08:00:00.000Z\"}]" + credits + "}}");
+                File.WriteAllText(t3, Z("{\"usageLimits\":{\"checkedAt\":\"" + at + "\",\"windows\":[{\"id\":\"seven_day\",\"usedPercent\":5,\"resetsAt\":\"2026-08-25T08:00:00.000Z\"}]" + credits + "}}"));
                 File.SetLastWriteTimeUtc(t3, DateTime.UtcNow.AddSeconds(++turn));
                 return T3Usage.ReadResets(t3);
             }
@@ -44,11 +49,11 @@ internal static class ClaudeResetsChecks
             check(Shown(ClaudeResets.Newest(T("24T18:30"), Count("24T18:29", 2), none), null, "24T18:30") == 2, "resets do Claude: entre a página e o T3 Code vale a leitura mais nova");
             foreach (var bad in new[] { "null", "[]", "{}", "{\"availableCount\":\"1\"}", "{\"availableCount\":-1}", "{\"availableCount\":1.5}", "{\"availableCount\":null}" })
                 check(T3(",\"resetCredits\":" + bad) is null, $"resets do Claude: resposta estranha do T3 Code ({bad}) não vira número");
-            var next = T3(",\"resetCredits\":{\"availableCount\":2,\"nextExpiresAt\":\"2026-10-25T07:59:00.000Z\"}");
+            var next = T3(",\"resetCredits\":{\"availableCount\":2,\"nextExpiresAt\":\"2026-08-25T07:59:00.000Z\"}");
             check(next is { Available: 2, Expirations.Count: 1 } && next.Left(T("25T04:58")) == 2 && next.Left(T("25T05:00")) == 1, "resets do Claude: dois no T3 Code, um vence e o outro continua");
-            var kinds = T3(",\"resetCredits\":{\"availableCount\":3,\"nextExpiresAt\":\"2026-10-25T07:59:00.000Z\",\"options\":[{\"creditId\":\"x\",\"label\":\"a\",\"availableCount\":2,\"expiresAt\":\"2026-10-25T07:59:00.000Z\"},{\"creditId\":\"y\",\"label\":\"b\",\"availableCount\":1,\"expiresAt\":\"2026-10-28T03:00:00.000Z\"}]}");
+            var kinds = T3(",\"resetCredits\":{\"availableCount\":3,\"nextExpiresAt\":\"2026-08-25T07:59:00.000Z\",\"options\":[{\"creditId\":\"x\",\"label\":\"a\",\"availableCount\":2,\"expiresAt\":\"2026-08-25T07:59:00.000Z\"},{\"creditId\":\"y\",\"label\":\"b\",\"availableCount\":1,\"expiresAt\":\"2026-08-28T03:00:00.000Z\"}]}");
             check(kinds is { Available: 3, Expirations.Count: 3 } && kinds.Left(T("25T06:00")) == 1 && kinds.Left(T("29T06:00")) == 0, "resets do Claude: tipos diferentes no T3 Code, cada um com a sua data");
-            check(T3(",\"resetCredits\":{\"availableCount\":1,\"nextExpiresAt\":\"2026-10-20T07:59:00.000Z\"}") is { Available: 1, Expirations.Count: 0 }, "resets do Claude: data que já tinha passado na leitura não desconta");
+            check(T3(",\"resetCredits\":{\"availableCount\":1,\"nextExpiresAt\":\"2026-08-20T07:59:00.000Z\"}") is { Available: 1, Expirations.Count: 0 }, "resets do Claude: data que já tinha passado na leitura não desconta");
             check(T3Usage.ReadClaude(T("24T18:30"), t3)?.Find(WindowKind.Weekly)?.UsedPercent == 5, "resets do Claude: a leitura do uso no T3 Code continua igual");
             var other = Path.Combine(folder, "outro.json");
             File.WriteAllText(other, File.ReadAllText(t3).Replace("\"usedPercent\":5", "\"usedPercent\":40"));
@@ -56,8 +61,8 @@ internal static class ClaudeResetsChecks
                 "T3 Code: a leitura deste PC e a do Mac não se misturam");
 
             // ---- one that ended does not count
-            check(Shown(page, null, "25T04:58") == 1 && Shown(page, null, "25T05:00") == 0 && Card(page, null, "25T05:00", "25T04:55") == "RESETS 0 · LIDO 24/10", "resets do Claude: depois do vencimento não sobra RESETS 1 sem data");
-            using (var grants = JsonDocument.Parse("{\"grants\":[{\"left\":2,\"ends\":\"2026-10-25T07:59:00Z\",\"paused\":false},{\"left\":1,\"ends\":null,\"paused\":false}]}"))
+            check(Shown(page, null, "25T04:58") == 1 && Shown(page, null, "25T05:00") == 0 && Card(page, null, "25T05:00", "25T04:55") == "RESETS 0 · LIDO 24/08", "resets do Claude: depois do vencimento não sobra RESETS 1 sem data");
+            using (var grants = JsonDocument.Parse(Z("{\"grants\":[{\"left\":2,\"ends\":\"2026-08-25T07:59:00Z\",\"paused\":false},{\"left\":1,\"ends\":null,\"paused\":false}]}")))
             {
                 var parsed = ClaudeResets.Parse(grants.RootElement, T("24T17:50"))!;
                 check(parsed is { Available: 3, Expirations.Count: 2 } && parsed.Left(T("25T05:00")) == 1, "resets do Claude: concessão de dois que vence leva os dois, e o que não tem data fica");
@@ -76,7 +81,7 @@ internal static class ClaudeResetsChecks
             check(Shown(page, once, "24T17:59") == 1, "resets do Claude: uma leitura zerada sozinha ainda não desconta (pode ter falhado)");
             check(Shown(page, twice, "24T18:04") == 0 && Card(page, twice, "24T18:04", "24T18:03") == "RESETS 0 · ESTIMADO" && twice!.SpentAt == T("24T17:58"),
                 "resets do Claude: usou com a aba fechada, a semana zerou com a mesma renovação: desconta um e diz que é estimado");
-            check(Shown(Count("24T18:20", 1, "28T00:00"), twice, "24T18:21") == 1 && Card(Count("24T18:20", 1, "28T00:00"), twice, "24T18:21", "24T18:20") == "RESETS 1 · VENCE 28/10",
+            check(Shown(Count("24T18:20", 1, "28T00:00"), twice, "24T18:21") == 1 && Card(Count("24T18:20", 1, "28T00:00"), twice, "24T18:21", "24T18:20") == "RESETS 1 · VENCE 28/08",
                 "resets do Claude: a leitura de verdade que vem depois vence a estimada");
             check(Shown(page, Week(once, page, ("24T18:03", 96)), "24T18:04") == 1, "resets do Claude: leitura zerada por engano, que volta ao que era, não desconta");
             check(Week(once, page, ("24T17:58", 0), ("24T17:49", 96), ("24T17:58", 0)) == once, "resets do Claude: a mesma leitura vista de novo não confirma nada");
@@ -137,20 +142,20 @@ internal static class ClaudeResetsChecks
             check(ClaudeResets.UseOf(broken) is null && ClaudeResets.Current(T("24T18:00"), broken) is { Available: 1 }, "resets do Claude: arquivo da estimativa estragado não atrapalha a leitura de verdade");
 
             // ---- an old count does not look like one of now
-            check(Card(page, null, "24T18:30", "24T18:28") == "RESETS 1 · VENCE 25/10" && Card(page, null, "24T19:30", "24T19:28") == "RESETS 1 · VENCE 25/10 · LIDO 17:50"
-                  && Card(Count("23T17:50", 1), null, "24T19:30", "24T19:28") == "RESETS 1 · LIDO 23/10" && Card(page, null, "24T21:00", "24T17:52") == "RESETS 1 · VENCE 25/10",
+            check(Card(page, null, "24T18:30", "24T18:28") == "RESETS 1 · VENCE 25/08" && Card(page, null, "24T19:30", "24T19:28") == "RESETS 1 · VENCE 25/08 · LIDO 17:50"
+                  && Card(Count("23T17:50", 1), null, "24T19:30", "24T19:28") == "RESETS 1 · LIDO 23/08" && Card(page, null, "24T21:00", "24T17:52") == "RESETS 1 · VENCE 25/08",
                 "resets do Claude: contagem bem mais velha que o uso ao lado diz de quando é");
             check(Shown(ClaudeResets.Newest(T("27T17:49"), page), null, "27T17:49") == 0 && ClaudeResets.Newest(T("27T17:51"), page) is null && ClaudeResets.Newest(T("24T17:40"), page) is null,
                 "resets do Claude: três dias sem ler, ou data no futuro, não mostra nada");
             var details = ClaudeResets.Shown(page, twice, T("24T18:04"))!.Details(T("24T18:04"), T("24T18:03"));
             check(details.StartsWith("estimado: a semana zerou às 17:58", StringComparison.Ordinal), "resets do Claude: os detalhes dizem por que é estimado");
-            check(ClaudeResets.Shown(Count("24T17:50", 2, "25T04:59", "25T04:59"), null, T("24T18:00"))!.Details(T("24T18:00"), T("24T17:58")) == "validade: 25/10 04:59", "resets do Claude: dois com a mesma validade mostram a data uma vez");
+            check(ClaudeResets.Shown(Count("24T17:50", 2, "25T04:59", "25T04:59"), null, T("24T18:00"))!.Details(T("24T18:00"), T("24T17:58")) == "validade: 25/08 04:59", "resets do Claude: dois com a mesma validade mostram a data uma vez");
 
             // ---- the same rule for Codex
-            using (var codex = JsonDocument.Parse("{\"rateLimitResetCredits\":{\"availableCount\":2,\"credits\":[{\"expiresAt\":\"2026-10-25T07:59:00Z\"},{\"expiresAt\":\"2026-10-28T03:00:00Z\"},{\"expiresAt\":\"2026-10-01T03:00:00Z\"}]}}"))
+            using (var codex = JsonDocument.Parse(Z("{\"rateLimitResetCredits\":{\"availableCount\":2,\"credits\":[{\"expiresAt\":\"2026-08-25T07:59:00Z\"},{\"expiresAt\":\"2026-08-28T03:00:00Z\"},{\"expiresAt\":\"2026-08-01T03:00:00Z\"}]}}")))
             {
                 var c = CodexClient.ParseResets(codex.RootElement, T("24T18:00"))!;
-                check(c.Left(T("24T18:00")) == 2 && c.Left(T("25T05:00")) == 1 && c.CardWords(T("25T05:00"), T("24T18:00"))[0] == "RESETS 1 · VENCE 28/10" && c.Left(T("29T05:00")) == 0,
+                check(c.Left(T("24T18:00")) == 2 && c.Left(T("25T05:00")) == 1 && c.CardWords(T("25T05:00"), T("24T18:00"))[0] == "RESETS 1 · VENCE 28/08" && c.Left(T("29T05:00")) == 0,
                     "resets do Codex: o que venceu depois da leitura também não conta");
             }
             check(ClaudeResets.PageScript.Contains("read(60000)", StringComparison.Ordinal) && ClaudeResets.PageScript.Contains("setInterval(() => read(600000), 60000)", StringComparison.Ordinal)
